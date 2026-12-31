@@ -26,6 +26,8 @@ export interface LevelHints {
   attach?: Attachments;
   /** Put boxes without relationships next to each other instead of in a grid. */
   looseInOneRow?: boolean;
+  /** Room between boxes of one rank and between ranks. */
+  gaps?: { node: number; rank: number };
 }
 
 /**

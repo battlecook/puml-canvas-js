@@ -18,6 +18,7 @@ export const PAGE_PAD = 16;
 const HORIZONTAL_GAP = 30;
 const VERTICAL_GAP = 60;
 const LAYER_GAP = 60;
+const GAPS = { node: HORIZONTAL_GAP, rank: LAYER_GAP };
 const DUMMY_GAP = 12;
 const MIN_LABEL_GAP = 18;
 const MARKUP = /\*\*|\/\/|""|__|<[^<>]+>/g;
@@ -27,7 +28,7 @@ export function layoutLevel(
   ids: string[], sizes: Map<string, BoxSize>, rels: ClassRelationship[], direction: 'TB' | 'LR',
   hints: LevelHints = {},
 ): LevelResult {
-  const { outward = new Set<string>(), attach, looseInOneRow = false } = hints;
+  const { outward = new Set<string>(), attach, looseInOneRow = false, gaps = GAPS } = hints;
   const linked = new Set(rels.flatMap((r) => [r.source, r.target]));
   const joined = ids.filter((id) => linked.has(id));
   const loose = ids.filter((id) => !linked.has(id) && !outward.has(id));
@@ -35,13 +36,13 @@ export function layoutLevel(
   const outer = ids.filter((id) => !linked.has(id) && outward.has(id));
   const parts = components(joined, rels).map((part) =>
     withRows(part, sizes, rels.filter((r) => part.includes(r.source)), direction, (i, s, r, ports) =>
-      (r.length === 0 ? layoutGrid(i, s, direction) : layoutLayered(i, s, r, direction, ports)), attach));
+      (r.length === 0 ? layoutGrid(i, s, direction) : layoutLayered(i, s, r, direction, ports, gaps)), attach));
   if (outer.length > 0) parts.push(layoutGrid(outer, sizes, direction, outer.length));
   // Boxes without relationships form a block of their own after the graphs.
   if (loose.length > 0 || parts.length === 0) {
     parts.push(layoutGrid(loose, sizes, direction, looseInOneRow ? Math.max(1, loose.length) : undefined));
   }
-  return sideBySide(parts, direction);
+  return sideBySide(parts, direction, gaps.node);
 }
 
 /** Connected groups, in order of first appearance. */
@@ -60,7 +61,7 @@ function components(ids: string[], rels: ClassRelationship[]): string[][] {
 }
 
 /** Place independent drawings next to each other (below each other in LR mode). */
-function sideBySide(parts: LevelResult[], direction: 'TB' | 'LR'): LevelResult {
+function sideBySide(parts: LevelResult[], direction: 'TB' | 'LR', gap: number): LevelResult {
   if (parts.length === 1) return parts[0]!;
   const lr = direction === 'LR';
   const positions = new Map<string, Position>();
@@ -75,8 +76,8 @@ function sideBySide(parts: LevelResult[], direction: 'TB' | 'LR'): LevelResult {
     for (const e of part.drawable ?? []) drawable.push({ ...e, waypoints: e.waypoints.map(name), ...(e.labelPoint ? { labelPoint: name(e.labelPoint) } : {}) });
     width = Math.max(width, dx + part.width);
     height = Math.max(height, dy + part.height);
-    if (lr) dy += part.height - PAGE_PAD * 2 + HORIZONTAL_GAP;
-    else dx += part.width - PAGE_PAD * 2 + HORIZONTAL_GAP;
+    if (lr) dy += part.height - PAGE_PAD * 2 + gap;
+    else dx += part.width - PAGE_PAD * 2 + gap;
   });
   return { positions, centers, drawable, width, height };
 }
@@ -124,6 +125,7 @@ function layoutLayered(
   relationships: ClassRelationship[],
   direction: 'TB' | 'LR',
   ports: Ports,
+  gaps: { node: number; rank: number },
 ): LevelResult {
   const edges = buildLayoutEdges(relationships);
   removeCycles(nodeIds, edges);
@@ -157,7 +159,7 @@ function layoutLayered(
     layers: ordered,
     segments: dummy.segments,
     extent: across,
-    gap: (a, b) => (dummy.dummyIds.has(a) || dummy.dummyIds.has(b) ? DUMMY_GAP : HORIZONTAL_GAP),
+    gap: (a, b) => (dummy.dummyIds.has(a) || dummy.dummyIds.has(b) ? DUMMY_GAP : gaps.node),
     port: (id, seg) => {
       if (dummy.dummyIds.has(id)) return linePort(id);
       const rel = dummy.drawable[seg.parentEdgeIdx]!.rel;
@@ -173,8 +175,8 @@ function layoutLayered(
   let rank = PAGE_PAD;
   const extents = ordered.map((layer) => Math.max(...layer.map(along)));
   // A rank of labels takes its height out of the gap around it.
-  const gapAfter = (l: number): number => (steps === 1 ? LAYER_GAP
-    : Math.max(MIN_LABEL_GAP, (LAYER_GAP - extents[l % 2 === 1 ? l : l + 1]!) / 2));
+  const gapAfter = (l: number): number => (steps === 1 ? gaps.rank
+    : Math.max(MIN_LABEL_GAP, (gaps.rank - extents[l % 2 === 1 ? l : l + 1]!) / 2));
   ordered.forEach((layer, l) => {
     const extent = extents[l]!;
     for (const id of layer) {

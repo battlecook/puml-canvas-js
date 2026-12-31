@@ -22,6 +22,8 @@ import { parseRegex } from './grammar/regex.js';
 import { parseTiming } from './timing/index.js';
 import { parseNwdiag } from './nwdiag/index.js';
 import { parseSalt } from './salt/index.js';
+import { isDot, parseDot } from './dot/index.js';
+import { parseChronology } from './chronology/index.js';
 import { OPEN_ICONIC } from '../icons/open-iconic.js';
 import { extractEmbedded } from './common/embedded.js';
 import { extractSprites } from './common/sprites.js';
@@ -93,6 +95,7 @@ function parseDiagram(source: string, sprites: Record<string, Sprite>, themed: s
   source = preprocessArchimateSource(source, sprites);
   // Wireframes also work inside `@startuml` when their first word says so.
   if (/^\s*@startuml\b.*\n\s*salt\s*$/im.test(plain)) return parseSalt(plain);
+  if (/^\s*@startdot\b/im.test(plain) || isDot(plain)) return parseDot(plain);
   if (isLegacyActivity(plain)) {
     return parseState(legacyToState(plain), styling);
   }
@@ -170,6 +173,10 @@ function parseDiagram(source: string, sprites: Record<string, Sprite>, themed: s
     return parseNwdiag(plain);
   }
 
+  if (detection.kind === 'chronology') {
+    return parseChronology(plain, styling);
+  }
+
   if (detection.kind === 'salt') {
     return parseSalt(plain);
   }
@@ -200,3 +207,5 @@ export { parseRegex } from './grammar/regex.js';
 export { parseTiming } from './timing/index.js';
 export { parseNwdiag } from './nwdiag/index.js';
 export { parseSalt } from './salt/index.js';
+export { parseDot } from './dot/index.js';
+export { parseChronology } from './chronology/index.js';

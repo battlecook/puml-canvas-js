@@ -58,6 +58,8 @@ export {
   parseEbnf,
   parseRegex,
   parseTiming,
+  parseDot,
+  parseChronology,
 } from './parser/index.js';
 export { layout } from './layout/index.js';
 export { SvgRenderer } from './render/svg/index.js';
@@ -132,6 +134,14 @@ export type {
   GrammarExpr,
   EbnfAst,
   RegexAst,
+  DotAst,
+  DotAttrs,
+  DotCluster,
+  DotEdge,
+  DotHtml,
+  DotNode,
+  ChronologyAst,
+  ChronologyEvent,
 } from './ast/index.js';
 export type { Scene, Shape } from './scene/types.js';
 export type { Renderer } from './render/renderer.js';

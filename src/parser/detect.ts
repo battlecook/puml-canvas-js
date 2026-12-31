@@ -13,6 +13,8 @@ const WRAPPER_TO_KIND: Record<string, DiagramKind> = {
   ebnf: 'ebnf',
   regex: 'regex',
   nwdiag: 'nwdiag',
+  dot: 'dot',
+  chronology: 'chronology',
 };
 
 const NON_DISCRIMINATING = new Set([

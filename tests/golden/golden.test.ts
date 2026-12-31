@@ -458,6 +458,32 @@ describe('golden — regex', () => {
   });
 });
 
+describe('golden — dot', () => {
+  it('renders clusters, records and edge styles', () => {
+    expectGolden(
+      'dot/basic',
+      [
+        '@startdot',
+        'digraph G {',
+        '  subgraph cluster_a { label="Build"; compile -> test; }',
+        '  data [shape=record, label="<in> in|{x|y}"];',
+        '  test -> data:in [label=writes, style=dashed];',
+        '  compile -> compile;',
+        '}',
+        '@enddot',
+      ].join('\n'),
+    );
+  });
+});
+
+describe('golden — chronology', () => {
+  it('renders events on a scale', () => {
+    expectGolden('chronology/basic', [
+      '@startchronology', '[Request] happens on 2020-02-13 10:11:12', '[Response] happens on 2020-02-13 10:11:22', '@endchronology',
+    ].join('\n'));
+  });
+});
+
 describe('golden — gantt', () => {
   it('renders a simple gantt with closed weekends', () => {
     expectGolden(

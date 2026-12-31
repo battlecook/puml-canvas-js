@@ -19,6 +19,8 @@ import { SAMPLES_WBS_LIST } from './wbs-samples.js';
 import { SAMPLES_EBNF_LIST } from './ebnf-samples.js';
 import { SAMPLES_JSON_LIST } from './json-samples.js';
 import { SAMPLES_YAML_LIST } from './yaml-samples.js';
+import { SAMPLES_DOT_LIST } from './dot-samples.js';
+import { SAMPLES_CHRONOLOGY_LIST } from './chronology-samples.js';
 
 interface Sample {
   readonly title: string;
@@ -51,6 +53,8 @@ const KIND_ORDER: ReadonlyArray<KindEntry> = [
   { kind: 'ebnf',       label: 'EBNF',       list: SAMPLES_EBNF_LIST },
   { kind: 'json',       label: 'JSON',       list: SAMPLES_JSON_LIST },
   { kind: 'yaml',       label: 'YAML',       list: SAMPLES_YAML_LIST },
+  { kind: 'dot',        label: 'DOT',        list: SAMPLES_DOT_LIST },
+  { kind: 'chronology', label: 'Chronology', list: SAMPLES_CHRONOLOGY_LIST },
 ];
 
 const sidebarEl = document.getElementById('kinds-sidebar') as HTMLElement;

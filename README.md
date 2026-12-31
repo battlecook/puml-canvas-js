@@ -5,8 +5,8 @@ diagram rendering for the browser. No Java, no WASM, no server round-trip — pa
 PlantUML text and render to SVG directly.
 
 - **15 diagram types** supported (Sequence, Class, Activity, Use case, State,
-  Component, Deployment, Object, Mindmap, WBS, Gantt, JSON, YAML, EBNF, Regex).
-- **Zero runtime dependencies**. About 180 KB gzipped.
+  Component, Deployment, Object, Mindmap, WBS, Gantt, JSON, YAML, EBNF, Regex, DOT, Chronology).
+- **Zero runtime dependencies**. About 200 KB gzipped.
 - **MIT licensed**. Independent re-implementation — does not embed or derive
   from the upstream PlantUML project (GPL-3.0-licensed).
 - Works in any DOM-capable environment (browser, jsdom).
@@ -126,6 +126,8 @@ source → lexer → parser → AST → layout → scene → renderer
 | YAML             | `@startyaml`     | as JSON; also anchors, merges, flow and block values               |
 | EBNF             | `@startebnf`     | railroad diagrams with comments, `n * x`, exceptions, `<style>`     |
 | Regex            | `@startregex`    | railroad diagram; classes, counts, groups, descriptive names       |
+| DOT              | `@startdot`      | Graphviz graphs: clusters, records, HTML-like tables, ports         |
+| Chronology       | `@startchronology` | `[Name] happens on …`; look of our own, PlantUML dropped the kind |
 
 ## Why a native JS port
 
@@ -133,7 +135,7 @@ The official `plantuml.js` is the Java implementation transpiled via TeaVM:
 the bundle is several megabytes, slow to boot, and ships a JVM subset to
 the browser. This project is a from-scratch implementation:
 
-- About 180 KB gzipped instead of megabytes
+- About 200 KB gzipped instead of megabytes
 - Idiomatic, debuggable TypeScript
 - Tree-shakable
 - No Java/JVM baggage
@@ -149,7 +151,8 @@ The following are recognized but not yet implemented:
 - some `skinparam` settings — consumed silently
 - `!theme … from …` and themes of your own
 - sprite libraries bundled with PlantUML (`jar:archimate/…`, `listsprites`)
-- Ditaa, Chronology, Math, DOT diagrams (placeholder)
+- Ditaa and Math diagrams (placeholder)
+- in DOT: other engines than `dot` (`layout=neato`), Brewer colour schemes, images
 - C4 model extension keywords
 
 Layout caveats: text width comes from a built-in Helvetica-like width table, so
@@ -185,6 +188,8 @@ src/
 │   ├── activity/
 │   ├── container/        shared by component/deployment/object
 │   ├── grammar/          ebnf + regex
+│   ├── dot/              graphviz graphs
+│   ├── chronology/       events on a time scale
 │   ├── ...
 │   └── detect.ts         diagram type dispatcher
 ├── ast/                  typed AST per diagram kind
@@ -193,6 +198,8 @@ src/
 │   ├── class/            sugiyama (cycle removal, layering, dummies, barycenter)
 │   ├── container/nested  recursive container + per-container Sugiyama
 │   ├── grammar/          railroad diagrams
+│   ├── dot/              graphviz graphs
+│   ├── chronology/       events on a time scale
 │   └── ...
 ├── scene/                backend-neutral primitives (rect, ellipse, path, …)
 └── render/svg/           Scene → SVGElement

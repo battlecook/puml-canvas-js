@@ -73,6 +73,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   keys and numbers stay as written. Adds highlight classes in YAML, `*` and `**`
   in highlight paths, `<style>` for nodes, headers, separators, arrows and
   highlights, and title, header, footer, caption and legend.
+- **DOT graphs** (`@startdot`, or `digraph x {` first in `@startuml`), laid out
+  without Graphviz: the whole DOT grammar, clusters, `rank=same`, all four
+  `rankdir`, some 40 node shapes, records with ports, HTML-like labels with
+  tables, arrow heads, styles, X11 colours, `splines=ortho`, `compound`.
+- **Chronology** (`@startchronology`): events on a scale of time. PlantUML no
+  longer documents or draws this kind, so the look is our own.
 - **EBNF and regex: rewritten parsers and layout** in the current PlantUML look,
   with title, header, footer, caption, legend and `<style>`.
   - EBNF: comments as notes, `4 * x`, `{x}-`, `a - b`, names with accents and

@@ -16,7 +16,9 @@ export type DiagramKind =
   | 'ebnf'
   | 'regex'
   | 'timing'
-  | 'nwdiag';
+  | 'nwdiag'
+  | 'dot'
+  | 'chronology';
 
 export interface UnknownAst {
   kind: 'unknown';
@@ -58,6 +60,8 @@ export type DiagramAst = DiagramExtras & (
   | import('./timing.js').TimingAst
   | import('./nwdiag.js').NwdiagAst
   | import('./salt.js').SaltAst
+  | import('./dot.js').DotAst
+  | import('./chronology.js').ChronologyAst
 );
 
 export type {
@@ -176,3 +180,5 @@ export type {
 } from './nwdiag.js';
 
 export type { SaltWidget, SaltAst } from './salt.js';
+export type { DotAst, DotAttrs, DotCluster, DotEdge, DotHtml, DotNode } from './dot.js';
+export type { ChronologyAst, ChronologyEvent } from './chronology.js';

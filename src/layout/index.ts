@@ -14,13 +14,16 @@ import { layoutEbnf, layoutRegex } from './grammar/index.js';
 import { layoutTiming } from './timing/index.js';
 import { layoutNwdiag } from './nwdiag/index.js';
 import { layoutSalt } from './salt/index.js';
+import { layoutDot } from './dot/index.js';
+import { layoutChronology } from './chronology/index.js';
 import { applyPalette } from '../theme/index.js';
 import { translateShapes } from './common/shapes.js';
 import { withSprites } from './common/art.js';
 
 export function layout(ast: DiagramAst): Scene {
   let scene = withSprites(drawEmbedded(ast.sprites), () => layoutDiagram(ast));
-  if (ast.theme) scene = applyPalette(scene, ast.theme, ast.kind, 'title' in ast ? ast.title : '');
+  // Graphs in DOT have their own colours.
+  if (ast.theme && ast.kind !== 'dot') scene = applyPalette(scene, ast.theme, ast.kind, 'title' in ast ? ast.title : '');
   const scale = scaleOf(scene, (ast as DiagramExtras).scale);
   return scale === 1 ? scene : { ...scene, scale };
 }
@@ -67,6 +70,8 @@ function layoutDiagram(ast: DiagramAst): Scene {
     case 'timing':     return layoutTiming(ast);
     case 'nwdiag':     return layoutNwdiag(ast);
     case 'salt':       return layoutSalt(ast);
+    case 'dot':        return layoutDot(ast);
+    case 'chronology': return layoutChronology(ast);
     case 'unknown':
     case 'placeholder': return layoutPlaceholder(ast);
   }
