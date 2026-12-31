@@ -2,53 +2,89 @@ import type {
   ActionNode,
   ActivityAst,
   ActivityNode,
+  ArrowNode,
   ForkNode,
   IfBranch,
   IfNode,
   PartitionNode,
   RepeatNode,
+  SplitNode,
+  Swimlane,
+  SwitchNode,
   WhileNode,
 } from '../../ast/activity.js';
+import { cssColor, expandNewlines, stripNonContent } from '../common/source.js';
 
 const WRAPPER = /^@(start|end)\w+/i;
 const LINE_COMMENT = /^\s*'/;
 const TITLE = /^title\s+(.+)\s*$/i;
+const IGNORED = /^(?:!|skinparam\b|scale\b|hide\b)/i;
 
-const ACTION = /^:(.+);$/;
 // Extension: `- Some text` lines are treated as action steps, equivalent to
-// `:Some text;`. PlantUML本家 doesn't document this but several PlantUML-compatible
-// viewers accept it as a markdown-style shortcut and render a sequential flow.
-const DASH_ACTION = /^-\s+(.+?)\s*$/;
-// Extension: `* Some text` (or `** Some text`, `*** Some text`, …) bullet lines
-// are treated the same way — equivalent to `:Some text;`. The leading star
-// count determines the nesting level: `*` is depth 1, `**` is depth 2, etc.
-// Children are attached to the most recent parent at one level shallower via
-// an explicit parent-stack pass after the regular sequential parse.
+// `:Some text;`. The official docs don't describe this but several
+// PlantUML-compatible viewers accept it as a markdown-style shortcut.
+const DASH_ACTION = /^-(?:\s+|<<(\w+)>>\s*)(.+?)\s*$/;
+// Extension: `* Some text` bullets; the star count is the nesting level.
 const STAR_ACTION = /^(\*+)\s+(.+?)\s*$/;
-const IF = /^if\s*\((.*?)\)\s*then(?:\s*\((.*?)\))?\s*$/i;
-const ELSEIF = /^elseif\s*\((.*?)\)\s*then(?:\s*\((.*?)\))?\s*$/i;
-const ELSE = /^else(?:\s*\((.*?)\))?\s*$/i;
-const ENDIF = /^endif\s*$/i;
-const WHILE = /^while\s*\((.*?)\)(?:\s*is\s*\((.*?)\))?\s*$/i;
-const ENDWHILE = /^endwhile(?:\s*\((.*?)\))?\s*$/i;
-const REPEAT = /^repeat\s*$/i;
-const REPEAT_WHILE = /^repeat\s+while\s*\((.*?)\)(?:\s*is\s*\((.*?)\))?(?:\s+not\s*\((.*?)\))?\s*$/i;
+
+// `if (cond) [is|equals (label)] then [(label)]`. Labels may contain markup.
+const CONDITION = String.raw`\((.*?)\)(?:\s*(?:is|equals?)\s*\((.*?)\))?\s*then(?:\s*\((.*)\))?\s*$`;
+const IF = new RegExp(String.raw`^if\s*` + CONDITION, 'i');
+const ELSEIF = new RegExp(String.raw`^(?:\((.*?)\)\s*)?else\s*if\s*` + CONDITION, 'i');
+const ELSE = /^else(?:\s*\((.*)\))?\s*$/i;
+const ENDIF = /^end\s*if\s*$/i;
+const SWITCH = /^switch\s*\((.*)\)\s*$/i;
+const CASE = /^case\s*\((.*)\)\s*$/i;
+const ENDSWITCH = /^end\s*switch\s*$/i;
+const WHILE = /^while\s*\((.*?)\)(?:\s*is\s*\((.*)\))?\s*$/i;
+const ENDWHILE = /^end\s*while(?:\s*\((.*)\))?\s*$/i;
+const REPEAT = /^repeat(?:\s*(#[^\s:]+)?\s*(:.*))?\s*$/i;
+const REPEAT_WHILE =
+  /^repeat\s*while(?:\s*\((.*?)\)(?:\s*is\s*\((.*?)\))?(?:\s*not\s*\((.*?)\))?(?:\s*->\s*(.*?);?)?)?\s*$/i;
+const BACKWARD = /^backward\s*(:.*)$/i;
 const FORK = /^fork\s*$/i;
-const FORK_AGAIN = /^fork\s+again\s*$/i;
-const END_FORK = /^end\s+fork\s*$/i;
-const END_MERGE = /^end\s+merge\s*$/i;
+const FORK_AGAIN = /^fork\s*again\s*$/i;
+const END_FORK = /^end\s*fork(?:\s*(\{.*\}))?\s*$/i;
+const END_MERGE = /^end\s*merge\s*$/i;
+const SPLIT = /^split\s*$/i;
+const SPLIT_AGAIN = /^split\s*again\s*$/i;
+const END_SPLIT = /^end\s*split\s*$/i;
 const START = /^start\s*$/i;
 const STOP = /^stop\s*$/i;
 const END_NODE = /^end\s*$/i;
 const DETACH = /^detach\s*$/i;
 const KILL = /^kill\s*$/i;
 const BREAK = /^break\s*$/i;
-const PARTITION_OPEN = /^partition\s+(?:"([^"]+)"|(\S+))\s*\{?\s*$/i;
-const BLOCK_CLOSE = /^\}\s*$/;
+const FRAME_OPEN =
+  /^(partition|group|package|rectangle|card)\b\s*(?:(#[^\s{]+)\s*)?(?:"([^"]*)"|([^{]*?))\s*(?:(#[^\s{]+)\s*)?\{?\s*$/i;
+const BLOCK_CLOSE = /^(?:\}|end\s*(?:group|partition)\s*$)/i;
+const ARROW = /^-(?:\[([^\]]*)\])?-*>\s*(.*)$/;
+const LINK_COLOR = /^link\s+(#\S+)\s*$/i;
+const NOTE = /^(floating\s+)?note(?:\s+(left|right))?(?:\s+(#[^\s:]+))?\s*(?::\s*(.+))?$/i;
+const NOTE_END = /^end\s*note\s*$/i;
+const CONNECTOR = /^(?:(#[^\s:]+):)?\(([^()\s]+)\)\s*$/;
+const LANE = /^\|(?:(#[^|]+)\|)?([^|]*)\|\s*(.*)$/;
+const LABEL = /^label\s+(\S+)\s*$/i;
+const GOTO = /^goto\s+(\S+)\s*$/i;
+
+const ACTION_OPEN = /^(?:(#[^\s:]+):|:)(.*)$/;
+/** End of an action: `;` optionally followed by `<<stereotype>>` markers. */
+const ACTION_END = /^([\s\S]*?);\s*((?:<<[^>]*>>\s*)*)$/;
+/** Pre-stereotype SDL syntax: the last character selects the shape. */
+const LEGACY_SHAPES: Record<string, string> = {
+  '|': 'procedure', '<': 'input', '>': 'output', '/': 'save',
+  '\\': 'load', ']': 'task', '}': 'continuous',
+};
+
+interface Ctx {
+  lines: string[];
+  i: number;
+  lanes: Swimlane[];
+}
 
 export function parseActivity(source: string): ActivityAst {
   const ast: ActivityAst = { kind: 'activity', title: '', body: [] };
-  const rawLines = source.split(/\r\n|\r|\n/);
+  const rawLines = stripNonContent(source, { keepStyle: true }).split('\n');
   const { lines: afterStyle, styles } = extractStyleBlocks(rawLines);
   if (Object.keys(styles).length > 0) ast.styles = styles;
 
@@ -58,16 +94,23 @@ export function parseActivity(source: string): ActivityAst {
     if (!t) continue;
     if (LINE_COMMENT.test(t)) continue;
     if (WRAPPER.test(t)) continue;
+    if (IGNORED.test(t)) continue;
     const tm = TITLE.exec(t);
     if (tm) {
-      ast.title = tm[1]!.trim();
+      ast.title = expandNewlines(tm[1]!.trim());
       continue;
     }
     lines.push(t);
   }
 
-  const ctx = { lines, i: 0 };
-  ast.body = parseStatements(ctx, isTerminator);
+  const ctx: Ctx = { lines, i: 0, lanes: [] };
+  while (ctx.i < ctx.lines.length) {
+    ast.body.push(...parseStatements(ctx));
+    // A terminator with no matching opener would otherwise stop the parse and
+    // silently drop the rest of the diagram; skip it instead.
+    ctx.i++;
+  }
+  if (ctx.lanes.length > 0) ast.swimlanes = ctx.lanes;
   return ast;
 }
 
@@ -136,168 +179,298 @@ function extractStyleBlocks(
   return { lines: out, styles };
 }
 
-interface Ctx {
-  lines: string[];
-  i: number;
-}
+const TERMINATORS = [
+  ENDIF, ELSE, ELSEIF, CASE, ENDSWITCH, ENDWHILE, REPEAT_WHILE, END_FORK,
+  END_MERGE, FORK_AGAIN, SPLIT_AGAIN, END_SPLIT, BLOCK_CLOSE, BACKWARD,
+];
 
 function isTerminator(text: string): boolean {
-  return (
-    ENDIF.test(text) ||
-    ELSE.test(text) ||
-    ELSEIF.test(text) ||
-    ENDWHILE.test(text) ||
-    REPEAT_WHILE.test(text) ||
-    END_FORK.test(text) ||
-    END_MERGE.test(text) ||
-    FORK_AGAIN.test(text) ||
-    BLOCK_CLOSE.test(text)
-  );
+  return TERMINATORS.some((re) => re.test(text));
 }
 
-function parseStatements(ctx: Ctx, stop: (text: string) => boolean): ActivityNode[] {
+function parseStatements(ctx: Ctx): ActivityNode[] {
   const out: ActivityNode[] = [];
-  while (ctx.i < ctx.lines.length) {
-    const line = ctx.lines[ctx.i]!;
-    if (stop(line)) break;
+  while (ctx.i < ctx.lines.length && !isTerminator(ctx.lines[ctx.i]!)) {
     const node = parseStatement(ctx);
     if (node) out.push(node);
   }
   return out;
 }
 
+const SIMPLE: Array<[RegExp, 'start' | 'stop' | 'end' | 'detach' | 'kill' | 'break']> = [
+  [START, 'start'], [STOP, 'stop'], [END_NODE, 'end'],
+  [DETACH, 'detach'], [KILL, 'kill'], [BREAK, 'break'],
+];
+
 function parseStatement(ctx: Ctx): ActivityNode | null {
   const line = ctx.lines[ctx.i]!;
-
-  if (START.test(line)) {
-    ctx.i++;
-    return { type: 'start' };
+  for (const [re, type] of SIMPLE) {
+    if (re.test(line)) {
+      ctx.i++;
+      return { type };
+    }
   }
-  if (STOP.test(line)) {
-    ctx.i++;
-    return { type: 'stop' };
-  }
-  if (DETACH.test(line)) {
-    ctx.i++;
-    return { type: 'detach' };
-  }
-  if (KILL.test(line)) {
-    ctx.i++;
-    return { type: 'kill' };
-  }
-  if (BREAK.test(line)) {
-    ctx.i++;
-    return { type: 'break' };
-  }
-  if (PARTITION_OPEN.test(line)) return parsePartition(ctx);
   if (IF.test(line)) return parseIf(ctx);
+  if (SWITCH.test(line)) return parseSwitch(ctx);
   if (WHILE.test(line)) return parseWhile(ctx);
-  if (REPEAT.test(line) && !REPEAT_WHILE.test(line)) return parseRepeat(ctx);
+  if (REPEAT.test(line)) return parseRepeat(ctx);
   if (FORK.test(line)) return parseFork(ctx);
+  if (SPLIT.test(line)) return parseSplit(ctx);
+  if (FRAME_OPEN.test(line)) return parseFrame(ctx);
+  if (NOTE.test(line)) return parseNote(ctx);
 
-  const am = ACTION.exec(line);
-  if (am) {
+  let m: RegExpExecArray | null;
+  if ((m = CONNECTOR.exec(line))) {
     ctx.i++;
-    return { type: 'action', text: am[1]!.trim() };
+    return { type: 'connector', name: m[2]!, ...(m[1] ? { color: cssColor(m[1]) } : {}) };
   }
-
-  const dm = DASH_ACTION.exec(line);
-  if (dm) {
+  if (ACTION_OPEN.test(line)) return parseAction(ctx);
+  if ((m = LANE.exec(line))) {
     ctx.i++;
-    return { type: 'action', text: dm[1]!.trim() };
+    return { type: 'swimlane', id: declareLane(ctx.lanes, m[2]!.trim(), m[3]!.trim(), m[1]) };
   }
-
-  const sm = STAR_ACTION.exec(line);
-  if (sm) {
-    return parseBulletAction(ctx, sm[1]!.length);
-  }
-
-  if (END_NODE.test(line)) {
+  if ((m = LINK_COLOR.exec(line))) {
     ctx.i++;
-    return { type: 'end' };
+    return { type: 'arrow', label: '', color: cssColor(m[1]!) };
   }
+  if ((m = LABEL.exec(line))) {
+    ctx.i++;
+    return { type: 'label', name: m[1]! };
+  }
+  if ((m = GOTO.exec(line))) {
+    ctx.i++;
+    return { type: 'goto', name: m[1]! };
+  }
+  if ((m = DASH_ACTION.exec(line))) {
+    ctx.i++;
+    return { type: 'action', text: m[2]!.trim(), ...(m[1] ? { shape: m[1].toLowerCase() } : {}) };
+  }
+  if ((m = ARROW.exec(line))) {
+    ctx.i++;
+    return makeArrow(m[1] ?? '', m[2]!);
+  }
+  if ((m = STAR_ACTION.exec(line))) return parseBulletAction(ctx, m[1]!.length);
 
   ctx.i++;
   return null;
 }
 
+function declareLane(lanes: Swimlane[], id: string, name: string, color?: string): string {
+  let lane = lanes.find((l) => l.id === id);
+  if (!lane) {
+    lane = { id, name: name || id };
+    lanes.push(lane);
+  } else if (name) {
+    lane.name = name;
+  }
+  if (color) lane.color = cssColor(color);
+  return id;
+}
+
+function makeArrow(bracket: string, label: string): ArrowNode {
+  const node: ArrowNode = {
+    type: 'arrow',
+    label: expandNewlines(label.replace(/;\s*$/, '').trim()),
+  };
+  // `;` separates parallel strokes; one stroke is drawn, using the first.
+  for (const tok of bracket.split(';')[0]!.split(',')) {
+    const t = tok.trim();
+    if (/^(?:dashed|dotted|bold|hidden)$/i.test(t)) {
+      node.style = t.toLowerCase() as NonNullable<ArrowNode['style']>;
+    } else if (t && !/^plain$/i.test(t)) {
+      node.color = cssColor(t);
+    }
+  }
+  return node;
+}
+
+/** Parse `:text;` starting at the current line, joining continuation lines. */
+function parseAction(ctx: Ctx): ActionNode {
+  const open = ACTION_OPEN.exec(ctx.lines[ctx.i]!)!;
+  ctx.i++;
+  return readAction(ctx, open[2]!, open[1]);
+}
+
+function readAction(ctx: Ctx, first: string, color?: string): ActionNode {
+  const node: ActionNode = { type: 'action', text: first.trim() };
+  if (color) node.color = cssColor(color);
+
+  let text = first;
+  let end = ACTION_END.exec(text);
+  if (!end) {
+    const last = first.slice(-1);
+    // Markup such as `</b>`, `]]` or `>>` also ends in these characters.
+    if (LEGACY_SHAPES[last] && !/(?:<\/?\w[^<>]*>|\]\]|>>)$/.test(first)) {
+      node.text = expandNewlines(first.slice(0, -1).trim());
+      node.shape = LEGACY_SHAPES[last]!;
+      return node;
+    }
+    for (let k = ctx.i; k < ctx.lines.length; k++) {
+      text += `\n${ctx.lines[k]!}`;
+      end = ACTION_END.exec(text);
+      if (end) {
+        ctx.i = k + 1;
+        break;
+      }
+    }
+    if (!end) return node; // unterminated: keep the first line only
+  }
+
+  node.text = expandNewlines(end[1]!.trim());
+  for (const s of end[2]!.matchAll(/<<\s*([^>]*?)\s*>>/g)) {
+    if (s[1]!.startsWith('#')) node.color = cssColor(s[1]!);
+    else if (s[1]) node.shape = s[1].toLowerCase();
+  }
+  return node;
+}
+
+function parseNote(ctx: Ctx): ActivityNode {
+  const m = NOTE.exec(ctx.lines[ctx.i]!)!;
+  ctx.i++;
+  let text = m[4];
+  if (text === undefined) {
+    const body: string[] = [];
+    while (ctx.i < ctx.lines.length && !NOTE_END.test(ctx.lines[ctx.i]!)) {
+      body.push(ctx.lines[ctx.i]!);
+      ctx.i++;
+    }
+    ctx.i++;
+    text = body.join('\n');
+  }
+  return {
+    type: 'note',
+    side: m[2]?.toLowerCase() === 'right' ? 'right' : 'left',
+    floating: Boolean(m[1]),
+    text: expandNewlines(text),
+    ...(m[3] ? { color: cssColor(m[3]) } : {}),
+  };
+}
+
+const clean = (s: string | undefined): string => expandNewlines((s ?? '').trim());
+
 function parseIf(ctx: Ctx): IfNode {
   const m = IF.exec(ctx.lines[ctx.i]!)!;
-  const condition = m[1]!.trim();
-  const firstLabel = (m[2] ?? '').trim();
   ctx.i++;
+  const node: IfNode = { type: 'if', condition: clean(m[1]), branches: [], elseBranch: null };
+  node.branches.push({ label: clean(m[2] ?? m[3]), body: parseStatements(ctx) });
 
-  const branches: IfBranch[] = [];
-  const firstBody = parseStatements(ctx, isTerminator);
-  branches.push({ label: firstLabel, body: firstBody });
-
-  while (ctx.i < ctx.lines.length) {
-    const line = ctx.lines[ctx.i]!;
-    if (ELSEIF.test(line)) {
-      const em = ELSEIF.exec(line)!;
-      ctx.i++;
-      const body = parseStatements(ctx, isTerminator);
-      branches.push({ label: `${em[2] ?? ''}|${em[1] ?? ''}`, body });
-      continue;
-    }
-    break;
-  }
-
-  let elseBranch: IfBranch | null = null;
-  if (ctx.i < ctx.lines.length && ELSE.test(ctx.lines[ctx.i]!)) {
-    const em = ELSE.exec(ctx.lines[ctx.i]!)!;
+  let em: RegExpExecArray | null;
+  while (ctx.i < ctx.lines.length && (em = ELSEIF.exec(ctx.lines[ctx.i]!))) {
     ctx.i++;
-    const body = parseStatements(ctx, isTerminator);
-    elseBranch = { label: (em[1] ?? '').trim(), body };
+    node.branches.push({
+      condition: clean(em[2]),
+      label: clean(em[3] ?? em[4]),
+      body: parseStatements(ctx),
+    });
   }
-
-  if (ctx.i < ctx.lines.length && ENDIF.test(ctx.lines[ctx.i]!)) {
+  if (ctx.i < ctx.lines.length && (em = ELSE.exec(ctx.lines[ctx.i]!))) {
     ctx.i++;
+    node.elseBranch = { label: clean(em[1]), body: parseStatements(ctx) };
   }
+  skip(ctx, ENDIF);
+  return node;
+}
 
-  return { type: 'if', condition, branches, elseBranch };
+function parseSwitch(ctx: Ctx): SwitchNode {
+  const condition = clean(SWITCH.exec(ctx.lines[ctx.i]!)![1]);
+  ctx.i++;
+  const cases: IfBranch[] = [];
+  parseStatements(ctx); // nothing is drawable before the first `case`
+  let m: RegExpExecArray | null;
+  while (ctx.i < ctx.lines.length && (m = CASE.exec(ctx.lines[ctx.i]!))) {
+    ctx.i++;
+    cases.push({ label: clean(m[1]), body: parseStatements(ctx) });
+  }
+  skip(ctx, ENDSWITCH);
+  return { type: 'switch', condition, cases };
+}
+
+/** Loop body plus the optional `backward:` section that may close it. */
+function parseLoopBody(ctx: Ctx): { body: ActivityNode[]; backward?: ActivityNode[] } {
+  const body = parseStatements(ctx);
+  const m = ctx.i < ctx.lines.length ? BACKWARD.exec(ctx.lines[ctx.i]!) : null;
+  if (!m) return { body };
+  ctx.i++;
+  const action = readAction(ctx, m[1]!.slice(1));
+  return { body, backward: [action, ...parseStatements(ctx)] };
 }
 
 function parseWhile(ctx: Ctx): WhileNode {
   const m = WHILE.exec(ctx.lines[ctx.i]!)!;
-  const condition = m[1]!.trim();
-  const yesLabel = (m[2] ?? '').trim();
   ctx.i++;
-  const body = parseStatements(ctx, isTerminator);
+  const loop = parseLoopBody(ctx);
   let noLabel = '';
-  if (ctx.i < ctx.lines.length && ENDWHILE.test(ctx.lines[ctx.i]!)) {
-    const em = ENDWHILE.exec(ctx.lines[ctx.i]!)!;
-    noLabel = (em[1] ?? '').trim();
+  const em = ctx.i < ctx.lines.length ? ENDWHILE.exec(ctx.lines[ctx.i]!) : null;
+  if (em) {
+    noLabel = clean(em[1]);
     ctx.i++;
   }
-  return { type: 'while', condition, yesLabel, noLabel, body };
+  return { type: 'while', condition: clean(m[1]), yesLabel: clean(m[2]), noLabel, ...loop };
 }
 
 function parseRepeat(ctx: Ctx): RepeatNode {
+  const open = REPEAT.exec(ctx.lines[ctx.i]!)!;
   ctx.i++;
-  const body = parseStatements(ctx, isTerminator);
-  let condition = '';
-  let yesLabel = '';
-  let noLabel = '';
-  if (ctx.i < ctx.lines.length && REPEAT_WHILE.test(ctx.lines[ctx.i]!)) {
-    const m = REPEAT_WHILE.exec(ctx.lines[ctx.i]!)!;
-    condition = m[1]!.trim();
-    yesLabel = (m[2] ?? '').trim();
-    noLabel = (m[3] ?? '').trim();
+  const entry = open[2] ? readAction(ctx, open[2].slice(1), open[1]) : undefined;
+  const loop = parseLoopBody(ctx);
+  const node: RepeatNode = { type: 'repeat', ...loop, condition: '', yesLabel: '', noLabel: '' };
+  if (entry) node.entry = entry;
+  const m = ctx.i < ctx.lines.length ? REPEAT_WHILE.exec(ctx.lines[ctx.i]!) : null;
+  if (m) {
+    node.condition = clean(m[1]);
+    node.yesLabel = clean(m[2]);
+    node.noLabel = clean(m[3] ?? m[4]);
     ctx.i++;
   }
-  return { type: 'repeat', body, condition, yesLabel, noLabel };
+  return node;
 }
 
-function parsePartition(ctx: Ctx): PartitionNode {
-  const m = PARTITION_OPEN.exec(ctx.lines[ctx.i]!)!;
-  const name = (m[1] ?? m[2] ?? '').trim();
+function parseFrame(ctx: Ctx): PartitionNode {
+  const m = FRAME_OPEN.exec(ctx.lines[ctx.i]!)!;
   ctx.i++;
-  const body = parseStatements(ctx, isTerminator);
-  if (ctx.i < ctx.lines.length && BLOCK_CLOSE.test(ctx.lines[ctx.i]!)) {
+  const node: PartitionNode = { type: 'partition', name: clean(m[3] ?? m[4]), body: [] };
+  const color = m[2] ?? m[5];
+  if (color) node.color = cssColor(color);
+  const keyword = m[1]!.toLowerCase();
+  if (keyword !== 'partition') node.frame = keyword as NonNullable<PartitionNode['frame']>;
+  node.body = parseStatements(ctx);
+  skip(ctx, BLOCK_CLOSE);
+  return node;
+}
+
+function skip(ctx: Ctx, re: RegExp): void {
+  if (ctx.i < ctx.lines.length && re.test(ctx.lines[ctx.i]!)) ctx.i++;
+}
+
+function parseBranches(ctx: Ctx, again: RegExp): ActivityNode[][] {
+  ctx.i++;
+  const branches = [parseStatements(ctx)];
+  while (ctx.i < ctx.lines.length && again.test(ctx.lines[ctx.i]!)) {
+    ctx.i++;
+    branches.push(parseStatements(ctx));
+  }
+  return branches;
+}
+
+function parseSplit(ctx: Ctx): SplitNode {
+  const branches = parseBranches(ctx, SPLIT_AGAIN);
+  skip(ctx, END_SPLIT);
+  return { type: 'split', branches };
+}
+
+function parseFork(ctx: Ctx): ForkNode {
+  const node: ForkNode = { type: 'fork', branches: parseBranches(ctx, FORK_AGAIN), merge: false };
+  const line = ctx.lines[ctx.i];
+  if (line === undefined) return node;
+  const m = END_FORK.exec(line);
+  if (m) {
+    if (m[1]) node.label = m[1];
+    ctx.i++;
+  } else if (END_MERGE.test(line)) {
+    node.merge = true;
     ctx.i++;
   }
-  return { type: 'partition', name, body };
+  return node;
 }
 
 /**
@@ -322,25 +495,4 @@ function parseBulletAction(ctx: Ctx, depth: number): ActionNode {
   }
   if (children.length > 0) node.children = children;
   return node;
-}
-
-function parseFork(ctx: Ctx): ForkNode {
-  ctx.i++;
-  const branches: ActivityNode[][] = [];
-  branches.push(parseStatements(ctx, isTerminator));
-  while (ctx.i < ctx.lines.length && FORK_AGAIN.test(ctx.lines[ctx.i]!)) {
-    ctx.i++;
-    branches.push(parseStatements(ctx, isTerminator));
-  }
-  let merge = true;
-  if (ctx.i < ctx.lines.length) {
-    if (END_MERGE.test(ctx.lines[ctx.i]!)) {
-      merge = true;
-      ctx.i++;
-    } else if (END_FORK.test(ctx.lines[ctx.i]!)) {
-      merge = false;
-      ctx.i++;
-    }
-  }
-  return { type: 'fork', branches, merge };
 }

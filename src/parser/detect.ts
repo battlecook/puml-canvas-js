@@ -37,6 +37,12 @@ const UML_KEYWORD_TO_KIND: Record<string, DiagramKind> = {
   enum: 'class',
   abstract: 'class',
   annotation: 'class',
+  struct: 'class',
+  dataclass: 'class',
+  exception: 'class',
+  metaclass: 'class',
+  protocol: 'class',
+  stereotype: 'class',
 
   state: 'state',
 
@@ -90,6 +96,15 @@ export interface DetectionResult {
   wrapperEndIndex: number;
 }
 
+/** Activity control statements, which only occur at the start of a line. */
+function startsActivityStatement(word: string, next: Token | undefined): boolean {
+  if (word === 'split' || word === 'fork' || word === 'repeat') {
+    return next === undefined || next.kind === 'Newline';
+  }
+  return (word === 'if' || word === 'while' || word === 'switch') &&
+    next?.kind === 'Symbol' && next.value === '(';
+}
+
 export function detectKind(tokens: Token[]): DetectionResult {
   let startIdx = -1;
   let endIdx = -1;
@@ -121,6 +136,16 @@ export function detectKind(tokens: Token[]): DetectionResult {
     if (t.kind === 'Newline') { i++; continue; }
     if (t.kind === 'Identifier') {
       const lower = t.value.toLowerCase();
+      // A keyword directly followed by an arrow is an element that happens to
+      // share its name (`Object <|-- ArrayList`), not a declaration.
+      const after = tokens[i + 1];
+      if (after?.kind === 'Symbol' && '<|-.*'.includes(after.value)) {
+        i = skipToNextLine(tokens, i);
+        continue;
+      }
+      if (startsActivityStatement(lower, after)) {
+        return { kind: 'activity', wrapperStartIndex: startIdx, wrapperEndIndex: endIdx };
+      }
       if (NON_DISCRIMINATING.has(lower)) {
         i = skipToNextLine(tokens, i);
         continue;
@@ -137,6 +162,19 @@ export function detectKind(tokens: Token[]): DetectionResult {
       // via relationships). Defer decision — keep scanning for arrow signatures.
       i = skipToNextLine(tokens, i);
       continue;
+    }
+    // `{anchor} A -> B` is a sequence-diagram anchor, not a declaration.
+    if (t.kind === 'Symbol' && t.value === '{') {
+      i = skipToNextLine(tokens, i);
+      continue;
+    }
+    // `|Lane|` opens a swimlane; `|||` and `||45||` are sequence spacers.
+    if (t.kind === 'Symbol' && t.value === '|') {
+      if (tokens[i + 1]?.kind === 'Symbol' && tokens[i + 1]!.value === '|') {
+        i = skipToNextLine(tokens, i);
+        continue;
+      }
+      return { kind: 'activity', wrapperStartIndex: startIdx, wrapperEndIndex: endIdx };
     }
     if (t.kind === 'Symbol' && (t.value === '(' || t.value === '[')) {
       if (t.value === '[' && tokens[i + 1]?.kind === 'Symbol' && tokens[i + 1]?.value === '*') {

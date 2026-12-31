@@ -85,7 +85,7 @@ describe('class compact-badge mode', () => {
     expect(badgeCircles.length).toBe(0);
   });
 
-  it('uses the stereotype first letter for the badge when set', () => {
+  it('keeps the kind letter in the badge when a stereotype is set', () => {
     const scene = compile(
       [
         '@startuml',
@@ -97,7 +97,8 @@ describe('class compact-badge mode', () => {
     const texts = scene.children
       .filter((s) => s.type === 'text')
       .map((s) => (s as { text: string }).text);
-    expect(texts).toContain('S');
+    // Matches official output; a custom letter needs `<< (S,#color) Name >>`.
+    expect(texts).toContain('C');
     expect(texts).toContain('«Service»');
   });
 

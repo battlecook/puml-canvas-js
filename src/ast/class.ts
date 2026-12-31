@@ -1,4 +1,11 @@
-export type ClassKind = 'class' | 'interface' | 'enum' | 'abstract' | 'annotation' | 'record';
+import type { DiagramNote } from '../parser/common/source.js';
+
+export type ClassKind =
+  | 'class' | 'interface' | 'enum' | 'abstract' | 'annotation' | 'record'
+  | 'entity' | 'exception' | 'metaclass' | 'protocol' | 'stereotype' | 'struct' | 'dataclass'
+  | 'object' | 'json'
+  /** Drawn as a bare symbol rather than a box. */
+  | 'circle' | 'diamond';
 
 export type Visibility = 'public' | 'private' | 'protected' | 'package' | 'none';
 
@@ -19,6 +26,12 @@ export interface ClassMember {
    * existing render paths are unchanged.
    */
   displayText?: string;
+  /**
+   * Set when this entry is a body separator (`--`, `..`, `==`, `__`) instead of
+   * a member; `displayText` then holds the optional title. A body containing
+   * separators renders in source order rather than fields-then-methods.
+   */
+  separator?: 'solid' | 'dotted' | 'double' | 'thick';
 }
 
 export interface EnumConstant {
@@ -30,6 +43,8 @@ export interface ClassDecl {
   name: string;
   classKind: ClassKind;
   stereotype: string;
+  /** Custom badge from `<< (S,#FF7700) Name >>`. */
+  spot?: { letter: string; color: string };
   members: ClassMember[];
   enumConstants: EnumConstant[];
   /**
@@ -128,6 +143,10 @@ export interface ClassRelationship {
    * keyword in its bracket.
    */
   lineStyle?: 'solid' | 'dashed' | 'dotted' | 'bold' | 'hidden';
+  /** Stroke width from `-[thickness=N]->`. */
+  lineWidth?: number;
+  /** Label colour from a trailing `#text:<color>`. */
+  textColor?: string;
 }
 
 /**
@@ -142,6 +161,9 @@ export interface ClassPackage {
   name: string;
   parentId?: string;
   classIds: string[];
+  color?: string;
+  /** Frame shape from `<<Node>>`, `<<Cloud>>`, …; a folder when absent. */
+  style?: 'node' | 'rectangle' | 'frame' | 'cloud' | 'database';
 }
 
 export interface ClassAst {
@@ -150,6 +172,8 @@ export interface ClassAst {
   classes: ClassDecl[];
   relationships: ClassRelationship[];
   hideEmptyMembers: boolean;
+  /** Notes in source order; absent when the diagram has none. */
+  notes?: DiagramNote[];
   /**
    * Namespace packages auto-created from namespaced class declarations. Empty
    * when no class name contained the configured separator (or `set separator

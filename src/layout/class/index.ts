@@ -3,7 +3,6 @@ import type {
   ClassDecl,
   ClassKind,
   ClassMember,
-  ClassPackage,
   ClassRelationship,
 } from '../../ast/class.js';
 import type { Scene, Shape } from '../../scene/types.js';
@@ -24,6 +23,10 @@ import {
   drawLayeredEdge,
   drawLayeredSelfLoop,
 } from '../common/edges.js';
+import { translateShapes } from '../common/shapes.js';
+import { placeNotes } from '../common/notes.js';
+import { expandTextShapes, richText } from '../common/text.js';
+import { layoutPackages, type PackagedLayout } from './packages.js';
 import type { BoxSize, EdgeStyle, NodeCenter, Position } from '../common/types.js';
 
 const BOX_PAD_X = 10;
@@ -99,20 +102,8 @@ const VISIBILITY_GLYPH: Record<string, string> = {
   package: '~',
 };
 
-// Namespace package (`set separator`) frame styling. Each level of nesting
-// inflates the owning class's reserved size by `PKG_PAD_X` horizontally and
-// (`PKG_PAD_Y` + `PKG_LABEL_H`) vertically so the class box sits inside its
-// frame stack. The frame is drawn as a rounded rectangle with the package
-// name rendered in the top-left of its header band.
-const PKG_PAD_X = 12;
-const PKG_PAD_Y = 8;
-const PKG_LABEL_H = 16;
-const PKG_LABEL_FONT = 12;
-const PKG_FILL = '#fbfbfb';
-const PKG_STROKE = '#888';
-
 export function layoutClass(ast: ClassAst): Scene {
-  if (ast.classes.length === 0) {
+  if (ast.classes.length === 0 && ast.packages.length === 0) {
     return {
       width: 220,
       height: 60,
@@ -131,26 +122,9 @@ export function layoutClass(ast: ClassAst): Scene {
     };
   }
 
-  // Compute the package nesting depth (0 = no package, 1 = single parent
-  // package, etc.) for every class so size measurement can reserve room for
-  // each enclosing namespace frame's padding + header label band.
-  const packageById = new Map<string, ClassPackage>();
-  for (const p of ast.packages) packageById.set(p.id, p);
-  const depthByClass = new Map<string, number>();
-  for (const c of ast.classes) depthByClass.set(c.id, packageDepth(c, packageById));
-
-  const innerSizes = new Map(
+  let sizes = new Map<string, BoxSize>(
     ast.classes.map((c) => [c.id, measureClass(c, isCompact(c, ast.hideEmptyMembers))]),
   );
-  // `sizes` is the inflated outer box (inner class box + nested package
-  // padding) used by the layout engine. `innerSizes` is reserved so the
-  // class box can be drawn at the inner offset later.
-  const sizes = new Map<string, BoxSize>();
-  for (const c of ast.classes) {
-    const inner = innerSizes.get(c.id)!;
-    const depth = depthByClass.get(c.id) ?? 0;
-    sizes.set(c.id, inflateForPackages(inner, depth));
-  }
   const titleHeight = ast.title ? TITLE_FONT + TITLE_GAP : 0;
 
   const selfLoops = ast.relationships.filter((r) => r.source === r.target);
@@ -160,11 +134,48 @@ export function layoutClass(ast: ClassAst): Scene {
 
   const direction: 'TB' | 'LR' = ast.direction === 'LR' ? 'LR' : 'TB';
 
-  const positions = nonLoops.length === 0 ? null : null;
-  const base =
-    nonLoops.length === 0
-      ? layoutGridResult(ast, sizes, titleHeight)
-      : layoutLayeredResult(ast, sizes, titleHeight, nonLoops, direction);
+  const layoutLevel = (
+    classes: ClassDecl[], levelSizes: Map<string, BoxSize>, rels: ClassRelationship[], top: number,
+  ): BaseLayoutResult => {
+    const level: ClassAst = { ...ast, classes };
+    return rels.length === 0
+      ? layoutGridResult(level, levelSizes, top)
+      : layoutLayeredResult(level, levelSizes, top, rels, direction);
+  };
+
+  let base: BaseLayoutResult;
+  let packaged: PackagedLayout | undefined;
+  if (ast.packages.length === 0) {
+    base = layoutLevel(ast.classes, sizes, nonLoops, titleHeight);
+  } else {
+    // Self-loops hang off the right edge; give them room inside the package.
+    const roomy = new Map(sizes);
+    for (const r of selfLoops) {
+      const sz = sizes.get(r.source);
+      if (sz) roomy.set(r.source, { ...sz, w: sz.w + SELF_LOOP_OUT + 28 });
+    }
+    packaged = layoutPackages(
+      ast, roomy, nonLoops, PAGE_PAD,
+      (ids, levelSizes, rels) => layoutLevel(
+        ids.map((id) => ({ id }) as ClassDecl), levelSizes, rels, 0),
+      (rel) => {
+        const edge = buildLayoutEdges([rel])[0]!;
+        return { fromId: edge.from, toId: edge.to, waypoints: [], rel: edge.rel, reversed: edge.reversed };
+      },
+    );
+    sizes = new Map([...packaged.sizes, ...sizes]);
+    const shift = <T extends { y?: number; cy?: number }>(p: T): T =>
+      ({ ...p, ...(p.y !== undefined ? { y: p.y + titleHeight } : {}), ...(p.cy !== undefined ? { cy: p.cy + titleHeight } : {}) });
+    translateShapes(packaged.frames, 0, titleHeight);
+    base = {
+      positions: new Map([...packaged.positions].map(([id, p]) => [id, shift(p)])),
+      centers: new Map([...packaged.centers].map(([id, c]) => [id, shift(c)])),
+      drawable: packaged.drawable,
+      width: packaged.width,
+      height: packaged.height + titleHeight,
+    };
+    shapes.push(...packaged.frames);
+  }
 
   const extraRight = selfLoopExtraWidth(selfLoops, base.positions, sizes);
   const totalWidth = base.width + extraRight;
@@ -200,27 +211,15 @@ export function layoutClass(ast: ClassAst): Scene {
     const pos = base.positions.get(c.id);
     if (!pos) continue;
     const compact = isCompact(c, ast.hideEmptyMembers);
-    const depth = depthByClass.get(c.id) ?? 0;
-    const outer = sizes.get(c.id)!;
-    const inner = innerSizes.get(c.id)!;
-    if (depth > 0) {
-      shapes.push(...drawPackageFrames(c, pos.x, pos.y, outer, depth, packageById));
-    }
-    // Offset the actual class box into the innermost package frame so it
-    // sits below the nested label bands and inside the padding.
-    const innerX = pos.x + depth * PKG_PAD_X;
-    const innerY = pos.y + depth * (PKG_PAD_Y + PKG_LABEL_H);
-    shapes.push(...drawClassBox(c, innerX, innerY, inner, compact));
+    shapes.push(...drawClassBox(c, pos.x, pos.y, sizes.get(c.id)!, compact));
   }
 
-  void positions;
+  const boxes = new Map(
+    [...base.positions].map(([id, p]) => [id, { ...p, ...sizes.get(id)! }]));
+  const canvas = placeNotes(
+    shapes, { width: totalWidth, height: base.height }, boxes, ast.notes ?? [], ast.relationships, PAGE_PAD);
 
-  return {
-    width: totalWidth,
-    height: base.height,
-    background: '#fff',
-    children: shapes,
-  };
+  return { ...canvas, background: '#fff', children: expandTextShapes(shapes) };
 }
 
 interface BaseLayoutResult {
@@ -456,11 +455,39 @@ function isCompact(c: ClassDecl, hideEmptyMembers: boolean): boolean {
   return true;
 }
 
+const SYMBOL = 22;
+
+function isSymbol(c: ClassDecl): boolean {
+  return c.classKind === 'circle' || c.classKind === 'diamond';
+}
+
+function drawSymbol(c: ClassDecl, x: number, y: number, sz: BoxSize): Shape[] {
+  const cx = x + sz.w / 2;
+  const r = SYMBOL / 2;
+  const style = { fill: c.fill ?? COLOR_BG_CLASS, stroke: c.borderColor ?? COLOR_LINE, strokeWidth: 1 };
+  if (c.classKind === 'diamond') {
+    return [{ type: 'polygon', points: [[cx, y], [cx + r, y + r], [cx, y + r * 2], [cx - r, y + r]], style }];
+  }
+  return [
+    { type: 'circle', cx, cy: y + r, r: r - 2, style },
+    ...richText(c.name, FONT_MEMBER).draw(cx, y + SYMBOL + 10, 'middle'),
+  ];
+}
+
+function hasSeparators(c: ClassDecl): boolean {
+  return c.members.some((m) => m.separator);
+}
+
 function measureClass(c: ClassDecl, compact: boolean): BoxSize {
+  if (c.classKind === 'diamond') return { w: SYMBOL, h: SYMBOL };
+  if (c.classKind === 'circle') {
+    const name = richText(c.name, FONT_MEMBER);
+    return { w: Math.max(SYMBOL, name.w), h: SYMBOL + name.h + 4 };
+  }
   if (compact) return measureCompact(c);
   const stereoLine = computeStereotypeLine(c);
   const stereoH = stereoLine ? Math.ceil(FONT_STEREO * 1.2) : 0;
-  const nameW = measureText(c.name, FONT_NAME).width;
+  const nameW = richText(c.name, FONT_NAME, true).w;
   const stereoW = stereoLine ? measureText(stereoLine, FONT_STEREO).width : 0;
 
   let memberLinesW = 0;
@@ -480,7 +507,7 @@ function measureClass(c: ClassDecl, compact: boolean): BoxSize {
 
   const contentW = Math.max(nameW, stereoW, memberLinesW);
   const w = Math.max(MIN_BOX_W, contentW + BOX_PAD_X * 2);
-  const titleH = BOX_PAD_Y + stereoH + Math.ceil(FONT_NAME * 1.2) + BOX_PAD_Y;
+  const titleH = BOX_PAD_Y + stereoH + nameHeight(c) + BOX_PAD_Y;
   const sections = bodySections(c);
   let bodyH = 0;
   for (const count of sections) {
@@ -503,8 +530,14 @@ function measureCompact(c: ClassDecl): BoxSize {
   return { w, h };
 }
 
+/** Height of the (possibly multi-line) class name. */
+function nameHeight(c: ClassDecl): number {
+  return Math.ceil(FONT_NAME * 1.2) * c.name.split('\n').length;
+}
+
 function bodySections(c: ClassDecl): number[] {
   if (c.classKind === 'enum') return [c.enumConstants.length];
+  if (hasSeparators(c)) return [c.members.length];
   const fields = c.members.filter((m) => m.memberKind === 'field').length;
   const methods = c.members.filter((m) => m.memberKind === 'method').length;
   return [fields, methods];
@@ -516,8 +549,8 @@ function computeStereotypeLine(c: ClassDecl): string {
   if (c.classKind === 'enum') return '«enumeration»';
   if (c.classKind === 'abstract') return '«abstract»';
   if (c.classKind === 'annotation') return '«annotation»';
-  if (c.classKind === 'record') return '«record»';
-  return '';
+  if (c.classKind === 'class' || c.classKind === 'object' || c.classKind === 'json') return '';
+  return `«${c.classKind}»`;
 }
 
 function bgFor(kind: ClassKind): string {
@@ -527,7 +560,6 @@ function bgFor(kind: ClassKind): string {
     case 'abstract':   return COLOR_BG_ABSTRACT;
     case 'annotation': return COLOR_BG_ANNOTATION;
     case 'record':     return COLOR_BG_RECORD;
-    case 'class':
     default:           return COLOR_BG_CLASS;
   }
 }
@@ -535,11 +567,7 @@ function bgFor(kind: ClassKind): string {
 function formatMember(m: ClassMember): string {
   // The visibility character is intentionally omitted here — it's rendered as
   // a colored icon at the left of the row by `drawMemberSection`. We only
-  // emit the `{static}`/`{abstract}` modifier prefix plus the member body.
-  const mods: string[] = [];
-  if (m.isStatic) mods.push('{static}');
-  if (m.isAbstract) mods.push('{abstract}');
-  const prefix = mods.length ? mods.join(' ') + ' ' : '';
+  // emit the member body; static/abstract are shown as underline/italic.
   // `displayText` is set by the parser for member lines that didn't fit the
   // UML `name : type` shape (e.g. Java-style `String data`, `void methods()`).
   // Render them verbatim instead of reconstructing from name/type/params.
@@ -548,7 +576,7 @@ function formatMember(m: ClassMember): string {
     : m.memberKind === 'method'
       ? `${m.name}(${m.params})${m.type ? ': ' + m.type : ''}`
       : `${m.name}${m.type ? ': ' + m.type : ''}`;
-  return prefix + body;
+  return body;
 }
 
 /**
@@ -630,10 +658,11 @@ function drawVisibilityIcon(m: ClassMember, x: number, y: number): Shape | null 
 }
 
 function drawClassBox(c: ClassDecl, x: number, y: number, sz: BoxSize, compact: boolean): Shape[] {
+  if (isSymbol(c)) return drawSymbol(c, x, y, sz);
   if (compact) return drawCompactBadge(c, x, y, sz);
   const stereoLine = computeStereotypeLine(c);
   const stereoH = stereoLine ? Math.ceil(FONT_STEREO * 1.2) : 0;
-  const titleH = BOX_PAD_Y + stereoH + Math.ceil(FONT_NAME * 1.2) + BOX_PAD_Y;
+  const titleH = BOX_PAD_Y + stereoH + nameHeight(c) + BOX_PAD_Y;
   const bg = c.fill ?? bgFor(c.classKind);
   const stroke = c.borderColor ?? COLOR_LINE;
   // `bold` → thicker stroke; `dashed` / `dotted` → strokeDasharray patterns.
@@ -686,7 +715,7 @@ function drawClassBox(c: ClassDecl, x: number, y: number, sz: BoxSize, compact: 
     }
   }
 
-  let textY = y + BOX_PAD_Y + Math.ceil(FONT_STEREO * 0.9);
+  const textY = y + BOX_PAD_Y + Math.ceil(FONT_STEREO * 0.9);
   if (stereoLine) {
     shapes.push({
       type: 'text',
@@ -697,14 +726,13 @@ function drawClassBox(c: ClassDecl, x: number, y: number, sz: BoxSize, compact: 
       baseline: 'alphabetic',
       font: { family: FONT_FAMILY, size: FONT_STEREO, color: '#000' },
     });
-    textY += Math.ceil(FONT_STEREO * 1.2);
   }
 
   const nameFontStyle: 'italic' | 'normal' = c.classKind === 'abstract' ? 'italic' : 'normal';
   shapes.push({
     type: 'text',
     x: x + sz.w / 2,
-    y: textY + Math.ceil(FONT_NAME * 0.9),
+    y: y + BOX_PAD_Y + stereoH + Math.ceil(FONT_NAME * 0.95),
     text: c.name,
     anchor: 'middle',
     baseline: 'alphabetic',
@@ -721,6 +749,11 @@ function drawClassBox(c: ClassDecl, x: number, y: number, sz: BoxSize, compact: 
     return shapes;
   }
 
+  if (hasSeparators(c)) {
+    shapes.push(...drawMemberSection(x, yCursor, sz.w, c.members));
+    return shapes;
+  }
+
   const fields = c.members.filter((m) => m.memberKind === 'field');
   const methods = c.members.filter((m) => m.memberKind === 'method');
   if (fields.length > 0) {
@@ -734,30 +767,25 @@ function drawClassBox(c: ClassDecl, x: number, y: number, sz: BoxSize, compact: 
   return shapes;
 }
 
-function badgeLetterFor(c: ClassDecl): string {
-  if (c.stereotype) {
-    const ch = c.stereotype.trim()[0];
-    if (ch) return ch.toUpperCase();
-  }
-  switch (c.classKind) {
-    case 'class':      return 'C';
-    case 'interface':  return 'I';
-    case 'enum':       return 'E';
-    case 'abstract':   return 'A';
-    case 'annotation': return '@';
-    case 'record':     return 'R';
-  }
-}
+const BADGES: Partial<Record<ClassKind, [letter: string, color: string]>> = {
+  class: ['C', BADGE_COLOR_CLASS],
+  interface: ['I', BADGE_COLOR_INTERFACE],
+  enum: ['E', BADGE_COLOR_ENUM],
+  abstract: ['A', BADGE_COLOR_ABSTRACT],
+  annotation: ['@', BADGE_COLOR_ANNOTATION],
+  record: ['R', BADGE_COLOR_RECORD],
+  entity: ['E', BADGE_COLOR_CLASS],
+  exception: ['X', '#d94321'],
+  metaclass: ['M', '#8a8a8a'],
+  protocol: ['P', '#8a8a8a'],
+  stereotype: ['S', '#d45fd4'],
+  struct: ['S', '#8a8a8a'],
+  dataclass: ['D', '#6b3fb8'],
+};
 
-function badgeColorFor(kind: ClassKind): string {
-  switch (kind) {
-    case 'class':      return BADGE_COLOR_CLASS;
-    case 'interface':  return BADGE_COLOR_INTERFACE;
-    case 'enum':       return BADGE_COLOR_ENUM;
-    case 'abstract':   return BADGE_COLOR_ABSTRACT;
-    case 'annotation': return BADGE_COLOR_ANNOTATION;
-    case 'record':     return BADGE_COLOR_RECORD;
-  }
+function badgeFor(c: ClassDecl): [letter: string, color: string] {
+  if (c.spot) return [c.spot.letter, c.spot.color];
+  return BADGES[c.classKind] ?? ['C', BADGE_COLOR_CLASS];
 }
 
 function drawCompactBadge(c: ClassDecl, x: number, y: number, sz: BoxSize): Shape[] {
@@ -774,12 +802,12 @@ function drawCompactBadge(c: ClassDecl, x: number, y: number, sz: BoxSize): Shap
   shapes.push({
     type: 'circle',
     cx, cy, r: BADGE_R,
-    style: { fill: badgeColorFor(c.classKind), stroke: COLOR_LINE, strokeWidth: 1 },
+    style: { fill: badgeFor(c)[1], stroke: COLOR_LINE, strokeWidth: 1 },
   });
   shapes.push({
     type: 'text',
     x: cx, y: cy,
-    text: badgeLetterFor(c),
+    text: badgeFor(c)[0],
     anchor: 'middle',
     baseline: 'middle',
     font: { family: FONT_FAMILY, size: BADGE_NAME_FONT - 1, weight: 'bold', color: '#fff' },
@@ -847,6 +875,23 @@ function drawSection(x: number, yTop: number, w: number, lines: string[]): Shape
   return shapes;
 }
 
+function drawMemberSeparator(m: ClassMember, x: number, cy: number, w: number): Shape[] {
+  const title = richText(m.displayText ?? '', FONT_MEMBER);
+  const gap = title.w > 0 ? title.w / 2 + 4 : 0;
+  const mid = x + w / 2;
+  const style = {
+    stroke: COLOR_LINE,
+    strokeWidth: m.separator === 'thick' ? 2 : 1,
+    ...(m.separator === 'dotted' ? { strokeDasharray: '1,2' } : {}),
+  };
+  const shapes: Shape[] = [];
+  for (const dy of m.separator === 'double' ? [-1, 1] : [0]) {
+    shapes.push({ type: 'line', x1: x, y1: cy + dy, x2: gap > 0 ? mid - gap : x + w, y2: cy + dy, style });
+    if (gap > 0) shapes.push({ type: 'line', x1: mid + gap, y1: cy + dy, x2: x + w, y2: cy + dy, style });
+  }
+  return [...shapes, ...title.draw(mid, cy, 'middle')];
+}
+
 /**
  * Member-row variant of {@link drawSection} that draws a visibility icon at
  * the left of each row (private/protected/package/public → square/diamond/
@@ -869,6 +914,11 @@ function drawMemberSection(
   });
   let y = yTop + SEP_PAD;
   for (const m of members) {
+    if (m.separator) {
+      shapes.push(...drawMemberSeparator(m, x, y + ROW_HEIGHT / 2, w));
+      y += ROW_HEIGHT;
+      continue;
+    }
     const reserve = memberIconReserve(m);
     if (reserve > 0) {
       const icon = drawVisibilityIcon(m, x + BOX_PAD_X, y);
@@ -881,103 +931,20 @@ function drawMemberSection(
       text: formatMember(m),
       anchor: 'start',
       baseline: 'alphabetic',
-      font: { family: FONT_FAMILY, size: FONT_MEMBER, color: '#000' },
+      font: {
+        family: FONT_FAMILY, size: FONT_MEMBER, color: '#000',
+        ...(m.isAbstract ? { style: 'italic' as const } : {}),
+      },
     });
+    if (m.isStatic) {
+      const left = x + BOX_PAD_X + reserve;
+      const width = measureText(formatMember(m), FONT_MEMBER).width;
+      shapes.push({
+        type: 'line', x1: left, y1: y + ROW_HEIGHT - 2, x2: left + width, y2: y + ROW_HEIGHT - 2,
+        style: { stroke: '#000', strokeWidth: 0.75 },
+      });
+    }
     y += ROW_HEIGHT;
-  }
-  return shapes;
-}
-
-/**
- * Walk a class's package chain from leaf to root and count the levels. Used to
- * inflate the class's reserved bounding box so each enclosing namespace frame
- * gets `PKG_PAD_X`/`PKG_PAD_Y` padding and a `PKG_LABEL_H` label band.
- */
-function packageDepth(c: ClassDecl, packageById: Map<string, ClassPackage>): number {
-  let depth = 0;
-  let id = c.packageId;
-  while (id !== undefined) {
-    depth++;
-    const pkg = packageById.get(id);
-    if (!pkg) break;
-    id = pkg.parentId;
-  }
-  return depth;
-}
-
-/**
- * Grow a class's measured size to make room for `depth` nested namespace frames
- * (each frame adds `2 * PKG_PAD_X` horizontally, plus `PKG_LABEL_H` + `PKG_PAD_Y`
- * vertically — the label sits at the top, the bottom carries only padding).
- */
-function inflateForPackages(inner: BoxSize, depth: number): BoxSize {
-  if (depth === 0) return inner;
-  return {
-    w: inner.w + depth * (PKG_PAD_X * 2),
-    h: inner.h + depth * (PKG_LABEL_H + PKG_PAD_Y * 2),
-  };
-}
-
-/**
- * Draw the stack of namespace frames around a class. The outermost frame
- * exactly matches the inflated outer box (`outer`); each subsequent frame
- * shrinks by one padding ring (`PKG_PAD_X` on the sides, `PKG_LABEL_H +
- * PKG_PAD_Y` at the top, `PKG_PAD_Y` at the bottom) and carries the next
- * package's name in its header. Frames are emitted outer-first so the
- * deepest frame and the class box layer on top in declaration order.
- */
-function drawPackageFrames(
-  c: ClassDecl,
-  x: number,
-  y: number,
-  outer: BoxSize,
-  depth: number,
-  packageById: Map<string, ClassPackage>,
-): Shape[] {
-  if (depth === 0 || !c.packageId) return [];
-  // Resolve the chain from leaf to root, then reverse so the outermost
-  // package is drawn first (its frame is the largest).
-  const chain: ClassPackage[] = [];
-  let id: string | undefined = c.packageId;
-  while (id !== undefined) {
-    const pkg = packageById.get(id);
-    if (!pkg) break;
-    chain.push(pkg);
-    id = pkg.parentId;
-  }
-  chain.reverse();
-
-  const shapes: Shape[] = [];
-  let frameX = x;
-  let frameY = y;
-  let frameW = outer.w;
-  let frameH = outer.h;
-  for (const pkg of chain) {
-    shapes.push({
-      type: 'rect',
-      x: frameX,
-      y: frameY,
-      w: frameW,
-      h: frameH,
-      rx: 4,
-      ry: 4,
-      style: { fill: PKG_FILL, stroke: PKG_STROKE, strokeWidth: 1 },
-    });
-    shapes.push({
-      type: 'text',
-      x: frameX + 8,
-      y: frameY + PKG_LABEL_H - 4,
-      text: pkg.name,
-      anchor: 'start',
-      baseline: 'alphabetic',
-      font: { family: FONT_FAMILY, size: PKG_LABEL_FONT, weight: 'bold', color: '#333' },
-    });
-    // Shrink to the next inner frame: leave the label band + padding above
-    // and equal padding on the other three sides.
-    frameX += PKG_PAD_X;
-    frameY += PKG_LABEL_H + PKG_PAD_Y;
-    frameW -= PKG_PAD_X * 2;
-    frameH -= PKG_LABEL_H + PKG_PAD_Y * 2;
   }
   return shapes;
 }

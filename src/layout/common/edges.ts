@@ -50,6 +50,7 @@ export function drawLayeredEdge(
   },
 ): Shape[] {
   const { fromId, toId, waypoints, rel, positions, sizes, centers, style } = params;
+  if (rel.lineStyle === 'hidden') return [];
   const lateralOffset = params.lateralOffset ?? 0;
   const curve = params.curve ?? 'straight';
   const labelBox = params.labelBox;
@@ -282,6 +283,11 @@ export function drawLayeredSelfLoop(
  * identically.
  */
 function resolveLineStyle(rel: EdgeAttrs, stroke: string): Style {
+  const style = baseLineStyle(rel, stroke);
+  return rel.lineWidth ? { ...style, strokeWidth: rel.lineWidth } : style;
+}
+
+function baseLineStyle(rel: EdgeAttrs, stroke: string): Style {
   const variant = rel.lineStyle ?? (rel.style === 'dashed' ? 'dashed' : 'solid');
   switch (variant) {
     case 'bold':

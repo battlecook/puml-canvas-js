@@ -361,7 +361,7 @@ describe('sequence layout', () => {
     // No literal `\n` rendered
     expect(texts.some((t) => t.includes('\\n'))).toBe(false);
     // Diagram width must have grown to fit the longest line
-    expect(scene.width).toBeGreaterThan(150);
+    expect(scene.width).toBeGreaterThan(compile('@startuml\nAlice -> Alice: x\n@enduml').width);
   });
 
   it('renders distinct marker shapes per arrow variant', () => {
@@ -1269,8 +1269,8 @@ describe('sequence layout', () => {
   });
 
   it('mirrors self-message to the LEFT for reverse arrow (`A <- A`)', () => {
-    const forward = compile('@startuml\nAlice -> Alice: hello\n@enduml');
-    const reverse = compile('@startuml\nAlice <- Alice: hello\n@enduml');
+    const forward = compile('@startuml\nAlice -> Alice: hello there\n@enduml');
+    const reverse = compile('@startuml\nAlice <- Alice: hello there\n@enduml');
 
     // Forward case: lifeline at lower x, loop extends to the right
     const fwdPolyline = forward.children.find((s) => s.type === 'polyline') as {
@@ -1296,7 +1296,7 @@ describe('sequence layout', () => {
 
     // Reverse text uses anchor='end' so it extends leftward from the lifeline.
     const revHelloText = reverse.children.find(
-      (s) => s.type === 'text' && (s as { text: string }).text === 'hello',
+      (s) => s.type === 'text' && (s as { text: string }).text === 'hello there',
     ) as { anchor?: string };
     expect(revHelloText.anchor).toBe('end');
   });
@@ -2123,7 +2123,7 @@ describe('sequence layout — `mainframe`', () => {
       'note right: this is another note',
       'Bob->Bob : I am thinking',
       'note left',
-      'a note can also be defined on several lines',
+      'a note can also be defined on several lines when it is long',
       'end note',
       '@enduml',
     ].join('\n');
@@ -2174,7 +2174,7 @@ describe('sequence layout — `mainframe`', () => {
     // The second note must be within ~30 px of the ok arrow's y.
     expect(Math.abs(note2Top - okArrow!.y1)).toBeLessThanOrEqual(30);
 
-    // The long block-note line "a note can also be defined on several lines"
+    // The long block-note line "a note can also be defined on several lines when it is long"
     // exceeds MAX_NOTE_W and must wrap to two or more text shapes. The
     // wrapped pieces are emitted as separate text shapes for the third note.
     const note3Bottom = Math.max(
@@ -2189,7 +2189,7 @@ describe('sequence layout — `mainframe`', () => {
     // The original 43-char line must NOT appear verbatim — it was wrapped.
     expect(
       note3Texts.every(
-        (t) => t.text !== 'a note can also be defined on several lines',
+        (t) => t.text !== 'a note can also be defined on several lines when it is long',
       ),
     ).toBe(true);
   });

@@ -459,7 +459,7 @@ describe('component diagram — attached notes around a single component', () =>
     // bbox. Then verify the polygon is on the expected side of the component.
     const texts = findShape(scene, isText);
     const findNoteFor = (bodyFragment: string): Poly => {
-      const t = texts.find((tt) => tt.text === bodyFragment);
+      const t = texts.find((tt) => tt.text.startsWith(bodyFragment));
       expect(t).toBeDefined();
       const poly = notePolys.find((p) => {
         const b = bboxOf(p);

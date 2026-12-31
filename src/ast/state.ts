@@ -1,3 +1,4 @@
+import type { DiagramNote } from '../parser/common/source.js';
 import type { EndMarker } from './class.js';
 
 export type StateKind =
@@ -108,6 +109,8 @@ export interface StateAst {
   title: string;
   states: StateNode[];
   transitions: StateTransition[];
+  /** Notes in source order; absent when the diagram has none. */
+  notes?: DiagramNote[];
   /**
    * Diagram flow direction. `'TB'` (top-to-bottom, the default) stacks
    * sibling top-level states vertically; `'LR'` (left-to-right) packs them

@@ -26,7 +26,7 @@ export const SET_SEPARATOR = /^set\s+separator\s+(\S+)\s*$/i;
 // opening `{`) that may include `extends`/`implements` clauses and a
 // `#<styleBlock>`. It's parsed in code; see `parseDeclTail`.
 export const CLASS_DECL = new RegExp(
-  String.raw`^(?:([+\-#~])\s*)?(abstract\s+class|abstract|class|interface|enum|annotation|record)\s+` +
+  String.raw`^(?:([+\-#~])\s*)?(abstract\s+class|abstract|class|interface|enum|annotation|record|entity|exception|metaclass|protocol|stereotype|struct|dataclass|object|circle|diamond)\s+` +
     CLASS_NAME +
     String.raw`(?:\s+as\s+(\S+))?` +
     String.raw`(?:\s+<<\s*([^>]+?)\s*>>)?` +
@@ -50,7 +50,7 @@ export const DIRECTION_TB = /^top\s+to\s+bottom\s+direction\s*$/i;
 // allows `$`-prefixed IDs inside a normal `class $X` declaration; this prefix
 // only fires when something appears BEFORE the visibility marker / `class`
 // keyword.
-export const LEADING_TAG = /^(\$\S+)\s+(?=(?:[+\-#~]\s*)?(?:abstract\s+|class\b|interface\b|enum\b|annotation\b|record\b))/i;
+export const LEADING_TAG = /^(\$\S+)\s+(?=(?:[+\-#~]\s*)?(?:abstract\s+|class\b|interface\b|enum\b|annotation\b|record\b|entity\b|struct\b))/i;
 
 export const BODY_OPEN = /^\{\s*$/;
 export const BODY_CLOSE = /^\}\s*$/;
@@ -74,14 +74,19 @@ export const ENUM_CONSTANT = /^([A-Za-z_]\w*)\s*$/;
 // dot count is a length hint, not a semantic distinction.
 export const ARROW = /(?:<\||<|o|\*|[+#x}{^])?(?:-+|\.+)(?:\|>|>|o|\*|[+#x}{^])?/g;
 export const ARROW_FULL = /^(?:<\||<|o|\*|[+#x}{^])?(?:-+|\.+)(?:\|>|>|o|\*|[+#x}{^])?$/;
-export const REL_LEFT = /^("[^"]+"|\[[^\]]+\]|\([^)]+\)|:[^:"]+:|[^\s"]+)(?:\s+"([^"]+)")?\s*$/;
-export const REL_RIGHT = /^(?:"([^"]+)"\s+)?("[^"]+"|\[[^\]]+\]|\([^)]+\)|:[^:"]+:|[^\s"]+)\s*$/;
+export const REL_LEFT = /^("[^"]+"|\[[^\]]+\]|\([^)]+\)|:[^:"]+:|[^\s"]+)(?:\s+"([^"]+)"(?:\/(\S+))?)?\s*$/;
+export const REL_RIGHT = /^(?:"([^"]+)"(?:\/(\S+))?\s+)?("[^"]+"|\[[^\]]+\]|\([^)]+\)|:[^:"]+:|[^\s"]+)\s*$/;
 
-export const NOTE_FLOATING = /^note\s+(?:"([^"]+)"|(\S+))\s+as\s+(\S+)\s*$/i;
-export const NOTE_OF_INLINE = /^note\s+(left|right|top|bottom)\s+of\s+(\S+)\s*:\s*(.+)$/i;
-export const NOTE_OF_BLOCK = /^note\s+(left|right|top|bottom)\s+of\s+(\S+)\s*$/i;
-export const NOTE_AS_BLOCK = /^note\s+as\s+(\S+)\s*$/i;
-export const NOTE_END = /^end\s+note\s*$/i;
+// `package "Name" as Alias <<Style>> #color {`
+export const PACKAGE_OPEN =
+  /^(package|namespace)\s+(?:"([^"]+)"|([^\s{#<"]+))?(?:\s+as\s+([^\s{#<]+))?\s*(?:<<\s*([^>]*?)\s*>>)?\s*(#[^\s{]+)?\s*\{\s*(\})?\s*$/i;
+export const TOGETHER_OPEN = /^together\s*(?:\w+\s*)?\{\s*$/i;
+/** `() Name` and `<> Name` short forms. */
+export const SYMBOL_DECL = /^(\(\)|<>)\s+(?:"([^"]+)"|([\w$.]+))(?:\s+as\s+(\S+))?\s*$/;
+/** `Foo : member` outside of a class body. */
+export const MEMBER_LINE = /^(?:"([^"]+)"|([\w$.]+))\s*:(?!:)\s*(.+)$/;
+export const JSON_OPEN = /^json\s+(?:"([^"]+)"|(\S+?))(?:\s+as\s+(\S+))?\s*\{\s*$/i;
+export const MEMBER_SEPARATOR = /^(--|\.\.|==|__)(?:(.*?)\1)?\s*$/;
 
 export function extractName(quoted: string | undefined, bare: string | undefined): string {
   return (quoted ?? bare ?? '').trim();

@@ -18,6 +18,9 @@ import {
   type XLabelInput,
 } from '../engine/index.js';
 import { separatedSplinePoints } from '../common/edges.js';
+import { placeNotes } from '../common/notes.js';
+import { translateShapes } from '../common/shapes.js';
+import { drawSelfLoops, selfLoopRoom } from './self-loops.js';
 import {
   buildObstacles,
   pathBlocked,
@@ -112,32 +115,24 @@ interface Box {
 export function layoutStateNested(ast: StateAst): Scene {
   const titleHeight = ast.title ? TITLE_FONT + TITLE_GAP : 0;
   const topBoxes = ast.states.map((n) => layoutStateNode(n, ast.transitions));
-  // Default to PlantUML's top-to-bottom flow: sibling top-level composite
-  // states stack vertically (one box per row). Only when the source opts
-  // into `left to right direction` do we revert to the horizontal
-  // row-packing behaviour. Children inside a composite always flow
-  // horizontally regardless of this setting.
-  const rows = ast.direction === 'LR'
-    ? packIntoRows(topBoxes, MAX_ROW_W)
-    : topBoxes.map((b) => [b]);
-
-  let cursorY = PAGE_PAD + titleHeight;
-  let maxRowW = 0;
-  const rowMeta: Array<{ rowW: number; rowH: number; y: number }> = [];
-  for (const row of rows) {
-    let rowW = 0;
-    let rowH = 0;
-    for (let i = 0; i < row.length; i++) {
-      rowW += row[i]!.w;
-      if (i < row.length - 1) rowW += CHILD_GAP;
-      rowH = Math.max(rowH, row[i]!.h);
-    }
-    maxRowW = Math.max(maxRowW, rowW);
-    rowMeta.push({ rowW, rowH, y: cursorY });
-    cursorY += rowH + CHILD_GAP;
-  }
-  const totalW = maxRowW + PAGE_PAD * 2;
-  const totalH = cursorY - CHILD_GAP + PAGE_PAD;
+  // Rank the top-level states by the transitions between them. Endpoints nested
+  // inside a composite count for the composite itself, so the ranking sees
+  // e.g. `State2 --> State3[H*]` as State2 → State3.
+  const topOf = new Map<string, string>();
+  const claim = (node: StateNode, top: string): void => {
+    topOf.set(node.id, top);
+    for (const c of node.children) claim(c, top);
+  };
+  for (const s of ast.states) claim(s, s.id);
+  const lifted = ast.transitions
+    .map((t) => ({ ...t, source: topOf.get(t.source) ?? t.source, target: topOf.get(t.target) ?? t.target }))
+    .filter((t) => t.source !== t.target);
+  const direction = ast.direction === 'LR' ? 'LR' : 'TB';
+  const arrangement = lifted.length > 0
+    ? arrangeSugiyama(ast.states, topBoxes, lifted, { direction, nodeSep: 50 })
+    : stackArrange(topBoxes, direction);
+  const totalW = arrangement.innerW + PAGE_PAD * 2;
+  const totalH = arrangement.innerH + titleHeight + PAGE_PAD * 2;
 
   const positions = new Map<string, AbsPos>();
   const shapes: Shape[] = [];
@@ -154,21 +149,17 @@ export function layoutStateNested(ast: StateAst): Scene {
     });
   }
 
-  for (let r = 0; r < rows.length; r++) {
-    const row = rows[r]!;
-    const meta = rowMeta[r]!;
-    let cursorX = PAGE_PAD + (maxRowW - meta.rowW) / 2;
-    for (const box of row) {
-      shapes.push(...box.draw(cursorX, meta.y, positions));
-      cursorX += box.w + CHILD_GAP;
-    }
-  }
+  arrangement.place(PAGE_PAD, PAGE_PAD + titleHeight, arrangement.innerW, positions, shapes);
 
   const { shapes: transitionShapes, labelBoxes } = drawTransitionsUnified(
     ast.transitions,
     positions,
   );
   shapes.push(...transitionShapes);
+  for (const [id, box] of positions) {
+    shapes.push(...drawSelfLoops(
+      ast.transitions.filter((t) => t.source === id && t.target === id), box));
+  }
 
   // Grow the scene to contain any edge label that the xlabel pass pushed
   // outside the node bounding box (PlantUML grows the drawing to fit external
@@ -182,6 +173,8 @@ export function layoutStateNested(ast: StateAst): Scene {
     background: '#fff',
     children: shapes,
   };
+  let shiftX = 0;
+  let shiftY = 0;
   if (labelBoxes.size > 0) {
     let minX = 0;
     let minY = 0;
@@ -195,6 +188,8 @@ export function layoutStateNested(ast: StateAst): Scene {
     }
     const dx = minX < 0 ? PAGE_PAD - minX : 0;
     const dy = minY < 0 ? PAGE_PAD - minY : 0;
+    shiftX = dx;
+    shiftY = dy;
     const padRight = maxX > totalW ? maxX - totalW + PAGE_PAD : 0;
     const padBottom = maxY > totalH ? maxY - totalH + PAGE_PAD : 0;
     if (dx !== 0 || dy !== 0 || padRight !== 0 || padBottom !== 0) {
@@ -207,64 +202,20 @@ export function layoutStateNested(ast: StateAst): Scene {
       };
     }
   }
-  return scene;
+  if (!ast.notes) return scene;
+  // `positions` predates any shift applied above; bring it along.
+  const moved = new Map([...positions].map(([id, p]) => [id, { ...p, x: p.x + shiftX, y: p.y + shiftY }]));
+  return { ...scene, ...placeNotes(shapes, scene, moved, ast.notes, ast.transitions, PAGE_PAD) };
 }
 
-/**
- * Translate every shape in-place by (dx, dy). Used to shift the whole drawing
- * back into positive coordinate space after the canvas grows to fit labels that
- * spilled past the top/left edge. Handles every Shape variant the state layout
- * emits (rect, line, text, circle, polygon, path).
- */
-function translateShapes(shapes: Shape[], dx: number, dy: number): void {
-  if (dx === 0 && dy === 0) return;
-  for (const s of shapes) {
-    switch (s.type) {
-      case 'rect':
-      case 'text':
-        s.x += dx;
-        s.y += dy;
-        break;
-      case 'line':
-        s.x1 += dx;
-        s.y1 += dy;
-        s.x2 += dx;
-        s.y2 += dy;
-        break;
-      case 'circle':
-        s.cx += dx;
-        s.cy += dy;
-        break;
-      case 'polygon':
-      case 'polyline':
-        s.points = s.points.map(([x, y]) => [x + dx, y + dy]);
-        break;
-      case 'path':
-        s.d = translatePathD(s.d, dx, dy);
-        break;
-      default:
-        break;
-    }
-  }
-}
-
-/**
- * Translate every absolute coordinate pair in an SVG path `d` string by
- * (dx, dy). Our path data only uses absolute M/L/C commands with space- and
- * comma-separated `x y` pairs (see `bezierPathShape`), so a positional pass over
- * the numeric pairs is sufficient and safe.
- */
-function translatePathD(d: string, dx: number, dy: number): string {
-  let idx = 0;
-  return d.replace(/-?\d*\.?\d+(?:e-?\d+)?/gi, (tok) => {
-    const n = Number(tok);
-    const shifted = idx % 2 === 0 ? n + dx : n + dy;
-    idx++;
-    return fmtNum(shifted);
-  });
-}
-
+/** Lay out a state, reserving room on its right for self-transitions. */
 function layoutStateNode(node: StateNode, allTrans: StateTransition[]): Box {
+  const box = layoutStateBody(node, allTrans);
+  const room = selfLoopRoom(allTrans.filter((t) => t.source === node.id && t.target === node.id));
+  return room === 0 ? box : { ...box, w: box.w + room };
+}
+
+function layoutStateBody(node: StateNode, allTrans: StateTransition[]): Box {
   if (node.children.length === 0) {
     return layoutLeaf(node);
   }
@@ -344,6 +295,23 @@ interface Arrangement {
     posMap: Map<string, AbsPos>,
     out: Shape[],
   ): void;
+}
+
+/** Unconnected top-level states: a column for TB, wrapped rows for LR. */
+function stackArrange(boxes: Box[], direction: 'TB' | 'LR'): Arrangement {
+  if (direction === 'LR') return rowWrapArrange(boxes);
+  const innerW = Math.max(...boxes.map((b) => b.w));
+  return {
+    innerW,
+    innerH: boxes.reduce((h, b) => h + b.h, 0) + CHILD_GAP * (boxes.length - 1),
+    place(originX, originY, contentW, posMap, out) {
+      let y = originY;
+      for (const b of boxes) {
+        out.push(...b.draw(originX + (contentW - b.w) / 2, y, posMap));
+        y += b.h + CHILD_GAP;
+      }
+    },
+  };
 }
 
 function rowWrapArrange(childBoxes: Box[]): Arrangement {
@@ -529,13 +497,20 @@ function regionsArrange(
 // Dispatcher: the rest of the nested layout code (composite frame, regions,
 // row-wrap fallback) is shared between both backends. Only the layered
 // placement of children that have intra-composite transitions differs.
+interface ArrangeOptions {
+  /** Overrides the simple-chain heuristic. */
+  direction?: 'TB' | 'LR';
+  nodeSep?: number;
+}
+
 function arrangeSugiyama(
   childNodes: StateNode[],
   childBoxes: Box[],
   intra: StateTransition[],
+  opts: ArrangeOptions = {},
 ): Arrangement {
   return useEngineForNestedState
-    ? engineSugiyamaArrange(childNodes, childBoxes, intra)
+    ? engineSugiyamaArrange(childNodes, childBoxes, intra, opts)
     : sugiyamaArrange(childNodes, childBoxes, intra);
 }
 
@@ -555,6 +530,7 @@ function engineSugiyamaArrange(
   childNodes: StateNode[],
   childBoxes: Box[],
   intra: StateTransition[],
+  opts: ArrangeOptions,
 ): Arrangement {
   const idToBox = new Map(childNodes.map((n, i) => [n.id, childBoxes[i]!]));
 
@@ -564,7 +540,14 @@ function engineSugiyamaArrange(
   // `state X { State1 -> State2 }` example renders as State1 ▸ State2
   // side-by-side, not stacked). We pass the hint via the wrapping
   // subgraph's `direction`; the engine honors that for child placement.
-  const chainDirection: 'TB' | 'LR' = detectSimpleChain(childNodes, intra) ? 'LR' : 'TB';
+  const chainDirection: 'TB' | 'LR' = opts.direction
+    ?? (detectSimpleChain(childNodes, intra) ? 'LR' : 'TB');
+  // Ranks must be far enough apart for a transition label to fit between them.
+  const labels = intra.filter((t) => t.label).map((t) => measureLabelBox(t.label));
+  const rankSep = labels.length === 0
+    ? LAYER_GAP
+    : LAYER_GAP + Math.max(...labels.map((l) => (chainDirection === 'LR' ? l.w : l.h)));
+  const nodeSep = opts.nodeSep ?? CHILD_GAP;
 
   // Subgraph wrapping all children. The engine recursively lays out any
   // subgraph whose `direction` differs from the enclosing context, so
@@ -572,7 +555,7 @@ function engineSugiyamaArrange(
   // it as `'TB'` (the engine default) keeps the existing vertical layout.
   const SG_ID = '__state_region__';
   const subgraphs = new Map<string, SubgraphSpec>([
-    [SG_ID, { id: SG_ID, direction: chainDirection, nodeSep: CHILD_GAP, rankSep: LAYER_GAP }],
+    [SG_ID, { id: SG_ID, direction: chainDirection, nodeSep, rankSep }],
   ]);
   const nodes = new Map<string, NodeSpec>();
   for (const n of childNodes) {
@@ -607,8 +590,8 @@ function engineSugiyamaArrange(
   const graph: LayoutGraph = { nodes, edges, subgraphs };
   const result = new DotSugiyamaEngine().layout(graph, {
     defaultDirection: 'TB',
-    nodeSep: CHILD_GAP,
-    rankSep: LAYER_GAP,
+    nodeSep,
+    rankSep,
     margin: 0,
   });
 
@@ -696,6 +679,12 @@ function detectSimpleChain(
     (t) => realIds.has(t.source) && realIds.has(t.target) && t.source !== t.target,
   );
   if (realEdges.length !== real.length - 1) return false;
+  // PlantUML reads a single-dash arrow (`->`) as "beside" and a longer one
+  // (`-->`) as "below", unless an explicit direction says otherwise.
+  const horizontal = (t: StateTransition): boolean =>
+    t.direction ? t.direction === 'left' || t.direction === 'right'
+      : (t.arrowToken.match(/[-.]/g) ?? []).length === 1;
+  if (real.length > 1 && !realEdges.every(horizontal)) return false;
 
   // 3. Per-node in/out degree.
   const inDeg = new Map<string, number>();
@@ -1026,7 +1015,7 @@ function drawTransitionsUnified(
   //    assign each a symmetric lateral offset.
   const groups = new Map<string, StateTransition[]>();
   for (const t of transitions) {
-    if (t.source === t.target) continue; // self-loops unsupported here
+    if (t.source === t.target) continue; // drawn by `drawSelfLoops`
     const a = t.source;
     const b = t.target;
     const key = a < b ? `${a} ${b}` : `${b} ${a}`;
@@ -1386,6 +1375,7 @@ function emitTransition(
   labelBox: { x: number; y: number; w: number; h: number } | undefined,
 ): Shape[] {
   const t = plan.t;
+  if (t.lineStyle === 'hidden') return [];
   const original = plan.points;
   const start = original[0]!;
   const end = original[original.length - 1]!;

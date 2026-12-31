@@ -14,12 +14,14 @@ import {
   type NodeSpec,
 } from '../engine/index.js';
 import {
-  SELF_LOOP_OUT,
   computeLateralOffsets,
   drawLayeredEdge,
-  drawLayeredSelfLoop,
 } from '../common/edges.js';
 import type { BoxSize, EdgeAttrs, EdgeStyle, NodeCenter, Position } from '../common/types.js';
+import { placeNotes } from '../common/notes.js';
+import type { Rect } from '../common/shapes.js';
+import { expandTextShapes } from '../common/text.js';
+import { drawSelfLoops, selfLoopRoom } from './self-loops.js';
 import { layoutStateNested } from './nested.js';
 import { sdlOutlineShape } from './shapes.js';
 
@@ -75,7 +77,8 @@ export function layoutState(ast: StateAst): Scene {
   }
 
   if (hasAnyChildren(ast.states)) {
-    return layoutStateNested(ast);
+    const scene = layoutStateNested(ast);
+    return { ...scene, children: expandTextShapes(scene.children) };
   }
 
   const sizes = new Map(ast.states.map((s) => [s.id, measureState(s)]));
@@ -161,10 +164,10 @@ export function layoutState(ast: StateAst): Scene {
     }
   }
 
-  for (const t of selfLoops) {
-    const pos = base.positions.get(t.source);
-    const sz = sizes.get(t.source);
-    if (pos && sz) shapes.push(...drawLayeredSelfLoop(t, pos, sz, EDGE_STYLE));
+  for (const node of ast.states) {
+    const loops = selfLoops.filter((t) => t.source === node.id);
+    const pos = base.positions.get(node.id);
+    if (pos) shapes.push(...drawSelfLoops(loops, { ...pos, ...sizes.get(node.id)! }));
   }
 
   for (const node of ast.states) {
@@ -173,12 +176,14 @@ export function layoutState(ast: StateAst): Scene {
     shapes.push(...drawState(node, pos, sizes.get(node.id)!));
   }
 
-  return {
-    width: totalWidth,
-    height: base.height,
-    background: '#fff',
-    children: shapes,
-  };
+  const boxes = new Map<string, Rect>();
+  for (const [id, pos] of base.positions) {
+    const sz = sizes.get(id);
+    if (sz) boxes.set(id, { ...pos, ...sz });
+  }
+  const canvas = placeNotes(
+    shapes, { width: totalWidth, height: base.height }, boxes, ast.notes ?? [], ast.transitions, PAGE_PAD);
+  return { ...canvas, background: '#fff', children: expandTextShapes(shapes) };
 }
 
 interface BaseResult {
@@ -367,7 +372,7 @@ function selfLoopExtraWidth(
     const pos = positions.get(t.source);
     const sz = sizes.get(t.source);
     if (!pos || !sz) continue;
-    const rightEdge = pos.x + sz.w + SELF_LOOP_OUT + 28;
+    const rightEdge = pos.x + sz.w + selfLoopRoom([t]);
     extra = Math.max(extra, rightEdge);
   }
   if (extra === 0) return 0;

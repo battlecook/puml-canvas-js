@@ -70,7 +70,7 @@ function stripDirectionHint(line: string): { line: string; direction?: RelationD
  * the downstream tokenizer; only the bracket itself is excised.
  */
 const ARROW_STYLE_BRACKET =
-  /(^|\s)((?:<\||<|o|\*)?-+(?:left|right|up|down|l|r|u|d)?)\[([^\]]*)\](-+(?:\|>|>|o|\*)?)(?=\s|$)/;
+  /(^|\s)((?:<\||<|o|\*)?-+(?:left|right|up|down|l|r|u|d)?)\[([^\]]*)\](-*(?:\|>|>|o|\*)?)(?=\s|$)/;
 
 /**
  * Resolved contents of an inline arrow-style bracket.
@@ -92,11 +92,17 @@ const BRACKET_STYLE_KEYS: Record<string, 'solid' | 'dashed' | 'dotted' | 'bold' 
 function parseBracketContents(raw: string): {
   lineColor?: string;
   lineStyle?: 'solid' | 'dashed' | 'dotted' | 'bold' | 'hidden';
+  lineWidth?: number;
 } {
-  const result: { lineColor?: string; lineStyle?: 'solid' | 'dashed' | 'dotted' | 'bold' | 'hidden' } = {};
+  const result: ReturnType<typeof parseBracketContents> = {};
   for (const tokenRaw of raw.split(',')) {
     const token = tokenRaw.trim();
     if (!token) continue;
+    const width = /^thickness\s*=\s*(\d+(?:\.\d+)?)$/i.exec(token);
+    if (width) {
+      result.lineWidth = Number(width[1]);
+      continue;
+    }
     if (token.startsWith('#')) {
       if (result.lineColor === undefined) result.lineColor = normalizeArrowColor(token);
       continue;
@@ -139,6 +145,7 @@ function stripStyleBracket(line: string): {
   line: string;
   lineColor?: string;
   lineStyle?: 'solid' | 'dashed' | 'dotted' | 'bold' | 'hidden';
+  lineWidth?: number;
 } {
   const m = ARROW_STYLE_BRACKET.exec(line);
   if (!m) return { line };
@@ -158,10 +165,15 @@ export function parseRelationship(line: string): ClassRelationship | null {
   const found = findArrow(work);
   if (!found) return null;
 
-  const leftRaw = work.slice(0, found.idx).trim();
+  let leftRaw = work.slice(0, found.idx).trim();
   let rightRaw = work.slice(found.idx + found.arrow.length).trim();
   let label = '';
   let labelDirection: LabelDirection = 'none';
+
+  // Trailing inline style: `foo --> bar #line:red;line.bold;text:red : label`.
+  // Must go before the label split because the style itself contains colons.
+  const inline = /^((?:"[^"]*"(?:\/\S+)?\s+)?(?:"[^"]*"|[^\s":]+))\s+#([^\s"]+)(\s*:.*)?$/.exec(rightRaw);
+  if (inline) rightRaw = inline[1]! + (inline[3] ?? '');
 
   const colonIdx = findUnquotedColon(rightRaw);
   if (colonIdx !== -1) {
@@ -179,14 +191,21 @@ export function parseRelationship(line: string): ClassRelationship | null {
     }
   }
 
+  // Qualified association: `Shop [customerId: long] --> Customer`.
+  const leftQualifier = /^(.*[^\s])\s+\[([^\]]+)\]$/.exec(leftRaw);
+  if (leftQualifier) leftRaw = leftQualifier[1]!;
+  const rightQualifier = /^\[([^\]]+)\]\s+(\S.*)$/.exec(rightRaw);
+  if (rightQualifier) rightRaw = rightQualifier[2]!;
+
   const left = REL_LEFT.exec(leftRaw);
   const right = REL_RIGHT.exec(rightRaw);
   if (!left || !right) return null;
 
   const source = unquote(left[1]!);
-  const sourceMult = left[2] ?? '';
-  const targetMult = right[1] ?? '';
-  const target = unquote(right[2]!);
+  const joinMult = (...parts: Array<string | undefined>): string => parts.filter(Boolean).join('\n');
+  const sourceMult = joinMult(leftQualifier?.[2], left[2], left[3]);
+  const targetMult = joinMult(rightQualifier?.[1], right[1], right[2]);
+  const target = unquote(right[3]!);
 
   const cls = classify(found.arrow);
 
@@ -203,6 +222,8 @@ export function parseRelationship(line: string): ClassRelationship | null {
     label,
     labelDirection,
   };
+  if (inline) applyInlineStyle(inline[2]!, rel);
+  if (bracket.lineWidth) rel.lineWidth = bracket.lineWidth;
   if (stripped.direction) rel.direction = stripped.direction;
   // Inline bracket colour overrides the structural stroke colour.
   if (bracket.lineColor) rel.lineColor = bracket.lineColor;
@@ -218,6 +239,17 @@ export function parseRelationship(line: string): ClassRelationship | null {
     }
   }
   return rel;
+}
+
+function applyInlineStyle(block: string, rel: ClassRelationship): void {
+  for (const token of block.split(';')) {
+    const style = /^line\.(bold|dashed|dotted|plain|hidden)$/i.exec(token);
+    const color = /^(?:line:)?#?([a-z0-9]+)$/i.exec(token);
+    const text = /^text:#?([a-z0-9]+)$/i.exec(token);
+    if (style) rel.lineStyle = BRACKET_STYLE_KEYS[style[1]!.toLowerCase()]!;
+    else if (text) rel.textColor = normalizeArrowColor(text[1]!);
+    else if (color) rel.lineColor = normalizeArrowColor(color[1]!);
+  }
 }
 
 function findArrow(line: string): { idx: number; arrow: string } | null {

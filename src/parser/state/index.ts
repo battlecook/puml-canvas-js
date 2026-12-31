@@ -6,6 +6,7 @@ import type {
   StateTransition,
 } from '../../ast/state.js';
 import { parseRelationship } from '../class/relationships.js';
+import { parseNoteAt, stripNonContent, type DiagramNote } from '../common/source.js';
 import { unescapeLabel } from '../container/shared.js';
 
 const WRAPPER = /^@(start|end)\w+/i;
@@ -80,7 +81,9 @@ export function parseState(source: string): StateAst {
   // (which PlantUML itself doesn't really define) inherit the first token's
   // direction. Composites with no separator never get an entry here.
   const compositeRegionDirection = new Map<StateNode, 'vertical' | 'horizontal'>();
-  const lines = source.split(/\r\n|\r|\n/);
+  const lines = stripNonContent(source).split('\n');
+  const notes: DiagramNote[] = [];
+  let lastState: string | undefined;
 
   // Region-aware pseudo-state IDs. Inside a composite, each region owns
   // its own `[*]` (initial/final) pseudo-state, so the IDs are suffixed
@@ -160,8 +163,9 @@ export function parseState(source: string): StateAst {
     return node;
   };
 
-  for (const raw of lines) {
-    const text = raw.trim();
+  for (let li = 0; li < lines.length; li++) {
+    // Accept the reversed alias form: `state Foo as "Long name"`.
+    const text = lines[li]!.trim().replace(/^state\s+([^\s"]+)\s+as\s+("[^"]+")/i, 'state $2 as $1');
     if (!text) continue;
     if (LINE_COMMENT.test(text)) continue;
     if (WRAPPER.test(text)) continue;
@@ -205,6 +209,19 @@ export function parseState(source: string): StateAst {
       continue;
     }
 
+    const noted = parseNoteAt(lines, li);
+    if (noted) {
+      const { note, onLink, end } = noted;
+      if (onLink) {
+        if (ast.transitions.length > 0) note.link = ast.transitions.length - 1;
+      } else if (!note.alias && !note.target && lastState) {
+        note.target = lastState;
+      }
+      notes.push(note);
+      li = end;
+      continue;
+    }
+
     const tm = TITLE.exec(text);
     if (tm) {
       ast.title = tm[1]!.trim();
@@ -222,13 +239,27 @@ export function parseState(source: string): StateAst {
 
     let m: RegExpExecArray | null;
     if ((m = STATE_DECL.exec(text))) {
-      const name = (m[1] ?? m[2] ?? '').trim();
-      const id = m[3] ?? name;
+      let rawName = (m[1] ?? m[2] ?? '').trim();
+      // `state A.X` declares X inside A.
+      let owner: StateNode | undefined;
+      if (!m[1] && !m[3] && /^[^\s.]+(?:\.[^\s.]+)+$/.test(rawName)) {
+        const path = rawName.split('.');
+        rawName = path.pop()!;
+        for (const part of path) {
+          owner = addNode(
+            { id: part, name: part, stateKind: 'normal', children: [], descriptions: [] }, owner);
+        }
+      }
+      const id = m[3] ?? rawName;
+      const name = unescapeLabel(rawName);
       const stereotype = (m[4] ?? '').trim().toLowerCase();
       const styleBlock = m[5];
       const description = m[6]?.trim();
       const stateKind = STEREOTYPE_TO_KIND[stereotype] ?? 'normal';
-      const node = addNode({ id, name, stateKind, children: [], descriptions: [] });
+      const node = addNode({ id, name, stateKind, children: [], descriptions: [] }, owner);
+      // A state first seen as an arrow endpoint only has its id for a name.
+      if (m[3]) node.name = name;
+      lastState = id;
       // Carry the raw stereotype token for shape hints (sdlreceive, input,
       // output, task, etc.) when it doesn't resolve to a built-in state kind.
       if (stereotype && !STEREOTYPE_TO_KIND[stereotype]) {
@@ -270,6 +301,12 @@ export function parseState(source: string): StateAst {
 
     const rel = parseRelationship(text);
     if (rel) {
+      // A line between a state and a note alias attaches the note.
+      const joined = notes.find((n) => n.alias === rel.source || n.alias === rel.target);
+      if (joined) {
+        joined.connections.push(joined.alias === rel.source ? rel.target : rel.source);
+        continue;
+      }
       const currentParent = parentStack[parentStack.length - 1];
       const src = normalize(rel.source, addNode, currentParent, false, initialFor, finalFor, historyFor, byId);
       const tgt = normalize(rel.target, addNode, currentParent, true, initialFor, finalFor, historyFor, byId);
@@ -312,6 +349,7 @@ export function parseState(source: string): StateAst {
     }
   }
 
+  if (notes.length > 0) ast.notes = notes;
   return ast;
 }
 

@@ -8,6 +8,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > The project is pre-1.0. While the public API is stable across patch releases,
 > minor releases (0.X.0) may introduce breaking changes until 1.0.0.
 
+## [Unreleased]
+
+### Added
+
+- **Activity diagrams: rewritten parser and layout.** Adds swimlanes,
+  `switch`/`case`, `split`, notes (attached and floating), arrow labels and
+  styles, `backward`, connectors, `label`/`goto`, `group`/`package`/
+  `rectangle`/`card` frames, SDL/UML action shapes, action colours, multi-line
+  actions, `is (...)`/`equals (...)` conditions, and `elseif` chains. The visual
+  style now follows current PlantUML output.
+- **State diagrams:** notes (`note left of`, `on link`, floating), self
+  transitions inside and on composite states, dotted nested ids (`state A.X`).
+- **Class diagrams:** notes, `package`/`namespace`/`together` blocks, body
+  separators, `entity`/`struct`/`exception`/… declarations, `()` and `<>`
+  symbols, lollipop interfaces, `json` blocks, members declared outside a body,
+  custom spots, qualified associations, roles, and trailing `#line:…` styles.
+- `npm run audit:text` lists source text missing from the rendered demo samples.
+
+### Changed
+
+- Text is measured with a per-character width table instead of a flat average,
+  so boxes fit their text more closely and Korean/CJK labels no longer overflow.
+  **All diagram dimensions change slightly.**
+- Top-level states next to a composite state are ranked by their transitions
+  instead of being stacked in source order.
+- Classes in the same package share one frame instead of one frame each.
+- `{static}`/`{abstract}` members render underlined/italic; badges show the
+  class kind rather than the stereotype's first letter.
+
+### Fixed
+
+- Class names no longer sit on the divider line below them.
+- `-[hidden]->` edges are no longer drawn in class and state diagrams.
+- Diagram detection: keywords used as element names (`Object <|-- X`) and
+  activity diagrams that begin with `split`, `if`, a swimlane, etc.
+
 ## [0.10.0] - 2026-07-25
 
 ### Added

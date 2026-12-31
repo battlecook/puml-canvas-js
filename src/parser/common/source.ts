@@ -1,0 +1,125 @@
+/**
+ * Source-level helpers shared by the diagram parsers.
+ */
+
+/**
+ * Blank out constructs that carry no diagram content but whose inner lines
+ * would confuse a line-oriented parser: block comments, `<style>` blocks (unless
+ * `keepStyle`) and `skinparam foo { ... }` blocks. In particular the closing
+ * `}` of a skinparam block must not be mistaken for the end of a package,
+ * partition or composite state. Line count is preserved.
+ */
+export function stripNonContent(source: string, opts: { keepStyle?: boolean } = {}): string {
+  const blank = (s: string): string => s.replace(/[^\n]/g, '');
+  let out = source.replace(/\/'[\s\S]*?'\//g, blank);
+  if (!opts.keepStyle) out = out.replace(/<style>[\s\S]*?<\/style>/gi, blank);
+  const lines = out.split(/\r\n|\r|\n/);
+  let depth = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const text = lines[i]!.trim();
+    if (depth > 0) {
+      if (/\{\s*$/.test(text)) depth++;
+      else if (/^\}/.test(text)) depth--;
+      lines[i] = '';
+    } else if (/^skinparam\b[^{]*\{\s*$/i.test(text)) {
+      depth = 1;
+      lines[i] = '';
+    }
+  }
+  return lines.join('\n');
+}
+
+/** Expand PlantUML's literal `\n` escape into a real newline. */
+export function expandNewlines(s: string): string {
+  return s.replace(/\\n/g, '\n');
+}
+
+/**
+ * Convert a PlantUML colour token to a CSS colour: `#pink` → `pink`,
+ * `#FFF` / `FFF` → `#FFF`. Gradients (`#red/white`, `#a\b`, `#a|b`, `#a-b`)
+ * collapse to their first stop because the scene model has flat fills only.
+ */
+export function cssColor(raw: string): string {
+  const body = raw.trim().replace(/^#/, '').split(/[\\/|-]/)[0]!.trim();
+  if (/^(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(body)) return `#${body}`;
+  return body.toLowerCase();
+}
+
+export type NoteSide = 'left' | 'right' | 'top' | 'bottom';
+
+/** A note parsed from a class or state diagram. */
+export interface DiagramNote {
+  text: string;
+  side: NoteSide;
+  /** Set for `note "..." as N1` / `note as N1`. */
+  alias?: string;
+  /** Element the note is attached to (`note left of X`). */
+  target?: string;
+  /** Index of the relationship/transition for `note on link`. */
+  link?: number;
+  /** Elements joined to an aliased note with an explicit line. */
+  connections: string[];
+  color?: string;
+}
+
+const COLOR_SUFFIX = String.raw`(?:\s+(#[^\s:]+))?`;
+const NOTE_AS_INLINE = new RegExp(
+  String.raw`^note\s+"([^"]*)"\s+as\s+([^\s#]+)` + COLOR_SUFFIX + String.raw`\s*$`, 'i');
+const NOTE_AS = new RegExp(String.raw`^note\s+as\s+([^\s#]+)` + COLOR_SUFFIX + String.raw`\s*$`, 'i');
+const NOTE_LINK = new RegExp(
+  String.raw`^note\s+(?:(left|right|top|bottom)\s+)?on\s+link` + COLOR_SUFFIX +
+    String.raw`\s*(?::\s*(.*))?$`, 'i');
+const NOTE_SIDE = new RegExp(
+  String.raw`^note\s+(left|right|top|bottom)(?:\s+of\s+("[^"]+"|[^\s:#]+(?:::(?:"[^"]+"|[^\s:#]+))*))?` +
+    COLOR_SUFFIX + String.raw`\s*(?::\s*(.*))?$`, 'i');
+const NOTE_END = /^end\s*note\s*$/i;
+
+/**
+ * Try to parse a note starting at `lines[start]`. Returns the note plus the
+ * index of its last line, or `null` when the line does not open a note.
+ */
+export function parseNoteAt(
+  lines: string[],
+  start: number,
+): { note: DiagramNote; end: number; onLink: boolean } | null {
+  const text = lines[start]!.trim();
+  if (!/^note\b/i.test(text)) return null;
+
+  const make = (body: string, color?: string): DiagramNote => ({
+    text: expandNewlines(body),
+    side: 'right',
+    connections: [],
+    ...(color ? { color: cssColor(color) } : {}),
+  });
+  const readBlock = (): { body: string; end: number } => {
+    const body: string[] = [];
+    let i = start + 1;
+    while (i < lines.length && !NOTE_END.test(lines[i]!.trim())) {
+      body.push(lines[i]!.trim());
+      i++;
+    }
+    return { body: body.join('\n'), end: Math.min(i, lines.length - 1) };
+  };
+  const finish = (
+    inline: string | undefined,
+    color: string | undefined,
+    extra: Partial<DiagramNote>,
+    onLink = false,
+  ): { note: DiagramNote; end: number; onLink: boolean } => {
+    const block = inline ? { body: inline, end: start } : readBlock();
+    return { note: { ...make(block.body, color), ...extra }, end: block.end, onLink };
+  };
+
+  let m: RegExpExecArray | null;
+  if ((m = NOTE_AS_INLINE.exec(text))) return finish(m[1] || ' ', m[3], { alias: m[2]! });
+  if ((m = NOTE_AS.exec(text))) return finish(undefined, m[2], { alias: m[1]! });
+  if ((m = NOTE_LINK.exec(text))) {
+    return finish(m[3], m[2], { side: (m[1]?.toLowerCase() as NoteSide) ?? 'right' }, true);
+  }
+  if ((m = NOTE_SIDE.exec(text))) {
+    const extra: Partial<DiagramNote> = { side: m[1]!.toLowerCase() as NoteSide };
+    if (m[2]) extra.target = m[2].replace(/^"([^"]+)"$/, '$1');
+    return finish(m[4], m[3], extra);
+  }
+  return null;
+}

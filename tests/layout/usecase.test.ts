@@ -401,7 +401,7 @@ describe('use case layout', () => {
     // only needs Admin's RIGHT EDGE, which is at most label.x + half-width.
     // We use the label's right edge as a tight upper bound for Admin's
     // right edge in this test (the actor figure is narrower than its label).
-    const adminRightEdge = adminLabel!.x + 40; // half of widest "Main Admin"
+    const adminRightEdge = adminLabel!.x + 35; // half of widest "Main Admin"
     const adminTop = adminHead!.cy - adminHead!.r;
     const adminBottom = adminLabel!.y;
 

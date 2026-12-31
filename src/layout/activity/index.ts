@@ -2,817 +2,1130 @@ import type {
   ActionNode,
   ActivityAst,
   ActivityNode,
+  ActivityNoteNode,
+  ArrowNode,
   ForkNode,
+  IfBranch,
   IfNode,
   PartitionNode,
   RepeatNode,
+  SplitNode,
+  Swimlane,
+  SwitchNode,
   WhileNode,
 } from '../../ast/activity.js';
 import type { Scene, Shape, Style } from '../../scene/types.js';
-import { measureText } from '../sequence/measure.js';
-import { drawLabelSpans, measureSpansWidth, parseLabelMarkup } from '../sequence/markup.js';
+import { buildNote } from '../common/notes.js';
+import { fitCanvas } from '../common/shapes.js';
+import { richText, type RichText } from '../common/text.js';
+import { actionShape } from './shapes.js';
+
+/*
+ * Layout model
+ * ------------
+ * Every node becomes a `Box`. Horizontal geometry is expressed relative to
+ * swimlane axes rather than absolute x: a box records, per lane, how far it
+ * reaches left and right of that lane's axis. Lane axes are only fixed once
+ * the whole tree has been measured, which lets one construct (an `if`, a loop)
+ * span several lanes. A diagram without swimlanes is simply one unnamed lane.
+ *
+ * Invariant: flow enters and leaves a box exactly on the axis of its `in` /
+ * `out` lane. Composites shift their children off-axis with per-lane offsets.
+ */
 
 const PAGE_PAD = 16;
 const TITLE_FONT = 16;
-const TITLE_GAP = 8;
+const FONT = 12;
+const LABEL_FONT = 11;
+const GAP = 26;
+const BRANCH_GAP = 24;
+const LOOP_GAP = 22;
+const JOIN_ROW = 14;
+const MERGE_R = 11;
+const HEAD = 7;
+const LANE_PAD = 14;
+const NOTE_GAP = 20;
 
-const ACTION_PAD_X = 14;
-const ACTION_PAD_Y = 8;
-const ACTION_MIN_W = 80;
-const DIAMOND_PAD_X = 16;
-const DIAMOND_PAD_Y = 12;
-const DIAMOND_MIN_W = 60;
-const DIAMOND_MIN_H = 36;
-const ARROW_GAP = 24;
-const BRANCH_GAP = 32;
-const FORK_BAR_H = 7;
-const FORK_BAR_PAD = 16;
-const START_R = 8;
-const STOP_R = 10;
-const LOOP_SIDE_GAP = 24;
-const ARROW_HEAD = 6;
-const EDGE_LABEL_PAD = 4;
+const LINE = '#181818';
+const FILL = '#F1F1F1';
+const BAR = '#555555';
+const DARK = '#222222';
 
-const FONT_FAMILY = 'sans-serif';
-const FONT_SIZE = 12;
-const FONT_LABEL = 11;
+interface Ext {
+  l: number;
+  r: number;
+}
+type Extents = Map<number, Ext>;
+/** Absolute x of each lane's axis, as seen by the box being drawn. */
+type Axes = (lane: number) => number;
 
-const PARTITION_PAD_X = 14;
-const PARTITION_PAD_TOP = 24;
-const PARTITION_PAD_BOTTOM = 14;
-const PARTITION_LABEL_FONT = 12;
-
-const COLOR_LINE = '#222';
-const COLOR_EDGE = '#444';
-const COLOR_ACTION_FILL = '#dfe7ff';
-const COLOR_DIAMOND_FILL = '#fefece';
-const COLOR_BAR = '#222';
-const COLOR_PARTITION_STROKE = '#888';
-const COLOR_PARTITION_LABEL = '#444';
-
-interface LayoutBox {
-  width: number;
-  height: number;
-  inX: number;
-  outX: number;
-  draw(x: number, y: number): Shape[];
+interface Box {
+  h: number;
+  ext: Extents;
+  in: number;
+  /** `null` when flow does not continue past this box. */
+  out: number | null;
+  /** Offsets of the entry and exit points from the top of the box. */
+  top: number;
+  bot: number;
+  inArrow?: ArrowNode | undefined;
+  outArrow?: ArrowNode | undefined;
+  /** Nothing to draw: connectors pass straight through. */
+  empty?: boolean;
+  /** Suppress the arrow head on the incoming connector. */
+  noHead?: boolean;
+  /** Exactly one child box; may be drawn beside a condition. */
+  single?: boolean;
+  draw(ax: Axes, y: number): Shape[];
 }
 
-interface LayoutOptions {
-  /**
-   * Minimum action-box width sourced from `<style> element { MinimumWidth N }`.
-   * Defaults to `ACTION_MIN_W` (80) when no style is declared. Diamonds, forks
-   * and partitions ignore this knob this round.
-   */
-  actionMinWidth: number;
+interface Point {
+  x: number;
+  y: number;
 }
 
-const DEFAULT_LAYOUT_OPTS: LayoutOptions = { actionMinWidth: ACTION_MIN_W };
-// Synchronous render — the layout pipeline never re-enters itself, so a
-// module-level "current options" snapshot lets nested helpers read the active
-// `<style>` knobs without threading an arg through every signature.
-let currentOpts: LayoutOptions = DEFAULT_LAYOUT_OPTS;
+class Builder {
+  private lane = 0;
+  /** Number of `break`s found in each enclosing loop, innermost last. */
+  private loops: number[] = [];
+  /** Positions recorded while drawing. */
+  private breaks: Point[][] = [];
+  private labels = new Map<string, Point>();
+  private gotos: Array<Point & { name: string }> = [];
 
-function resolveLayoutOptions(ast: ActivityAst): LayoutOptions {
-  const styles = ast.styles ?? {};
-  const element = styles.element ?? {};
-  let actionMinWidth = ACTION_MIN_W;
-  const raw = element.minimumwidth;
-  if (raw) {
-    const n = parseFloat(raw);
-    if (Number.isFinite(n) && n > 0) actionMinWidth = n;
-  }
-  return { actionMinWidth };
-}
+  constructor(
+    private readonly lanes: Swimlane[],
+    private readonly minActionW: number,
+  ) {}
 
-export function layoutActivity(ast: ActivityAst): Scene {
-  const opts = resolveLayoutOptions(ast);
-  currentOpts = opts;
-  try {
-    const body = layoutSeq(ast.body);
-    const titleHeight = ast.title ? TITLE_FONT + TITLE_GAP : 0;
+  seq(nodes: ActivityNode[]): Box {
+    const items: Box[] = [];
+    const before: Array<ArrowNode | undefined> = [];
+    const marks: string[][] = [];
+    let arrow: ArrowNode | undefined;
+    let pendingNotes: ActivityNoteNode[] = [];
+    let pendingLabels: string[] = [];
+    const entryLane = this.lane;
 
-    const totalW = body.width + PAGE_PAD * 2;
-    const totalH = body.height + PAGE_PAD * 2 + titleHeight;
-
-    const children: Shape[] = [];
-    if (ast.title) {
-      children.push({
-        type: 'text',
-        x: totalW / 2,
-        y: PAGE_PAD + TITLE_FONT,
-        text: ast.title,
-        anchor: 'middle',
-        baseline: 'alphabetic',
-        font: { family: FONT_FAMILY, size: TITLE_FONT, weight: 'bold', color: '#000' },
-      });
+    for (let i = 0; i < nodes.length; i++) {
+      const node = nodes[i]!;
+      if (node.type === 'swimlane') {
+        this.lane = Math.max(0, this.lanes.findIndex((l) => l.id === node.id));
+        continue;
+      }
+      if (node.type === 'arrow') {
+        arrow = mergeArrows(arrow, node);
+        continue;
+      }
+      if (node.type === 'label') {
+        pendingLabels.push(node.name);
+        continue;
+      }
+      if (node.type === 'note') {
+        if (items.length > 0) items.push(this.withNotes(items.pop()!, [node]));
+        else pendingNotes.push(node);
+        continue;
+      }
+      // `detach`/`kill` draw nothing: they cut the arrow leaving the last node.
+      if ((node.type === 'detach' || node.type === 'kill') && items.length > 0) {
+        items.push({ ...items.pop()!, out: null });
+        continue;
+      }
+      let box = this.node(node);
+      if (pendingNotes.length > 0) box = this.withNotes(box, pendingNotes);
+      items.push(box);
+      before.push(arrow);
+      marks.push(pendingLabels);
+      arrow = undefined;
+      pendingNotes = [];
+      pendingLabels = [];
     }
-    children.push(...body.draw(PAGE_PAD, PAGE_PAD + titleHeight));
+    if (pendingNotes.length > 0) {
+      items.push(this.withNotes(this.blank(), pendingNotes));
+      before.push(arrow);
+      marks.push(pendingLabels);
+      arrow = undefined;
+      pendingLabels = [];
+    }
 
-    return {
-      width: Math.max(totalW, 200),
-      height: Math.max(totalH, 80),
-      background: '#fff',
-      children,
-    };
-  } finally {
-    currentOpts = DEFAULT_LAYOUT_OPTS;
-  }
-}
+    if (items.length === 0) {
+      const box = this.blank();
+      box.in = box.out = entryLane;
+      box.ext = new Map([[entryLane, { l: 0, r: 0 }]]);
+      box.inArrow = arrow;
+      box.draw = (ax, y) => {
+        for (const name of pendingLabels) this.labels.set(name, { x: ax(entryLane), y });
+        return [];
+      };
+      return box;
+    }
 
-function layoutNode(node: ActivityNode): LayoutBox {
-  switch (node.type) {
-    case 'start':     return layoutStart();
-    case 'stop':      return layoutStop();
-    case 'end':       return layoutStop();
-    case 'action':    return layoutAction(node);
-    case 'if':        return layoutIf(node);
-    case 'while':     return layoutWhile(node);
-    case 'repeat':    return layoutRepeat(node);
-    case 'fork':      return layoutFork(node);
-    case 'detach':    return layoutTerminator('detach');
-    case 'kill':      return layoutTerminator('kill');
-    case 'break':     return layoutTerminator('break');
-    case 'partition': return layoutPartition(node);
-  }
-}
-
-function isTerminating(nodes: ActivityNode[]): boolean {
-  if (nodes.length === 0) return false;
-  const last = nodes[nodes.length - 1]!;
-  switch (last.type) {
-    case 'stop':
-    case 'end':
-    case 'detach':
-    case 'kill':
-    case 'break':
-      return true;
-    default:
-      return false;
-  }
-}
-
-function layoutSeq(nodes: ActivityNode[]): LayoutBox {
-  if (nodes.length === 0) {
-    return { width: 0, height: 0, inX: 0, outX: 0, draw: () => [] };
-  }
-  const boxes = nodes.map(layoutNode);
-  const centerline = Math.max(...boxes.map((b) => b.inX));
-  let totalW = 0;
-  for (const b of boxes) {
-    const right = centerline - b.inX + b.width;
-    if (right > totalW) totalW = right;
-  }
-  let totalH = 0;
-  const placed: Array<{ box: LayoutBox; y: number }> = [];
-  for (let i = 0; i < boxes.length; i++) {
-    const b = boxes[i]!;
-    if (i > 0) totalH += ARROW_GAP;
-    placed.push({ box: b, y: totalH });
-    totalH += b.height;
-  }
-  return {
-    width: totalW,
-    height: totalH,
-    inX: centerline,
-    outX: centerline,
-    draw(x, y) {
-      const shapes: Shape[] = [];
-      let prevBottom = -1;
-      let prevOutX = centerline;
-      for (const { box, y: dy } of placed) {
-        const bx = x + centerline - box.inX;
-        const by = y + dy;
-        if (prevBottom >= 0) {
-          shapes.push(...arrow(x + prevOutX, prevBottom, x + centerline, by));
-        }
-        shapes.push(...box.draw(bx, by));
-        prevBottom = by + box.height;
-        prevOutX = centerline;
+    const ext: Extents = new Map();
+    const ys: number[] = [];
+    let h = 0;
+    items.forEach((box, i) => {
+      if (i > 0) {
+        const prev = items[i - 1]!;
+        const style = mergeArrows(prev.outArrow, before[i], box.inArrow);
+        // Entry/exit insets (note padding, frame headers) already add space.
+        h += connectorHeight(style);
+        const w = labelWidth(style);
+        if (w > 0) grow(ext, box.in, 0, w);
       }
-      return shapes;
-    },
-  };
-}
-
-/**
- * Lays out a single action node. Markup tokens in the text (`**bold**`,
- * `<i>…</i>`, etc.) are parsed via the sequence-diagram `parseLabelMarkup`
- * helper and rendered as styled spans through `drawLabelSpans`. Unsupported
- * tokens — `<:emoji:>`, `<&icon>`, `<img:url>`, `<U+221E>` — are left in the
- * span buffer as raw text by the markup parser (it silently drops only the
- * tags it recognises), so they render as inert characters instead of
- * crashing the renderer.
- *
- * When `node.children` is non-empty, the parent box is rendered first and the
- * children are arranged as a vertically stacked sub-flow below the parent
- * with a small horizontal indent to convey hierarchy.
- */
-function layoutAction(node: ActionNode): LayoutBox {
-  const text = node.text;
-  const spans = parseLabelMarkup(text);
-  const spansW = measureSpansWidth(spans, FONT_SIZE);
-  const m = measureText(text, FONT_SIZE);
-  const minW = currentOpts.actionMinWidth;
-  const labelW = Math.max(spansW, m.width);
-  const w = Math.max(minW, labelW + ACTION_PAD_X * 2);
-  // Honor `<size:N>` spans when sizing the box so big text isn't clipped.
-  const maxSize = spans.reduce((mx, sp) => Math.max(mx, sp.size ?? FONT_SIZE), FONT_SIZE);
-  const labelH = Math.max(m.height, maxSize * 1.25);
-  const h = labelH + ACTION_PAD_Y * 2;
-
-  const selfBox: LayoutBox = {
-    width: w,
-    height: h,
-    inX: w / 2,
-    outX: w / 2,
-    draw(x, y) {
-      const shapes: Shape[] = [
-        {
-          type: 'rect',
-          x, y, w, h,
-          rx: 8, ry: 8,
-          style: { fill: COLOR_ACTION_FILL, stroke: COLOR_LINE, strokeWidth: 1 },
-        },
-      ];
-      shapes.push(...drawLabelSpans(spans, x + w / 2, y + h / 2, 'middle', 'middle', FONT_SIZE));
-      return shapes;
-    },
-  };
-
-  if (!node.children || node.children.length === 0) return selfBox;
-
-  // Hierarchy: render the parent box, then drop the child sub-flow below it,
-  // indented slightly to the right so the nesting reads visually. The child
-  // sub-flow is itself a regular vertical sequence.
-  const childBox = layoutSeq(node.children);
-  const INDENT = 24;
-  const childY = h + ARROW_GAP;
-  const parentCx = w / 2;
-  // The child sub-flow is placed so its centerline sits `INDENT` right of the
-  // parent's centerline. Total width is widened to fit whichever sticks out
-  // further on each side.
-  const childLeft = parentCx + INDENT - childBox.inX;
-  const childRight = childLeft + childBox.width;
-  const totalW = Math.max(w, childRight);
-  const totalH = childY + childBox.height;
-
-  return {
-    width: totalW,
-    height: totalH,
-    inX: parentCx,
-    outX: parentCx,
-    draw(x, y) {
-      const shapes: Shape[] = [];
-      shapes.push(...selfBox.draw(x, y));
-      const cxAbs = x + parentCx + INDENT;
-      shapes.push(...arrow(x + parentCx, y + h, cxAbs, y + childY));
-      shapes.push(...childBox.draw(x + childLeft, y + childY));
-      return shapes;
-    },
-  };
-}
-
-function layoutStart(): LayoutBox {
-  const r = START_R;
-  return {
-    width: r * 2,
-    height: r * 2,
-    inX: r,
-    outX: r,
-    draw(x, y) {
-      return [
-        { type: 'circle', cx: x + r, cy: y + r, r, style: { fill: '#222', stroke: '#222', strokeWidth: 1 } },
-      ];
-    },
-  };
-}
-
-function layoutStop(): LayoutBox {
-  const r = STOP_R;
-  return {
-    width: r * 2,
-    height: r * 2,
-    inX: r,
-    outX: r,
-    draw(x, y) {
-      return [
-        { type: 'circle', cx: x + r, cy: y + r, r, style: { fill: '#fff', stroke: '#222', strokeWidth: 1.5 } },
-        { type: 'circle', cx: x + r, cy: y + r, r: r - 4, style: { fill: '#222', stroke: '#222', strokeWidth: 1 } },
-      ];
-    },
-  };
-}
-
-function layoutTerminator(kind: 'detach' | 'kill' | 'break'): LayoutBox {
-  return {
-    width: 16,
-    height: 16,
-    inX: 8,
-    outX: 8,
-    draw(x, y) {
-      const cx = x + 8;
-      const cy = y + 8;
-      const stroke = { stroke: COLOR_LINE, strokeWidth: 1.5 };
-      const shapes: Shape[] = [
-        { type: 'line', x1: cx - 7, y1: cy - 7, x2: cx + 7, y2: cy + 7, style: stroke },
-        { type: 'line', x1: cx - 7, y1: cy + 7, x2: cx + 7, y2: cy - 7, style: stroke },
-      ];
-      if (kind !== 'detach') {
-        shapes.push({
-          type: 'text',
-          x: cx + 12,
-          y: cy,
-          text: kind,
-          anchor: 'start',
-          baseline: 'middle',
-          font: { family: FONT_FAMILY, size: FONT_LABEL, color: '#666' },
-        });
-      }
-      return shapes;
-    },
-  };
-}
-
-function layoutPartition(node: PartitionNode): LayoutBox {
-  const inner = layoutSeq(node.body);
-  const labelW = node.name ? measureText(node.name, PARTITION_LABEL_FONT).width : 0;
-  const minW = labelW + PARTITION_PAD_X * 2;
-  const width = Math.max(inner.width + PARTITION_PAD_X * 2, minW, 80);
-  const height = inner.height + PARTITION_PAD_TOP + PARTITION_PAD_BOTTOM;
-  const innerOffsetX = (width - inner.width) / 2;
-  return {
-    width,
-    height,
-    inX: innerOffsetX + inner.inX,
-    outX: innerOffsetX + inner.outX,
-    draw(x, y) {
-      const shapes: Shape[] = [
-        {
-          type: 'rect',
-          x, y, w: width, h: height,
-          rx: 4, ry: 4,
-          style: { fill: 'none', stroke: COLOR_PARTITION_STROKE, strokeWidth: 1, strokeDasharray: '4,3' },
-        },
-      ];
-      if (node.name) {
-        shapes.push({
-          type: 'text',
-          x: x + PARTITION_PAD_X,
-          y: y + PARTITION_PAD_TOP - 8,
-          text: node.name,
-          anchor: 'start',
-          baseline: 'alphabetic',
-          font: { family: FONT_FAMILY, size: PARTITION_LABEL_FONT, weight: 'bold', color: COLOR_PARTITION_LABEL },
-        });
-      }
-      shapes.push(...inner.draw(x + innerOffsetX, y + PARTITION_PAD_TOP));
-      return shapes;
-    },
-  };
-}
-
-function diamondSize(text: string): { w: number; h: number } {
-  const m = measureText(text, FONT_LABEL);
-  return {
-    w: Math.max(DIAMOND_MIN_W, m.width + DIAMOND_PAD_X * 2),
-    h: Math.max(DIAMOND_MIN_H, m.height + DIAMOND_PAD_Y * 2),
-  };
-}
-
-function drawDiamond(x: number, y: number, w: number, h: number, text: string): Shape[] {
-  const cx = x + w / 2;
-  const cy = y + h / 2;
-  return [
-    {
-      type: 'polygon',
-      points: [
-        [cx, y],
-        [x + w, cy],
-        [cx, y + h],
-        [x, cy],
-      ],
-      style: { fill: COLOR_DIAMOND_FILL, stroke: COLOR_LINE, strokeWidth: 1 },
-    },
-    {
-      type: 'text',
-      x: cx, y: cy,
-      text,
-      anchor: 'middle',
-      baseline: 'middle',
-      font: { family: FONT_FAMILY, size: FONT_LABEL, color: '#000' },
-    },
-  ];
-}
-
-function layoutIf(node: IfNode): LayoutBox {
-  const branchList = [...node.branches];
-  if (node.elseBranch) {
-    branchList.push(node.elseBranch);
-  } else {
-    branchList.push({ label: '', body: [] });
-  }
-  const branchBoxes = branchList.map((b) => layoutSeq(b.body));
-  const branchLabels = branchList.map((b) => splitLabel(b.label));
-
-  const diamond = diamondSize(node.condition);
-
-  let branchesW = 0;
-  for (let i = 0; i < branchBoxes.length; i++) {
-    branchesW += Math.max(branchBoxes[i]!.width, ACTION_MIN_W);
-    if (i < branchBoxes.length - 1) branchesW += BRANCH_GAP;
-  }
-  const totalW = Math.max(branchesW, diamond.w);
-
-  const centers: number[] = [];
-  let cursorX = (totalW - branchesW) / 2;
-  for (let i = 0; i < branchBoxes.length; i++) {
-    const bw = Math.max(branchBoxes[i]!.width, ACTION_MIN_W);
-    centers.push(cursorX + bw / 2);
-    cursorX += bw + BRANCH_GAP;
-  }
-
-  const branchMaxH = Math.max(0, ...branchBoxes.map((b) => b.height));
-  const mergeR = 6;
-  const diamondCx = totalW / 2;
-  const totalH = diamond.h + ARROW_GAP + branchMaxH + ARROW_GAP + mergeR * 2;
-
-  return {
-    width: totalW,
-    height: totalH,
-    inX: diamondCx,
-    outX: diamondCx,
-    draw(x, y) {
-      const shapes: Shape[] = [];
-      // Diamond
-      const diamondX = x + diamondCx - diamond.w / 2;
-      const diamondY = y;
-      shapes.push(...drawDiamond(diamondX, diamondY, diamond.w, diamond.h, node.condition));
-
-      const branchY = y + diamond.h + ARROW_GAP;
-      const mergeY = branchY + branchMaxH + ARROW_GAP;
-      const mergeCx = x + diamondCx;
-
-      // For each branch: connect diamond to top of branch, then bottom of branch to merge.
-      // Branch-exit arrows converge to the merge center (not straight down) so
-      // off-center branches don't slide past the merge diamond.
-      for (let i = 0; i < branchBoxes.length; i++) {
-        const bbox = branchBoxes[i]!;
-        const cx = x + centers[i]!;
-        const top = branchY;
-        const bottom = branchY + bbox.height;
-        const terminates = isTerminating(branchList[i]!.body);
-
-        if (bbox.width === 0) {
-          if (!terminates) {
-            shapes.push(...labeledArrow(
-              x + diamondCx, diamondY + diamond.h,
-              mergeCx, mergeY,
-              branchLabels[i] ?? '',
-            ));
-          }
-          continue;
-        }
-
-        shapes.push(
-          ...labeledArrow(
-            x + diamondCx, diamondY + diamond.h,
-            cx, top,
-            branchLabels[i] ?? '',
-          ),
-        );
-        shapes.push(...bbox.draw(cx - bbox.inX, top));
-        if (!terminates) {
-          if (cx === mergeCx) {
-            shapes.push(...arrow(cx, bottom, mergeCx, mergeY));
-          } else {
-            // Drop vertically out of the branch a little, then converge toward merge
-            const bendY = mergeY - ARROW_GAP / 3;
-            shapes.push(...polylineArrow([
-              [cx, bottom],
-              [cx, bendY],
-              [mergeCx, mergeY],
-            ]));
-          }
-        }
-      }
-
-      // Merge diamond (smaller)
-      shapes.push(
-        {
-          type: 'polygon',
-          points: [
-            [mergeCx, mergeY],
-            [mergeCx + mergeR, mergeY + mergeR],
-            [mergeCx, mergeY + mergeR * 2],
-            [mergeCx - mergeR, mergeY + mergeR],
-          ],
-          style: { fill: COLOR_DIAMOND_FILL, stroke: COLOR_LINE, strokeWidth: 1 },
-        },
-      );
-
-      return shapes;
-    },
-  };
-}
-
-function splitLabel(label: string): string {
-  // for elseif we packed as "label|condition", show as: "label" if first part exists
-  if (label.includes('|')) {
-    const [primary, secondary] = label.split('|');
-    return [primary, secondary].filter(Boolean).join(' / ');
-  }
-  return label;
-}
-
-function layoutWhile(node: WhileNode): LayoutBox {
-  const body = layoutSeq(node.body);
-  const diamond = diamondSize(node.condition);
-  const sideGap = LOOP_SIDE_GAP;
-
-  const innerW = Math.max(diamond.w, body.width);
-  const totalW = innerW + sideGap;
-  const cx = diamond.w / 2;
-  const diamondX = (innerW - diamond.w) / 2;
-  const bodyX = (innerW - body.width) / 2;
-
-  const noExitW = sideGap;
-  const totalH = diamond.h + ARROW_GAP + body.height + ARROW_GAP;
-
-  return {
-    width: totalW + noExitW,
-    height: totalH,
-    inX: diamondX + cx,
-    outX: diamondX + cx,
-    draw(x, y) {
-      const shapes: Shape[] = [];
-      const dx = x + diamondX;
-      const dy = y;
-      shapes.push(...drawDiamond(dx, dy, diamond.w, diamond.h, node.condition));
-
-      // "yes" label + arrow from diamond bottom to body top
-      const bodyTop = dy + diamond.h + ARROW_GAP;
-      const bodyXAbs = x + bodyX;
-      shapes.push(...labeledArrow(
-        dx + diamond.w / 2, dy + diamond.h,
-        bodyXAbs + body.inX, bodyTop,
-        node.yesLabel || 'yes',
-      ));
-      shapes.push(...body.draw(bodyXAbs, bodyTop));
-
-      // Loop back arrow from body bottom to diamond left side
-      const bodyBot = bodyTop + body.height;
-      const loopX = x + totalW;
-      const diamondRight = dx + diamond.w;
-      shapes.push(...polylineArrow([
-        [bodyXAbs + body.outX, bodyBot],
-        [loopX, bodyBot],
-        [loopX, dy + diamond.h / 2],
-        [diamondRight, dy + diamond.h / 2],
-      ]));
-
-      // "no" exit goes downward — we keep it virtual: layout's outX is centerline
-      // so the parent sequence will draw arrow from outX (= centerline) down.
-      // For "no" label visualization, add a small label on the right of diamond
-      if (node.noLabel) {
-        shapes.push({
-          type: 'text',
-          x: diamondRight + 4,
-          y: dy + diamond.h / 2 - 4,
-          text: node.noLabel,
-          anchor: 'start',
-          baseline: 'alphabetic',
-          font: { family: FONT_FAMILY, size: FONT_LABEL, color: '#000' },
-        });
-      }
-
-      return shapes;
-    },
-  };
-}
-
-function layoutRepeat(node: RepeatNode): LayoutBox {
-  const body = layoutSeq(node.body);
-  const diamond = diamondSize(node.condition || ' ');
-  const sideGap = LOOP_SIDE_GAP;
-
-  const innerW = Math.max(diamond.w, body.width);
-  const totalW = innerW + sideGap;
-  const cx = diamond.w / 2;
-  const diamondX = (innerW - diamond.w) / 2;
-  const bodyX = (innerW - body.width) / 2;
-
-  const noExitW = sideGap;
-  const totalH = body.height + ARROW_GAP + diamond.h;
-
-  return {
-    width: totalW + noExitW,
-    height: totalH,
-    inX: bodyX + body.inX,
-    outX: diamondX + cx,
-    draw(x, y) {
-      const shapes: Shape[] = [];
-      const bodyXAbs = x + bodyX;
-      shapes.push(...body.draw(bodyXAbs, y));
-
-      const diamondY = y + body.height + ARROW_GAP;
-      const dx = x + diamondX;
-      shapes.push(...drawDiamond(dx, diamondY, diamond.w, diamond.h, node.condition || '?'));
-
-      // body bottom to diamond top
-      shapes.push(...arrow(bodyXAbs + body.outX, y + body.height, dx + diamond.w / 2, diamondY));
-
-      // loop back from diamond left to body top (via left side)
-      const loopX = x + totalW;
-      shapes.push(...polylineArrow([
-        [dx + diamond.w, diamondY + diamond.h / 2],
-        [loopX, diamondY + diamond.h / 2],
-        [loopX, y - 4],
-        [bodyXAbs + body.inX, y - 4],
-        [bodyXAbs + body.inX, y],
-      ]));
-
-      // yes label near the back arrow start
-      if (node.yesLabel) {
-        shapes.push({
-          type: 'text',
-          x: dx + diamond.w + 4,
-          y: diamondY + diamond.h / 2 - 4,
-          text: node.yesLabel,
-          anchor: 'start',
-          baseline: 'alphabetic',
-          font: { family: FONT_FAMILY, size: FONT_LABEL, color: '#000' },
-        });
-      }
-
-      // no label near the downward exit arrow from diamond bottom
-      if (node.noLabel) {
-        shapes.push({
-          type: 'text',
-          x: dx + diamond.w / 2 + 4,
-          y: diamondY + diamond.h + FONT_LABEL,
-          text: node.noLabel,
-          anchor: 'start',
-          baseline: 'alphabetic',
-          font: { family: FONT_FAMILY, size: FONT_LABEL, color: '#000' },
-        });
-      }
-
-      return shapes;
-    },
-  };
-}
-
-function layoutFork(node: ForkNode): LayoutBox {
-  const branches = node.branches.map(layoutSeq);
-  let branchesW = 0;
-  for (let i = 0; i < branches.length; i++) {
-    branchesW += Math.max(branches[i]!.width, ACTION_MIN_W);
-    if (i < branches.length - 1) branchesW += BRANCH_GAP;
-  }
-  const barW = branchesW + FORK_BAR_PAD * 2;
-  const totalW = barW;
-
-  const centers: number[] = [];
-  let cursorX = FORK_BAR_PAD;
-  for (let i = 0; i < branches.length; i++) {
-    const bw = Math.max(branches[i]!.width, ACTION_MIN_W);
-    centers.push(cursorX + bw / 2);
-    cursorX += bw + BRANCH_GAP;
-  }
-
-  const branchMaxH = Math.max(0, ...branches.map((b) => b.height));
-  const totalH = FORK_BAR_H + ARROW_GAP + branchMaxH + ARROW_GAP + FORK_BAR_H;
-  const inOutX = totalW / 2;
-
-  return {
-    width: totalW,
-    height: totalH,
-    inX: inOutX,
-    outX: inOutX,
-    draw(x, y) {
-      const shapes: Shape[] = [];
-
-      // Top bar
-      shapes.push({
-        type: 'rect',
-        x, y, w: barW, h: FORK_BAR_H,
-        style: { fill: COLOR_BAR, stroke: COLOR_BAR, strokeWidth: 0 },
-      });
-
-      const branchY = y + FORK_BAR_H + ARROW_GAP;
-      for (let i = 0; i < branches.length; i++) {
-        const b = branches[i]!;
-        const cx = x + centers[i]!;
-        const terminates = isTerminating(node.branches[i]!);
-        shapes.push(...arrow(cx, y + FORK_BAR_H, cx, branchY));
-        shapes.push(...b.draw(cx - b.inX, branchY));
-        if (node.merge && !terminates) {
-          shapes.push(...arrow(cx, branchY + b.height, cx, y + totalH - FORK_BAR_H));
-        }
-      }
-
-      // Bottom bar
-      if (node.merge) {
-        shapes.push({
-          type: 'rect',
-          x, y: y + totalH - FORK_BAR_H,
-          w: barW, h: FORK_BAR_H,
-          style: { fill: COLOR_BAR, stroke: COLOR_BAR, strokeWidth: 0 },
-        });
-      }
-
-      return shapes;
-    },
-  };
-}
-
-function arrow(x1: number, y1: number, x2: number, y2: number): Shape[] {
-  const dx = x2 - x1;
-  const dy = y2 - y1;
-  const len = Math.hypot(dx, dy);
-  if (len === 0) return [];
-  const ux = dx / len;
-  const uy = dy / len;
-  const tipX = x2;
-  const tipY = y2;
-  const baseX = tipX - ux * ARROW_HEAD;
-  const baseY = tipY - uy * ARROW_HEAD;
-  const px = -uy;
-  const py = ux;
-  return [
-    { type: 'line', x1, y1, x2: tipX, y2: tipY, style: { stroke: COLOR_EDGE, strokeWidth: 1 } },
-    {
-      type: 'polygon',
-      points: [
-        [tipX, tipY],
-        [baseX + px * (ARROW_HEAD / 2), baseY + py * (ARROW_HEAD / 2)],
-        [baseX - px * (ARROW_HEAD / 2), baseY - py * (ARROW_HEAD / 2)],
-      ],
-      style: { fill: COLOR_EDGE, stroke: COLOR_EDGE, strokeWidth: 1 } as Style,
-    },
-  ];
-}
-
-function labeledArrow(x1: number, y1: number, x2: number, y2: number, label: string): Shape[] {
-  const shapes = arrow(x1, y1, x2, y2);
-  if (!label) return shapes;
-
-  const dx = x2 - x1;
-  const dy = y2 - y1;
-  const mx = (x1 + x2) / 2;
-  const my = (y1 + y2) / 2;
-
-  // For near-vertical arrows (while-loop yes branch, straight down), keep the
-  // legacy horizontal offset to the right so the label sits beside the line.
-  // For diagonal arrows (if/else branches splaying from a diamond), shift the
-  // label perpendicular to the line, toward the upper side, so it doesn't sit
-  // on top of the stroke.
-  if (Math.abs(dx) < Math.abs(dy) * 0.3) {
-    shapes.push({
-      type: 'text',
-      x: mx + EDGE_LABEL_PAD,
-      y: my,
-      text: label,
-      anchor: 'start',
-      baseline: 'middle',
-      font: { family: FONT_FAMILY, size: FONT_LABEL, color: '#000' },
+      ys.push(h);
+      h += box.h;
+      union(ext, box.ext);
     });
+
+    const first = items[0]!;
+    const last = items[items.length - 1]!;
+    return {
+      h,
+      ext,
+      in: first.in,
+      out: last.out,
+      top: first.top,
+      bot: ys[ys.length - 1]! + last.bot,
+      inArrow: mergeArrows(before[0], first.inArrow),
+      outArrow: mergeArrows(last.outArrow, arrow),
+      single: items.length === 1,
+      ...(items.length === 1 && first.empty ? { empty: true } : {}),
+      ...(first.noHead ? { noHead: true } : {}),
+      draw: (ax, y) => {
+        const shapes: Shape[] = [];
+        items.forEach((box, i) => {
+          const top = y + ys[i]! + box.top;
+          if (i > 0) {
+            const prev = items[i - 1]!;
+            if (prev.out !== null) {
+              shapes.push(...connector(
+                { x: ax(prev.out), y: y + ys[i - 1]! + prev.bot },
+                { x: ax(box.in), y: top },
+                mergeArrows(prev.outArrow, before[i], box.inArrow),
+                !box.noHead,
+              ));
+            }
+          }
+          for (const name of marks[i]!) this.labels.set(name, { x: ax(box.in), y: top - 10 });
+          shapes.push(...box.draw(ax, y + ys[i]!));
+        });
+        for (const name of pendingLabels) {
+          this.labels.set(name, { x: ax(last.out ?? last.in), y: y + h });
+        }
+        return shapes;
+      },
+    };
+  }
+
+  /** Connect `goto`s to their labels; call after everything is drawn. */
+  gotoLines(): Shape[] {
+    const shapes: Shape[] = [];
+    for (const g of this.gotos) {
+      const to = this.labels.get(g.name);
+      if (!to) continue;
+      const midY = g.y + 8;
+      shapes.push(...polyline([[g.x, g.y], [g.x, midY], [to.x, midY], [to.x, to.y]], undefined, true));
+    }
     return shapes;
   }
 
-  const len = Math.hypot(dx, dy) || 1;
-  let nx = -dy / len;
-  let ny = dx / len;
-  if (ny > 0) { nx = -nx; ny = -ny; }
-  const offset = FONT_LABEL;
-  shapes.push({
-    type: 'text',
-    x: mx + nx * offset,
-    y: my + ny * offset,
-    text: label,
-    anchor: nx > 0.3 ? 'start' : nx < -0.3 ? 'end' : 'middle',
-    baseline: 'middle',
-    font: { family: FONT_FAMILY, size: FONT_LABEL, color: '#000' },
-  });
+  private node(node: ActivityNode): Box {
+    switch (node.type) {
+      case 'action': return this.action(node);
+      case 'start':
+        return this.leaf(20, 20, (cx, y) => [circle(cx, y + 10, 10, DARK, DARK)]);
+      case 'stop':
+        return this.leaf(22, 22, (cx, y) => [
+          circle(cx, y + 11, 11, 'none', DARK),
+          circle(cx, y + 11, 6, DARK, DARK),
+        ], true);
+      case 'end':
+        return this.leaf(22, 22, (cx, y) => {
+          const d = 6.2;
+          const style: Style = { stroke: DARK, strokeWidth: 2.5 };
+          return [
+            { type: 'circle', cx, cy: y + 11, r: 10, style: { fill: 'none', stroke: DARK, strokeWidth: 1.5 } },
+            { type: 'line', x1: cx - d, y1: y + 11 - d, x2: cx + d, y2: y + 11 + d, style },
+            { type: 'line', x1: cx - d, y1: y + 11 + d, x2: cx + d, y2: y + 11 - d, style },
+          ];
+        }, true);
+      case 'connector': {
+        const label = richText(node.name, FONT);
+        const d = Math.max(22, label.w + 10);
+        return this.leaf(d, d, (cx, y) => [
+          circle(cx, y + d / 2, d / 2, node.color ?? FILL, LINE),
+          ...label.draw(cx, y + d / 2, 'middle'),
+        ]);
+      }
+      case 'detach':
+      case 'kill': {
+        const box = this.blank();
+        box.out = null;
+        box.inArrow = { type: 'arrow', label: '', style: 'hidden' };
+        return box;
+      }
+      case 'break': {
+        if (this.loops.length > 0) this.loops[this.loops.length - 1]!++;
+        return this.jump((p) => this.breaks[this.breaks.length - 1]?.push(p));
+      }
+      case 'goto':
+        return this.jump((p) => this.gotos.push({ ...p, name: node.name }));
+      case 'if': return this.if(node);
+      case 'switch': return this.switch(node);
+      case 'while': return this.while(node);
+      case 'repeat': return this.repeat(node);
+      case 'fork': return this.fork(node);
+      case 'split': return this.fork(node);
+      case 'partition': return this.partition(node);
+      default: return this.blank();
+    }
+  }
+
+  private blank(): Box {
+    return {
+      h: 0, ext: new Map([[this.lane, { l: 0, r: 0 }]]), in: this.lane, out: this.lane,
+      top: 0, bot: 0, empty: true, draw: () => [],
+    };
+  }
+
+  private jump(record: (p: Point) => void): Box {
+    const lane = this.lane;
+    return {
+      ...this.blank(), empty: false, out: null, noHead: true,
+      draw: (ax, y) => {
+        record({ x: ax(lane), y });
+        return [];
+      },
+    };
+  }
+
+  private leaf(w: number, h: number, draw: (cx: number, y: number) => Shape[], ends = false): Box {
+    const lane = this.lane;
+    return {
+      h, ext: new Map([[lane, { l: w / 2, r: w / 2 }]]), in: lane, out: ends ? null : lane,
+      top: 0, bot: h, draw: (ax, y) => draw(ax(lane), y),
+    };
+  }
+
+  private action(node: ActionNode): Box {
+    const shape = actionShape(node, this.minActionW, FILL, LINE);
+    const box = this.leaf(shape.w, shape.h, shape.draw);
+    if (!node.children?.length) return box;
+
+    const INDENT = 24;
+    const child = this.seq(node.children);
+    const childY = shape.h + GAP;
+    const ext: Extents = new Map(box.ext);
+    for (const [l, e] of child.ext) grow(ext, l, e.l - INDENT, e.r + INDENT);
+    return {
+      ...box, h: childY + child.h, bot: childY + child.h, ext,
+      draw: (ax, y) => [
+        ...box.draw(ax, y),
+        ...connector(
+          { x: ax(box.in), y: y + shape.h },
+          { x: ax(box.in) + INDENT, y: y + childY }, undefined, true),
+        ...child.draw((l) => ax(l) + INDENT, y + childY),
+      ],
+    };
+  }
+
+  private withNotes(box: Box, notes: ActivityNoteNode[]): Box {
+    const lane = box.in;
+    const e = box.ext.get(lane) ?? { l: 0, r: 0 };
+    const built = notes.map((n) => ({ n, b: buildNote(n.text, n.color) }));
+    const column = (side: 'left' | 'right'): typeof built => built.filter((x) => x.n.side === side);
+    const height = (list: typeof built): number =>
+      list.reduce((s, x) => s + x.b.h, 0) + Math.max(0, list.length - 1) * 8;
+    const width = (list: typeof built): number => Math.max(0, ...list.map((x) => x.b.w + NOTE_GAP));
+    const left = column('left');
+    const right = column('right');
+    const h = Math.max(box.h, height(left), height(right));
+    const shift = (h - box.h) / 2;
+    const ext: Extents = new Map(box.ext);
+    grow(ext, lane, e.l + width(left), e.r + width(right));
+    return {
+      ...box, h, ext, top: box.top + shift, bot: box.bot + shift, empty: false,
+      draw: (ax, y) => {
+        const shapes = box.draw(ax, y + shift);
+        for (const list of [left, right]) {
+          let ny = y + (h - height(list)) / 2;
+          for (const { n, b } of list) {
+            const isLeft = n.side === 'left';
+            const edge = ax(lane) + (isLeft ? -e.l : e.r);
+            const tip = n.floating || box.empty ? undefined : { x: edge, y: y + h / 2 };
+            shapes.push(...b.draw(isLeft ? edge - NOTE_GAP - b.w : edge + NOTE_GAP, ny, tip));
+            ny += b.h + 8;
+          }
+        }
+        return shapes;
+      },
+    };
+  }
+
+  private partition(node: PartitionNode): Box {
+    const PAD = 14;
+    const body = this.seq(node.body);
+    const title = richText(node.name, FONT, true);
+    const header = node.name ? title.h + 14 : PAD;
+    const ext: Extents = new Map(body.ext);
+    const [first, last] = laneRange(ext);
+    const fe = ext.get(first)!;
+    ext.set(first, { l: fe.l + PAD, r: fe.r });
+    const le = ext.get(last)!;
+    ext.set(last, { l: le.l, r: le.r + PAD });
+    if (first === last) {
+      const e = ext.get(first)!;
+      const lack = Math.max(0, title.w + 30 - e.l - e.r);
+      ext.set(first, { l: e.l + lack / 2, r: e.r + lack / 2 });
+    }
+    const h = header + body.h + PAD;
+    return {
+      ...body, ext, h, single: false, empty: false,
+      top: body.empty ? 0 : header + body.top,
+      bot: body.empty ? h : header + body.bot,
+      draw: (ax, y) => {
+        const x1 = ax(first) - ext.get(first)!.l;
+        const x2 = ax(last) + ext.get(last)!.r;
+        const shapes: Shape[] = [{
+          type: 'rect', x: x1, y, w: x2 - x1, h,
+          ...(node.frame === 'card' ? { rx: 6, ry: 6 } : {}),
+          style: { fill: node.color ?? 'none', stroke: '#000', strokeWidth: 1.5 },
+        }];
+        if (node.name) {
+          if (node.frame === 'rectangle' || node.frame === 'card') {
+            shapes.push(...title.draw((x1 + x2) / 2, y + header / 2 - 2, 'middle'));
+          } else {
+            const tabR = x1 + title.w + 14;
+            const tabB = y + title.h + 6;
+            shapes.push({
+              type: 'polyline',
+              points: [[x1, tabB], [tabR - 8, tabB], [tabR, tabB - 8], [tabR, y]],
+              style: { fill: 'none', stroke: '#000', strokeWidth: 1.5 },
+            });
+            shapes.push(...title.draw(x1 + 5, y + title.h / 2 + 3, 'start'));
+          }
+        }
+        shapes.push(...body.draw(ax, y + header));
+        return shapes;
+      },
+    };
+  }
+
+  // --- branching ---------------------------------------------------------
+
+  private if(node: IfNode): Box {
+    if (node.branches.length > 1) return this.elseifChain(node);
+    const lane = this.lane;
+    const hex = hexagon(node.condition);
+    const thenB = node.branches[0]!;
+    const elseB: IfBranch = node.elseBranch ?? { label: '', body: [] };
+    const a = this.seq(thenB.body);
+    const b = this.seq(elseB.body);
+    const thenLabel = richText(thenB.label, LABEL_FONT);
+    const elseLabel = richText(elseB.label, LABEL_FONT);
+
+    if (b.empty) {
+      return a.single && a.out === null && sameLane(a, lane)
+        ? this.sideExit(hex, a, lane, thenLabel, elseLabel)
+        : this.oneArmed(hex, a, b, lane, thenLabel, elseLabel);
+    }
+
+    const [ea, eb] = [a, b].map((x) => x.ext.get(lane));
+    const spread = ea && eb ? (ea.r + eb.l + BRANCH_GAP) / 2 : 0;
+    const reach = (label: RichText): number => hex.w / 2 + Math.max(12, label.w + 6);
+    const offsets = [
+      new Map([[lane, -Math.max(spread, reach(thenLabel))]]),
+      new Map([[lane, Math.max(spread, reach(elseLabel))]]),
+    ];
+    return this.fan(hex, [a, b], offsets, [thenLabel, elseLabel], lane, true);
+  }
+
+  private switch(node: SwitchNode): Box {
+    const lane = this.lane;
+    const hex = hexagon(node.condition);
+    const boxes = node.cases.map((c) => this.seq(c.body));
+    const labels = node.cases.map((c) => richText(c.label, LABEL_FONT));
+    if (boxes.length === 0) return this.leaf(hex.w, hex.h, hex.draw);
+    const padded = boxes.map((box, i) => {
+      const e: Extents = new Map(box.ext);
+      grow(e, box.in, 4, labels[i]!.w + 8);
+      return e;
+    });
+    return this.fan(hex, boxes, pack(padded, lane), labels, lane, false, padded);
+  }
+
+  /**
+   * Condition on top, branches side by side underneath, merging into a small
+   * diamond. Lines leave the condition from its left/right corners.
+   */
+  private fan(
+    hex: Hex, boxes: Box[], offsets: Array<Map<number, number>>, labels: RichText[],
+    lane: number, labelsOnTop: boolean, exts: Extents[] = boxes.map((b) => b.ext),
+  ): Box {
+    const labelH = labelsOnTop ? 0 : Math.max(0, ...labels.map((l) => l.h));
+    const bodyY = hex.h + Math.max(GAP - 6, labelH + 16, ...boxes.map((b) => connectorHeight(b.inArrow)));
+    const bodyH = Math.max(...boxes.map((b) => b.h + connectorHeight(b.outArrow) - GAP));
+    const live = boxes.filter((b) => b.out !== null).length;
+    const mergeY = bodyY + bodyH + 16;
+    const ext: Extents = new Map([[lane, { l: hex.w / 2, r: hex.w / 2 }]]);
+    exts.forEach((e, i) => {
+      for (const [l, v] of e) {
+        const o = offsets[i]!.get(l) ?? 0;
+        grow(ext, l, v.l - o, v.r + o);
+      }
+    });
+    const h = live === 0 ? bodyY + bodyH : live === 1 ? mergeY : mergeY + MERGE_R * 2;
+
+    return {
+      h, ext, in: lane, out: live > 0 ? lane : null, top: 0, bot: h,
+      draw: (ax, y) => {
+        const shapes: Shape[] = [];
+        const cx = ax(lane);
+        const midY = y + hex.h / 2;
+        const ends: Array<Point & { arrow?: ArrowNode | undefined }> = [];
+        boxes.forEach((box, i) => {
+          const at: Axes = (l) => ax(l) + (offsets[i]!.get(l) ?? 0);
+          const x = at(box.in);
+          const top = y + bodyY + box.top;
+          const label = labels[i]!;
+          const inside = Math.abs(x - cx) <= hex.w / 2;
+          const dir = x < cx ? -1 : 1;
+          const mid = y + bodyY - 8;
+          const path: Array<[number, number]> = inside
+            ? [[cx, y + hex.h], [cx, mid], [x, mid], [x, top]]
+            : [[cx + (dir * hex.w) / 2, midY], [x, midY], [x, top]];
+          // An empty branch draws straight through to the merge row.
+          if (box.empty) path[path.length - 1]![1] = y + mergeY + (live > 1 ? MERGE_R : 0);
+          else {
+            shapes.push(...polyline(path, box.inArrow, !box.noHead));
+            shapes.push(...box.draw(at, y + bodyY));
+          }
+          if (label.w > 0) {
+            if (labelsOnTop && !inside) {
+              shapes.push(...label.draw(cx + dir * (hex.w / 2 + 3), midY - label.h / 2 - 2, dir < 0 ? 'end' : 'start'));
+            } else {
+              shapes.push(...label.draw(x + 5, y + bodyY - 10 - label.h / 2, 'start'));
+            }
+          }
+          if (box.inArrow?.label) shapes.push(...arrowLabel(x, (midY + top) / 2, box.inArrow));
+          if (box.empty) {
+            shapes.push(...polyline(path, box.inArrow, false));
+            ends.push({ x, y: path[path.length - 1]![1], arrow: box.inArrow });
+          } else if (box.out !== null) {
+            ends.push({ x: at(box.out), y: y + bodyY + box.bot, arrow: box.outArrow });
+          }
+        });
+        shapes.push(...hex.draw(cx, y));
+        shapes.push(...merge(ends, cx, y + mergeY));
+        return shapes;
+      },
+    };
+  }
+
+  /** `if` whose single action ends the flow: drawn to the right. */
+  private sideExit(hex: Hex, a: Box, lane: number, thenLabel: RichText, elseLabel: RichText): Box {
+    const e = a.ext.get(lane)!;
+    const dx = hex.w / 2 + Math.max(24, thenLabel.w + 16) + e.l;
+    const h = Math.max(hex.h, a.h);
+    const hexY = (h - hex.h) / 2;
+    const aY = (h - a.h) / 2;
+    const elseH = elseLabel.w > 0 ? elseLabel.h : 0;
+    return {
+      h: h + elseH, ext: new Map([[lane, { l: hex.w / 2, r: dx + e.r }]]), in: lane, out: lane,
+      top: hexY, bot: hexY + hex.h,
+      draw: (ax, y) => {
+        const cx = ax(lane);
+        const mid = y + h / 2;
+        const shapes = [
+          ...hex.draw(cx, y + hexY),
+          ...polyline([[cx + hex.w / 2, mid], [cx + dx - e.l, mid]], a.inArrow, !a.noHead),
+          ...a.draw((l) => ax(l) + dx, y + aY),
+          ...thenLabel.draw(cx + hex.w / 2 + 4, mid - thenLabel.h / 2 - 2, 'start'),
+        ];
+        if (elseH > 0) shapes.push(...elseLabel.draw(cx + 5, y + hexY + hex.h + elseLabel.h / 2 + 2, 'start'));
+        return shapes;
+      },
+    };
+  }
+
+  /** `if` without an else body: the body stays on-axis, the bypass goes right. */
+  private oneArmed(
+    hex: Hex, a: Box, b: Box, lane: number, thenLabel: RichText, elseLabel: RichText,
+  ): Box {
+    const bodyY = hex.h + Math.max(connectorHeight(a.inArrow), thenLabel.h + 12);
+    const joinY = bodyY + a.h + 18;
+    const both = a.out !== null;
+    const h = both ? joinY + MERGE_R * 2 : joinY;
+    const ext: Extents = new Map(a.ext);
+    grow(ext, lane, hex.w / 2, hex.w / 2 + elseLabel.w);
+    grow(ext, a.in, 0, thenLabel.w + 6);
+    const last = laneRange(ext)[1];
+    const edge = ext.get(last)!.r + 14;
+    grow(ext, last, 0, edge);
+    return {
+      h, ext, in: lane, out: lane, top: 0, bot: h, outArrow: undefined,
+      draw: (ax, y) => {
+        const cx = ax(lane);
+        const side = ax(last) + edge;
+        const midY = y + hex.h / 2;
+        const shapes = [
+          ...hex.draw(cx, y),
+          ...connector({ x: cx, y: y + hex.h }, { x: ax(a.in), y: y + bodyY + a.top }, a.inArrow, !a.noHead && !a.empty),
+          ...a.draw(ax, y + bodyY),
+          ...thenLabel.draw(ax(a.in) + 5, y + hex.h + thenLabel.h / 2 + 3, 'start'),
+          ...elseLabel.draw(cx + hex.w / 2 + 4, midY - elseLabel.h / 2 - 2, 'start'),
+        ];
+        const endY = both ? y + joinY + MERGE_R : y + joinY;
+        shapes.push(...polyline(
+          [[cx + hex.w / 2, midY], [side, midY], [side, endY], [both ? cx + MERGE_R : cx, endY]],
+          b.inArrow, both));
+        if (both) {
+          shapes.push(...connector(
+            { x: ax(a.out!), y: y + bodyY + a.bot }, { x: cx, y: y + joinY }, a.outArrow, true));
+          shapes.push(diamond(cx, y + joinY));
+        }
+        return shapes;
+      },
+    };
+  }
+
+  /** `if / elseif / … / else` as a row of conditions chained left to right. */
+  private elseifChain(node: IfNode): Box {
+    const lane = this.lane;
+    const hexes = node.branches.map((b) => hexagon(b.condition ?? node.condition));
+    const branches = [...node.branches, node.elseBranch ?? { label: '', body: [] }];
+    const boxes = branches.map((b) => this.seq(b.body));
+    const labels = branches.map((b) => richText(b.label, LABEL_FONT));
+    const elseIdx = branches.length - 1;
+    const columns = boxes.map((box, i) => {
+      const e: Extents = new Map(box.ext);
+      const hw = i === elseIdx ? 6 : hexes[i]!.w / 2;
+      grow(e, lane, hw + (i === elseIdx ? labels[i]!.w : 0), hw);
+      if (i !== elseIdx) grow(e, box.in, 0, labels[i]!.w + 8);
+      return e;
+    });
+    const offsets = pack(columns, lane);
+    const rowY = 16;
+    const hexH = Math.max(...hexes.map((x) => x.h));
+    const bodyY = rowY + hexH + Math.max(GAP, 16 + Math.max(...labels.map((l) => l.h)));
+    const bodyH = Math.max(...boxes.map((b) => b.h));
+    const live = boxes.filter((b) => b.out !== null).length;
+    const busY = bodyY + bodyH + 18;
+    const ext: Extents = new Map();
+    columns.forEach((e, i) => {
+      for (const [l, v] of e) {
+        const o = offsets[i]!.get(l) ?? 0;
+        grow(ext, l, v.l - o, v.r + o);
+      }
+    });
+    const h = live > 0 ? busY : bodyY + bodyH;
+    return {
+      h, ext, in: lane, out: live > 0 ? lane : null, top: 0, bot: h, noHead: true,
+      draw: (ax, y) => {
+        const shapes: Shape[] = [];
+        const cx = ax(lane);
+        const cols = offsets.map((o) => cx + (o.get(lane) ?? 0));
+        const midY = y + rowY + hexH / 2;
+        const hexTop = (i: number): number => midY - hexes[i]!.h / 2;
+        shapes.push(...polyline([[cx, y], [cols[0]!, y], [cols[0]!, hexTop(0)]], undefined, true));
+        const drops: number[] = [];
+        boxes.forEach((box, i) => {
+          const at: Axes = (l) => ax(l) + (offsets[i]!.get(l) ?? 0);
+          const x = at(box.in);
+          const to = { x, y: box.empty ? y + busY : y + bodyY + box.top };
+          const head = !box.noHead;
+          if (i === elseIdx) {
+            const prev = cols[i - 1]! + hexes[i - 1]!.w / 2;
+            shapes.push(...polyline([[prev, midY], [x, midY], [to.x, to.y]], box.inArrow, head));
+            shapes.push(...labels[i]!.draw(prev + 4, midY - labels[i]!.h / 2 - 2, 'start'));
+          } else {
+            const hex = hexes[i]!;
+            if (i > 0) {
+              shapes.push(...polyline(
+                [[cols[i - 1]! + hexes[i - 1]!.w / 2, midY], [cols[i]! - hex.w / 2, midY]], undefined, true));
+            }
+            shapes.push(...hex.draw(cols[i]!, hexTop(i)));
+            shapes.push(...connector({ x: cols[i]!, y: hexTop(i) + hex.h }, to, box.inArrow, head));
+            shapes.push(...labels[i]!.draw(cols[i]! + 5, hexTop(i) + hex.h + labels[i]!.h / 2 + 3, 'start'));
+          }
+          shapes.push(...box.draw(at, y + bodyY));
+          if (box.out !== null) {
+            const ox = at(box.out);
+            if (!box.empty) {
+              shapes.push(...polyline([[ox, y + bodyY + box.bot], [ox, y + busY]], box.outArrow, true));
+            }
+            drops.push(ox);
+          }
+        });
+        if (live > 0) {
+          drops.push(cx);
+          shapes.push(...polyline([[Math.min(...drops), y + busY], [Math.max(...drops), y + busY]], undefined, false));
+        }
+        return shapes;
+      },
+    };
+  }
+
+  private fork(node: ForkNode | SplitNode): Box {
+    const lane = this.lane;
+    const isFork = node.type === 'fork';
+    const boxes = node.branches.map((b) => this.seq(b));
+    const label = richText(isFork ? node.label ?? '' : '', LABEL_FONT);
+    const columns = boxes.map((b) => {
+      const e: Extents = new Map(b.ext);
+      grow(e, b.in, 10, Math.max(10, labelWidth(b.inArrow)));
+      return e;
+    });
+    const offsets = pack(columns, lane);
+    const barH = isFork ? 6 : 1.5;
+    const bodyY = barH + Math.max(...boxes.map((b) => connectorHeight(b.inArrow)));
+    const bodyH = Math.max(...boxes.map((b) => b.h));
+    const live = boxes.filter((b) => b.out !== null).length;
+    const toDiamond = isFork && node.merge;
+    const endY = bodyY + bodyH + Math.max(...boxes.map((b) => connectorHeight(b.outArrow))) - 4;
+    const h = live === 0 ? bodyY + bodyH : endY + (toDiamond ? MERGE_R * 2 : barH);
+    const ext: Extents = new Map();
+    columns.forEach((e, i) => {
+      for (const [l, v] of e) {
+        const o = offsets[i]!.get(l) ?? 0;
+        grow(ext, l, v.l - o, v.r + o);
+      }
+    });
+    const barLanes = laneRange(ext);
+    if (label.w > 0) grow(ext, barLanes[1], 0, ext.get(barLanes[1])!.r + label.w + 6);
+    const labelRoom = label.w > 0 ? label.w + 6 : 0;
+    const hiddenIn = (b: Box): boolean => b.inArrow?.style === 'hidden';
+    const multiStart = boxes.every(hiddenIn);
+
+    return {
+      h, ext, in: lane, out: live > 0 ? lane : null, top: 0, bot: h,
+      ...(multiStart ? { inArrow: { type: 'arrow', label: '', style: 'hidden' } as ArrowNode } : {}),
+      draw: (ax, y) => {
+        const shapes: Shape[] = [];
+        const ports = boxes.map((b, i) => {
+          const at: Axes = (l) => ax(l) + (offsets[i]!.get(l) ?? 0);
+          return { b, at, inX: at(b.in), outX: b.out === null ? null : at(b.out) };
+        });
+        const bar = (by: number, xs: number[]): void => {
+          if (xs.length === 0) return;
+          const x1 = isFork ? ax(barLanes[0]) - ext.get(barLanes[0])!.l : Math.min(...xs, ax(lane));
+          const x2 = isFork
+            ? ax(barLanes[1]) + ext.get(barLanes[1])!.r - labelRoom
+            : Math.max(...xs, ax(lane));
+          shapes.push({
+            type: 'rect', x: x1, y: by, w: x2 - x1, h: barH, ...(isFork ? { rx: 2.5, ry: 2.5 } : {}),
+            style: { fill: isFork ? BAR : LINE, stroke: isFork ? BAR : LINE, strokeWidth: isFork ? 1 : 0 },
+          });
+          if (label.w > 0 && by > y) shapes.push(...label.draw(x2 + 5, by + barH / 2, 'start'));
+        };
+        bar(y, ports.filter((p) => !hiddenIn(p.b)).map((p) => p.inX));
+        const ends: Array<Point & { arrow?: ArrowNode | undefined }> = [];
+        for (const p of ports) {
+          const by = y + bodyY + (bodyH - p.b.h) / 2;
+          const passThrough = p.b.empty && p.outX !== null;
+          shapes.push(...connector(
+            { x: p.inX, y: y + barH }, { x: p.inX, y: passThrough ? y + endY : by + p.b.top },
+            p.b.inArrow, !p.b.noHead));
+          shapes.push(...p.b.draw(p.at, by));
+          if (p.outX === null || passThrough) continue;
+          if (toDiamond) ends.push({ x: p.outX, y: by + p.b.bot, arrow: p.b.outArrow });
+          else shapes.push(...connector({ x: p.outX, y: by + p.b.bot }, { x: p.outX, y: y + endY }, p.b.outArrow, true));
+        }
+        if (live > 0) {
+          if (toDiamond) shapes.push(...merge(ends, ax(lane), y + endY, true));
+          else bar(y + endY, ports.flatMap((p) => (p.outX === null ? [] : [p.outX])));
+        }
+        return shapes;
+      },
+    };
+  }
+
+  // --- loops -------------------------------------------------------------
+
+  private loopBody(body: ActivityNode[], backward?: ActivityNode[]): {
+    box: Box; back: Box | null; breaks: number;
+  } {
+    this.loops.push(0);
+    const box = this.seq(body);
+    const back = backward ? this.seq(backward) : null;
+    return { box, back, breaks: this.loops.pop()! };
+  }
+
+  private while(node: WhileNode): Box {
+    const lane = this.lane;
+    const hex = hexagon(node.condition);
+    const { box, back } = this.loopBody(node.body, node.backward);
+    const yes = richText(node.yesLabel, LABEL_FONT);
+    const no = richText(node.noLabel, LABEL_FONT);
+    const bodyY = hex.h + Math.max(connectorHeight(box.inArrow), yes.h + 14);
+    const bodyH = Math.max(box.h, back ? back.h + 12 : 0, box.empty ? 10 : 0);
+    const backY = bodyY + bodyH + JOIN_ROW;
+    const h = backY + JOIN_ROW;
+    const ext: Extents = new Map(box.ext);
+    grow(ext, lane, hex.w / 2 + no.w, hex.w / 2);
+    grow(ext, box.in, 0, yes.w + 6);
+    const sides = loopSides(ext, back);
+
+    return {
+      h, ext: sides.ext, in: lane, out: lane, top: 0, bot: h,
+      draw: (ax, y) => {
+        const cx = ax(lane);
+        const midY = y + hex.h / 2;
+        const leftX = ax(sides.first) - sides.left;
+        this.breaks.push([]);
+        const shapes = [
+          ...hex.draw(cx, y),
+          ...connector(
+            { x: cx, y: y + hex.h }, { x: ax(box.in), y: y + bodyY + box.top }, box.inArrow,
+            !box.noHead && !box.empty),
+          ...box.draw(ax, y + bodyY),
+          ...yes.draw(ax(box.in) + 5, y + hex.h + yes.h / 2 + 3, 'start'),
+          ...no.draw(cx - hex.w / 2 - 4, midY - no.h / 2 - 2, 'end'),
+        ];
+        const breaks = this.breaks.pop()!;
+        if (box.out !== null) {
+          shapes.push(...backPath(
+            { x: ax(box.out), y: y + bodyY + box.bot }, y + backY, ax(sides.last) + sides.right,
+            { x: cx + hex.w / 2, y: midY }, back, box.outArrow));
+        }
+        shapes.push(...polyline([[cx - hex.w / 2, midY], [leftX, midY], [leftX, y + h], [cx, y + h]], undefined, false));
+        for (const b of breaks) shapes.push(...polyline([[b.x, b.y], [leftX, b.y]], undefined, true));
+        return shapes;
+      },
+    };
+  }
+
+  private repeat(node: RepeatNode): Box {
+    const lane = this.lane;
+    const entry = node.entry
+      ? this.action(node.entry)
+      : this.leaf(MERGE_R * 2, MERGE_R * 2, (cx, y) => [diamond(cx, y)]);
+    const { box, back, breaks: breakCount } = this.loopBody(node.body, node.backward);
+    const condLane = this.lane;
+    const hex = hexagon(node.condition);
+    const yes = richText(node.yesLabel, LABEL_FONT);
+    const no = richText(node.noLabel, LABEL_FONT);
+    const bodyY = entry.h + connectorHeight(box.inArrow);
+    const bodyH = Math.max(box.h, back ? back.h - 10 : 0);
+    const hexY = bodyY + bodyH + (box.empty ? 0 : connectorHeight(box.outArrow));
+    const exitH = Math.max(no.w > 0 ? no.h + 4 : 0, breakCount > 0 ? JOIN_ROW + 4 : 0);
+    const h = hexY + hex.h + exitH;
+    const ext: Extents = new Map(box.ext);
+    union(ext, entry.ext);
+    grow(ext, condLane, hex.w / 2, hex.w / 2 + yes.w);
+    grow(ext, condLane, 0, no.w + 6);
+    const sides = loopSides(ext, back, breakCount > 0);
+
+    return {
+      h, ext: sides.ext, in: lane, out: condLane, top: 0, bot: h,
+      draw: (ax, y) => {
+        const cx = ax(condLane);
+        const midY = y + hexY + hex.h / 2;
+        this.breaks.push([]);
+        const shapes = [
+          ...entry.draw(ax, y),
+          ...connector(
+            { x: ax(lane), y: y + entry.h }, { x: ax(box.in), y: y + bodyY + box.top }, box.inArrow,
+            !box.noHead && !box.empty),
+          ...box.draw(ax, y + bodyY),
+          ...hex.draw(cx, y + hexY),
+          ...yes.draw(cx + hex.w / 2 + 4, midY - yes.h / 2 - 2, 'start'),
+          ...no.draw(cx + 5, y + hexY + hex.h + no.h / 2 + 3, 'start'),
+        ];
+        const breaks = this.breaks.pop()!;
+        if (box.out !== null) {
+          shapes.push(...connector(
+            { x: ax(box.out), y: y + bodyY + box.bot }, { x: cx, y: y + hexY }, box.outArrow, true));
+        }
+        shapes.push(...backPath(
+          { x: cx + hex.w / 2, y: midY }, midY, ax(sides.last) + sides.right,
+          { x: ax(lane) + entry.ext.get(lane)!.r, y: y + entry.h / 2 }, back));
+        if (exitH > 0) {
+          shapes.push(...polyline([[cx, y + hexY + hex.h], [cx, y + h]], undefined, false));
+        }
+        const leftX = ax(sides.first) - sides.left;
+        for (const b of breaks) {
+          shapes.push(...polyline([[b.x, b.y], [leftX, b.y], [leftX, y + h], [cx, y + h]], undefined, false));
+        }
+        return shapes;
+      },
+    };
+  }
+}
+
+// --- extents ---------------------------------------------------------------
+
+function grow(ext: Extents, lane: number, l: number, r: number): void {
+  const e = ext.get(lane) ?? { l: 0, r: 0 };
+  ext.set(lane, { l: Math.max(e.l, l), r: Math.max(e.r, r) });
+}
+
+function union(into: Extents, from: Extents): void {
+  for (const [lane, e] of from) grow(into, lane, e.l, e.r);
+}
+
+function laneRange(ext: Extents): [number, number] {
+  const keys = [...ext.keys()];
+  return [Math.min(...keys), Math.max(...keys)];
+}
+
+function sameLane(box: Box, lane: number): boolean {
+  return box.ext.size === 1 && box.ext.has(lane);
+}
+
+/**
+ * Arrange columns side by side within each lane they use. Columns are centred
+ * on the axis; a lone column in a lane other than `home` stays on-axis.
+ */
+function pack(columns: Extents[], home: number): Array<Map<number, number>> {
+  const offsets = columns.map(() => new Map<number, number>());
+  const lanes = new Set(columns.flatMap((c) => [...c.keys()]));
+  lanes.add(home);
+  for (const lane of lanes) {
+    let x = 0;
+    const centers: number[] = [];
+    const members: number[] = [];
+    columns.forEach((c, i) => {
+      const e = c.get(lane);
+      if (!e) return;
+      if (members.length > 0) x += BRANCH_GAP;
+      centers.push(x + e.l);
+      members.push(i);
+      x += e.l + e.r;
+    });
+    if (members.length === 0) continue;
+    const middle = (centers[0]! + centers[centers.length - 1]!) / 2;
+    members.forEach((col, k) => offsets[col]!.set(lane, centers[k]! - middle));
+  }
+  return offsets;
+}
+
+/** Reserve room beside a loop for its return path and its exit line. */
+function loopSides(ext: Extents, back: Box | null, exitLeft = true): {
+  ext: Extents; first: number; last: number; left: number; right: number;
+} {
+  const [first, last] = laneRange(ext);
+  const b = back ? back.ext.get(back.in)! : { l: 0, r: 0 };
+  const left = ext.get(first)!.l + LOOP_GAP;
+  const right = ext.get(last)!.r + LOOP_GAP + b.l;
+  const out: Extents = new Map(ext);
+  grow(out, last, 0, right + b.r + 4);
+  if (exitLeft) grow(out, first, left + 4, 0);
+  return { ext: out, first, last, left, right };
+}
+
+// --- drawing primitives ------------------------------------------------------
+
+interface Hex {
+  w: number;
+  h: number;
+  draw(cx: number, y: number): Shape[];
+}
+
+function hexagon(condition: string): Hex {
+  const text = richText(condition, LABEL_FONT);
+  if (text.w === 0) {
+    const d = MERGE_R * 2;
+    return { w: d, h: d, draw: (cx, y) => [diamond(cx, y)] };
+  }
+  const w = text.w + 24;
+  const h = Math.max(24, text.h + 10);
+  return {
+    w, h,
+    draw(cx, y) {
+      const l = cx - w / 2;
+      const r = cx + w / 2;
+      return [
+        {
+          type: 'polygon',
+          points: [[l + 12, y], [r - 12, y], [r, y + h / 2], [r - 12, y + h], [l + 12, y + h], [l, y + h / 2]],
+          style: { fill: FILL, stroke: LINE, strokeWidth: 0.75 },
+        },
+        ...text.draw(cx, y + h / 2, 'middle'),
+      ];
+    },
+  };
+}
+
+function diamond(cx: number, y: number): Shape {
+  const r = MERGE_R;
+  return {
+    type: 'polygon',
+    points: [[cx, y], [cx + r, y + r], [cx, y + r * 2], [cx - r, y + r]],
+    style: { fill: FILL, stroke: LINE, strokeWidth: 0.75 },
+  };
+}
+
+function circle(cx: number, cy: number, r: number, fill: string, stroke: string): Shape {
+  return { type: 'circle', cx, cy, r, style: { fill, stroke, strokeWidth: 1 } };
+}
+
+function mergeArrows(...arrows: Array<ArrowNode | undefined>): ArrowNode | undefined {
+  const set = arrows.filter((a): a is ArrowNode => a !== undefined);
+  if (set.length < 2) return set[0];
+  return {
+    type: 'arrow',
+    label: set.map((a) => a.label).filter(Boolean).join('\n'),
+    ...Object.assign({}, ...set.map((a) => ({
+      ...(a.color ? { color: a.color } : {}),
+      ...(a.style ? { style: a.style } : {}),
+    }))),
+  };
+}
+
+function connectorHeight(arrow: ArrowNode | undefined): number {
+  return arrow?.label ? Math.max(GAP, richText(arrow.label, LABEL_FONT).h + 18) : GAP;
+}
+
+function labelWidth(arrow: ArrowNode | undefined): number {
+  return arrow?.label ? richText(arrow.label, LABEL_FONT).w + 8 : 0;
+}
+
+function arrowLabel(x: number, cy: number, arrow: ArrowNode): Shape[] {
+  return richText(arrow.label, LABEL_FONT).draw(x + 5, cy, 'start');
+}
+
+/** Vertical connector with an elbow when the two ends are not aligned. */
+function connector(from: Point, to: Point, arrow: ArrowNode | undefined, head: boolean): Shape[] {
+  const aligned = Math.abs(from.x - to.x) < 0.5;
+  const elbow = Math.max(from.y, to.y - Math.max(14, (to.y - from.y) / 2));
+  const shapes = polyline(
+    aligned
+      ? [[from.x, from.y], [to.x, to.y]]
+      : [[from.x, from.y], [from.x, elbow], [to.x, elbow], [to.x, to.y]],
+    arrow, head);
+  if (arrow?.label && arrow.style !== 'hidden') {
+    shapes.push(...arrowLabel(to.x, (from.y + to.y) / 2 - 2, arrow));
+  }
   return shapes;
 }
 
-function polylineArrow(points: Array<[number, number]>): Shape[] {
-  if (points.length < 2) return [];
-  const shapes: Shape[] = [
-    {
-      type: 'polyline',
-      points,
-      style: { stroke: COLOR_EDGE, strokeWidth: 1, fill: 'none' },
-    },
-  ];
-  const last = points[points.length - 1]!;
-  const prev = points[points.length - 2]!;
-  const tip = arrow(prev[0], prev[1], last[0], last[1]);
-  // Just include the arrowhead polygon (skip duplicate line)
-  for (const s of tip) {
-    if (s.type === 'polygon') shapes.push(s);
+function polyline(
+  raw: Array<[number, number]>, arrow: ArrowNode | undefined, head: boolean,
+): Shape[] {
+  if (arrow?.style === 'hidden') return [];
+  const pts = raw.filter((p, i) => i === 0 || Math.hypot(p[0] - raw[i - 1]![0], p[1] - raw[i - 1]![1]) > 0.01);
+  if (pts.length < 2) return [];
+  const color = arrow?.color ?? LINE;
+  const style: Style = { stroke: color, strokeWidth: arrow?.style === 'bold' ? 2 : 1 };
+  if (arrow?.style === 'dashed') style.strokeDasharray = '7,7';
+  if (arrow?.style === 'dotted') style.strokeDasharray = '1,3';
+  const shapes: Shape[] = pts.length === 2
+    ? [{ type: 'line', x1: pts[0]![0], y1: pts[0]![1], x2: pts[1]![0], y2: pts[1]![1], style }]
+    : [{ type: 'polyline', points: pts, style: { ...style, fill: 'none' } }];
+  if (head) {
+    const [tx, ty] = pts[pts.length - 1]!;
+    const [px, py] = pts[pts.length - 2]!;
+    const len = Math.hypot(tx - px, ty - py);
+    const ux = (tx - px) / len;
+    const uy = (ty - py) / len;
+    const back = (along: number, side: number): [number, number] =>
+      [tx - ux * along - uy * side, ty - uy * along + ux * side];
+    shapes.push({
+      type: 'polygon',
+      points: [[tx, ty], back(HEAD, HEAD / 2), back(HEAD * 0.6, 0), back(HEAD, -HEAD / 2)],
+      style: { fill: color, stroke: color, strokeWidth: 1 },
+    });
   }
   return shapes;
+}
+
+/** Bring branch ends together at `(cx, y)`: a diamond when several are live. */
+function merge(
+  ends: Array<Point & { arrow?: ArrowNode | undefined }>, cx: number, y: number, always = false,
+): Shape[] {
+  if (ends.length === 0) return [];
+  if (ends.length === 1 && !always) {
+    const e = ends[0]!;
+    return polyline([[e.x, e.y], [e.x, y], [cx, y]], e.arrow, false);
+  }
+  const shapes: Shape[] = [];
+  const mid = y + MERGE_R;
+  for (const e of ends) {
+    if (Math.abs(e.x - cx) <= MERGE_R) {
+      shapes.push(...connector(e, { x: cx, y }, e.arrow, true));
+      continue;
+    }
+    const side = e.x < cx ? cx - MERGE_R : cx + MERGE_R;
+    shapes.push(...polyline([[e.x, e.y], [e.x, mid], [side, mid]], e.arrow, true));
+    if (e.arrow?.label) shapes.push(...arrowLabel(e.x, (e.y + mid) / 2, e.arrow));
+  }
+  shapes.push(diamond(cx, y));
+  return shapes;
+}
+
+/** Loop return line up the right-hand side, through `back` when present. */
+function backPath(
+  from: Point, rowY: number, x: number, to: Point, back: Box | null, arrow?: ArrowNode,
+): Shape[] {
+  if (!back) {
+    const shapes = polyline([[from.x, from.y], [from.x, rowY], [x, rowY], [x, to.y], [to.x, to.y]], arrow, true);
+    // Mid-way direction marker on the long vertical run.
+    const half = (rowY + to.y) / 2;
+    shapes.push(...polyline([[x, half + 6], [x, half]], arrow, true));
+    return shapes;
+  }
+  const top = (rowY + to.y - back.h) / 2;
+  return [
+    ...polyline([[from.x, from.y], [from.x, rowY], [x, rowY], [x, top + back.bot]], arrow, true),
+    ...back.draw(() => x, top),
+    ...polyline([[x, top + back.top], [x, to.y], [to.x, to.y]], undefined, true),
+  ];
+}
+
+// --- entry point -------------------------------------------------------------
+
+export function layoutActivity(ast: ActivityAst): Scene {
+  const lanes = ast.swimlanes ?? [];
+  const minW = parseFloat(ast.styles?.element?.minimumwidth ?? '');
+  const builder = new Builder(lanes, Number.isFinite(minW) && minW > 0 ? minW : 0);
+  const body = builder.seq(ast.body);
+
+  const title = richText(ast.title, TITLE_FONT, true);
+  const headers = lanes.map((l) => richText(l.name, 14));
+  const headerH = lanes.length > 0 ? Math.max(...headers.map((x) => x.h)) + 12 : 0;
+  const count = Math.max(1, lanes.length);
+
+  const axes: number[] = [];
+  const edges: number[] = [PAGE_PAD];
+  for (let i = 0; i < count; i++) {
+    const e = body.ext.get(i) ?? { l: 0, r: 0 };
+    const pad = lanes.length > 0 ? LANE_PAD : 0;
+    const natural = e.l + e.r + pad * 2;
+    const w = Math.max(natural, headers[i] ? headers[i]!.w + 12 : 0);
+    axes.push(edges[i]! + pad + e.l + (w - natural) / 2);
+    edges.push(edges[i]! + w);
+  }
+  const contentRight = edges[count]!;
+  const shiftX = Math.max(0, (title.w - (contentRight - PAGE_PAD)) / 2);
+  const width = contentRight + PAGE_PAD + shiftX * 2;
+  const top = PAGE_PAD + (title.h > 0 ? title.h + 10 : 0);
+  const bodyY = top + headerH;
+  const bottom = bodyY + body.h + (lanes.length > 0 ? 12 : 0);
+
+  const shapes: Shape[] = [];
+  lanes.forEach((lane, i) => {
+    if (!lane.color) return;
+    shapes.push({
+      type: 'rect', x: edges[i]! + shiftX, y: top, w: edges[i + 1]! - edges[i]!, h: bottom - top,
+      style: { fill: lane.color, stroke: 'none', strokeWidth: 0 },
+    });
+  });
+  if (lanes.length > 0) {
+    for (const x of edges) {
+      shapes.push({
+        type: 'line', x1: x + shiftX, y1: top, x2: x + shiftX, y2: bottom,
+        style: { stroke: '#000', strokeWidth: 1.5 },
+      });
+    }
+    headers.forEach((text, i) => {
+      shapes.push(...text.draw((edges[i]! + edges[i + 1]!) / 2 + shiftX, top + headerH / 2 - 2, 'middle'));
+    });
+  }
+  shapes.push(...title.draw(width / 2, PAGE_PAD + title.h / 2, 'middle'));
+  shapes.push(...body.draw((l) => axes[l]! + shiftX, bodyY));
+  shapes.push(...builder.gotoLines());
+
+  const size = fitCanvas(shapes, width, bottom + PAGE_PAD, PAGE_PAD);
+  return { ...size, background: '#fff', children: shapes };
 }
