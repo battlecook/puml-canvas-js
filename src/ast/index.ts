@@ -167,7 +167,7 @@ export type {
   TimingAst,
 } from './timing.js';
 
-export type { EbnfRule, EbnfAst, RegexAst } from './grammar.js';
+export type { EbnfRule, EbnfNote, EbnfAst, GrammarExpr, RegexAst } from './grammar.js';
 
 export type {
   NwdiagNode,

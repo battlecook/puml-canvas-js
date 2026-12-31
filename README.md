@@ -124,8 +124,8 @@ source → lexer → parser → AST → layout → scene → renderer
 | Gantt            | `@startgantt`    | calendars, scales, resources, notes, `<style>`, languages          |
 | JSON             | `@startjson`     | nested tables, `#highlight` with classes, markup, `<style>`        |
 | YAML             | `@startyaml`     | as JSON; also anchors, merges, flow and block values               |
-| EBNF             | `@startebnf`     | railroad diagram                                                   |
-| Regex            | `@startregex`    | railroad diagram                                                   |
+| EBNF             | `@startebnf`     | railroad diagrams with comments, `n * x`, exceptions, `<style>`     |
+| Regex            | `@startregex`    | railroad diagram; classes, counts, groups, descriptive names       |
 
 ## Why a native JS port
 

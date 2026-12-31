@@ -436,6 +436,28 @@ describe('golden — json', () => {
   });
 });
 
+describe('golden — ebnf', () => {
+  it('renders alternatives, options, repetitions and comments', () => {
+    expectGolden(
+      'ebnf/basic',
+      [
+        '@startebnf',
+        'title Numbers',
+        '(* decimal only *)',
+        'number = ["-"], digit, {digit (* any *)} | ? NaN ?;',
+        'digit = "0" | "1", 2 * x;',
+        '@endebnf',
+      ].join('\n'),
+    );
+  });
+});
+
+describe('golden — regex', () => {
+  it('renders groups, classes and counts', () => {
+    expectGolden('regex/basic', ['@startregex', String.raw`^(?<id>[a-z_]\w*)(\s+|=){1,2}[^;]?$`, '@endregex'].join('\n'));
+  });
+});
+
 describe('golden — gantt', () => {
   it('renders a simple gantt with closed weekends', () => {
     expectGolden(

@@ -59,12 +59,12 @@ describe('regex (user repro)', () => {
     }
   });
 
-  it('renders to a railroad scene with start/end dots and curves', () => {
+  it('renders to a railroad scene with curves', () => {
     const scene = compile(REGEX);
     expect(scene.width).toBeGreaterThan(300);
     expect(scene.height).toBeGreaterThan(60);
     const circles = scene.children.filter((s) => s.type === 'circle').length;
-    expect(circles).toBeGreaterThanOrEqual(2); // start + end dots
+    expect(circles).toBe(0); // no start and end, unlike EBNF
     const paths = scene.children.filter((s) => s.type === 'path').length;
     expect(paths).toBeGreaterThan(0); // alternation curves
   });
@@ -85,18 +85,15 @@ describe('regex \\Q...\\E literal sequence', () => {
     }
   });
 
-  it('renders one title text and a single box labeled "foo"', () => {
+  it('renders one title text and "foo" between the marks', () => {
     const scene = compile(REGEX_LITERAL_SEQ);
     const texts = scene.children.filter((s) => s.type === 'text');
     const titleText = texts.find(
       (t) => t.type === 'text' && t.text === 'litteralCharacterSequence',
     );
     expect(titleText).toBeDefined();
-    const fooText = texts.find((t) => t.type === 'text' && t.text === '"foo"');
-    expect(fooText).toBeDefined();
-    // Exactly one rounded-rect terminal box for the literal.
-    const rects = scene.children.filter((s) => s.type === 'rect');
-    expect(rects.length).toBe(1);
+    expect(texts.map((t) => (t.type === 'text' ? t.text : ''))).toEqual(expect.arrayContaining(['\\Q', 'foo', '\\E']));
+    expect(scene.children.filter((s) => s.type === 'rect')).toHaveLength(3);
   });
 });
 
@@ -118,21 +115,21 @@ describe('regex \\p{} unicode property escapes', () => {
     }
   });
 
-  it('renders each \\p{} atom as a special node, with surrounding literals and whitespace intact', () => {
+  it('renders each \\p{} atom in a box of its own, with surrounding literals and whitespace intact', () => {
     const scene = compile(REGEX_UNICODE_CATEGORIES);
     const texts = scene.children
       .filter((s) => s.type === 'text')
       .map((t) => (t as { text: string }).text);
     // Title text present.
     expect(texts).toContain('unicodeCategories');
-    // Each of the four \p{} atoms rendered (special nodes use "? <raw> ?" framing).
-    expect(texts).toContain('? \\p{L} ?');
-    expect(texts).toContain('? \\p{Letter} ?');
-    expect(texts).toContain('? \\p{Ll} ?');
+    // Each of the four \p{} atoms rendered .
+    expect(texts).toContain('\\p{L}');
+    expect(texts).toContain('\\p{Letter}');
+    expect(texts).toContain('\\p{Ll}');
     // Underscore in property name must be preserved — regression for task #55.
-    expect(texts).toContain('? \\p{Lowercase_letter} ?');
+    expect(texts).toContain('\\p{Lowercase_letter}');
     // Interleaved literal runs (including whitespace) are kept distinct from the atoms.
-    expect(texts).toContain('"letter "');
-    expect(texts).toContain('" lower "');
+    expect(texts).toContain('letter\u00a0');
+    expect(texts).toContain('\u00a0lower\u00a0');
   });
 });

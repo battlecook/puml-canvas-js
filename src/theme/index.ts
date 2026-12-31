@@ -131,11 +131,6 @@ const BLACK = /^#(?:000|000000)$/;
 const FILLS: Record<string, string> = {
   '#F1F1F1': 'element', '#E2E2F0': 'element', '#FEFFDD': 'note', '#EEEEEE': 'tab', '#EEE': 'tab', '#DDDDDD': 'tab',
 };
-/** Fills of the boxes in trees, tables and railroad diagrams. */
-const BOXES: Record<string, RegExp> = {
-  ebnf: /^#(?:fff|fefefe|f0f0f0)$/i,
-  regex: /^#(?:fff|fefefe|f0f0f0)$/i,
-};
 /** Greys and near-blacks the layouts draw lines with. */
 const LINES = /^#(?:000|000000|181818|222|222222|333|333333|444|555|555555|666|666666|888|888888|999)$/i;
 
@@ -147,7 +142,7 @@ export function applyPalette(scene: Scene, name: string, kind: string, title = '
   if (!p) return scene;
   const element = p.slots.get('element')!;
   const slotOf = (fill: string): Slot | undefined => {
-    const key = BOXES[kind]?.test(fill) ? 'element' : FILLS[fill.toUpperCase()];
+    const key = FILLS[fill.toUpperCase()];
     if (!key) return undefined;
     return p.slots.get(key === 'element' && kind === 'activity' ? 'activity' : key) ?? element;
   };
@@ -166,7 +161,7 @@ export function applyPalette(scene: Scene, name: string, kind: string, title = '
   const line = (style: Style): Style => {
     const next = style.stroke && LINES.test(style.stroke) ? { ...style, stroke: p.arrow.stroke } : style;
     // Sequence arrows have their width from the settings; tables keep theirs.
-    return next.stroke === p.arrow.stroke && next.strokeWidth === 1 && !['sequence', 'timing', 'json', 'yaml'].includes(kind)
+    return next.stroke === p.arrow.stroke && next.strokeWidth === 1 && !['sequence', 'timing', 'json', 'yaml', 'ebnf', 'regex'].includes(kind)
       ? { ...next, strokeWidth: p.arrow.width } : next;
   };
 

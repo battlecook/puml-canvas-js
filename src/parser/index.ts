@@ -155,11 +155,11 @@ function parseDiagram(source: string, sprites: Record<string, Sprite>, themed: s
   }
 
   if (detection.kind === 'ebnf') {
-    return parseEbnf(source);
+    return parseEbnf(plain, styling);
   }
 
   if (detection.kind === 'regex') {
-    return parseRegex(source);
+    return parseRegex(plain, styling);
   }
 
   if (detection.kind === 'timing') {

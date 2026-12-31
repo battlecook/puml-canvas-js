@@ -128,6 +128,8 @@ export type {
   TimingTrackKind,
   TimingEvent,
   EbnfRule,
+  EbnfNote,
+  GrammarExpr,
   EbnfAst,
   RegexAst,
 } from './ast/index.js';

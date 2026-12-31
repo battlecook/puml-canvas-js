@@ -1,236 +1,96 @@
 import type { EbnfAst, RegexAst } from '../../ast/grammar.js';
-import type { Scene, Shape } from '../../scene/types.js';
-import { measureText } from '../sequence/measure.js';
-import { layoutEbnfRailroad } from './ebnf-railroad.js';
-import { layoutRegexRailroad } from './regex-railroad.js';
+import type { Scene, Shape, Style } from '../../scene/types.js';
+import { resolveStyle, type StyleRule } from '../../parser/common/style-block.js';
+import { creoleBlock, LINE } from '../common/block.js';
+import { decoratePage } from '../common/page.js';
+import { emptyTree, pageColor } from '../tree/node.js';
+import { descriptiveName } from './names.js';
+import { buildRail, label, noteBox, type RailLook } from './rail.js';
 
-const PAGE_PAD = 16;
-const TITLE_FONT = 16;
-const TITLE_GAP = 10;
-const CELL_PAD_X = 12;
-const CELL_PAD_Y = 8;
-const ROW_GAP = 0;
-const NAME_FONT = 13;
-const BODY_FONT = 13;
-const FONT_FAMILY = 'sans-serif';
-const FONT_MONO = 'ui-monospace, Menlo, Consolas, monospace';
+const INK = '#181818';
+const PAGE = 10;
+/** Where the track of a rule starts, after its circle. */
+const LEAD = 30;
 
-const COLOR_LINE = '#aaa';
-const COLOR_NAME_FILL = '#eef3fb';
-const COLOR_BODY_FILL = '#ffffff';
-const COLOR_REGEX_FILL = '#f6f8fa';
-
-export function layoutEbnf(ast: EbnfAst): Scene {
-  if (ast.rules.length === 0) {
-    return emptyScene('ebnf');
-  }
-  return layoutEbnfRailroad(ast);
+function lookOf(kind: 'ebnf' | 'regex', rules: StyleRule[]): RailLook {
+  const tags = [`${kind}diagram`, kind];
+  const style = resolveStyle(rules, { tags });
+  const note = resolveStyle(rules.filter((r) => r.selectors.includes('note')), { tags: [...tags, 'note'] });
+  const stroke = style.stroke ?? INK;
+  return {
+    stroke, width: style.strokeWidth ?? (kind === 'ebnf' ? 1.5 : 1), text: style.text ?? '#000', fill: style.fill ?? '#F1F1F1',
+    size: style.fontSize ?? 14, ...(style.fontFamily ? { family: style.fontFamily } : {}),
+    note: { fill: note.fill ?? '#FEFFDD', stroke: note.stroke ?? stroke, text: note.text ?? style.text ?? '#000' },
+  };
 }
 
-export function layoutEbnfTable(ast: EbnfAst): Scene {
-  const titleHeight = ast.title ? TITLE_FONT + TITLE_GAP : 0;
-
-  if (ast.rules.length === 0) {
-    return emptyScene('ebnf');
-  }
-
-  const measured = ast.rules.map((r) => {
-    const nameW = measureText(r.name, NAME_FONT).width;
-    const bodyLines = wrapTokens(r.body, 64);
-    const bodyW = Math.max(
-      ...bodyLines.map((l) => measureText(l, BODY_FONT).width),
-    );
-    const bodyH = bodyLines.length * (BODY_FONT * 1.3);
-    return {
-      rule: r,
-      nameW,
-      bodyLines,
-      bodyW,
-      bodyH,
-      rowH: Math.max(BODY_FONT * 1.4 + CELL_PAD_Y * 2, bodyH + CELL_PAD_Y * 2),
-    };
-  });
-
-  const colNameW = Math.max(...measured.map((m) => m.nameW)) + CELL_PAD_X * 2;
-  const colBodyW = Math.max(...measured.map((m) => m.bodyW)) + CELL_PAD_X * 2;
-  const tableW = colNameW + colBodyW;
-  const tableH = measured.reduce((s, m) => s + m.rowH + ROW_GAP, 0);
-
-  const totalW = tableW + PAGE_PAD * 2;
-  const totalH = tableH + PAGE_PAD * 2 + titleHeight;
-  const originX = PAGE_PAD;
-  const originY = PAGE_PAD + titleHeight;
-
+export function layoutEbnf(ast: EbnfAst): Scene {
+  if (ast.items.length === 0) return emptyTree('ebnf');
+  const rules = ast.styles ?? [];
+  const look = lookOf('ebnf', rules);
+  const rail: Style = { stroke: look.stroke, strokeWidth: look.width };
   const shapes: Shape[] = [];
-  if (ast.title) {
-    shapes.push({
-      type: 'text',
-      x: totalW / 2,
-      y: PAGE_PAD + TITLE_FONT,
-      text: ast.title,
-      anchor: 'middle',
-      baseline: 'alphabetic',
-      font: { family: FONT_FAMILY, size: TITLE_FONT, weight: 'bold', color: '#000' },
-    });
-  }
-
-  let cy = originY;
-  for (const m of measured) {
-    // Name cell
-    shapes.push({
-      type: 'rect',
-      x: originX,
-      y: cy,
-      w: colNameW,
-      h: m.rowH,
-      style: { fill: COLOR_NAME_FILL, stroke: COLOR_LINE, strokeWidth: 1 },
-    });
-    shapes.push({
-      type: 'text',
-      x: originX + CELL_PAD_X,
-      y: cy + m.rowH / 2,
-      text: m.rule.name,
-      anchor: 'start',
-      baseline: 'middle',
-      font: { family: FONT_MONO, size: NAME_FONT, weight: 'bold', color: '#000' },
-    });
-    // "=" separator (just textual hint, not a real column)
-    shapes.push({
-      type: 'text',
-      x: originX + colNameW - 4,
-      y: cy + m.rowH / 2,
-      text: '=',
-      anchor: 'end',
-      baseline: 'middle',
-      font: { family: FONT_MONO, size: NAME_FONT, color: '#888' },
-    });
-    // Body cell
-    shapes.push({
-      type: 'rect',
-      x: originX + colNameW,
-      y: cy,
-      w: colBodyW,
-      h: m.rowH,
-      style: { fill: COLOR_BODY_FILL, stroke: COLOR_LINE, strokeWidth: 1 },
-    });
-    const startY = cy + CELL_PAD_Y + BODY_FONT * 0.9;
-    for (let i = 0; i < m.bodyLines.length; i++) {
-      shapes.push({
-        type: 'text',
-        x: originX + colNameW + CELL_PAD_X,
-        y: startY + i * BODY_FONT * 1.3,
-        text: m.bodyLines[i]!,
-        anchor: 'start',
-        baseline: 'alphabetic',
-        font: { family: FONT_MONO, size: BODY_FONT, color: '#000' },
-      });
+  let y = PAGE;
+  let right = 0;
+  for (const item of ast.items) {
+    if (item.kind === 'note') {
+      const note = noteBox(item.text, look);
+      shapes.push(...note.draw(PAGE, y + 5));
+      right = Math.max(right, PAGE + note.w);
+      y += note.h + 20;
+      continue;
     }
-    cy += m.rowH + ROW_GAP;
+    const name = creoleBlock(item.name, {
+      size: look.size, bold: true, color: look.text, linesOnly: true, ...(look.family ? { family: look.family } : {}),
+    });
+    shapes.push(...name.draw(PAGE, y));
+    right = Math.max(right, PAGE + name.w);
+    y += name.h + 10;
+    if (!item.expr) {
+      const h = look.size * LINE;
+      shapes.push(label('Syntax error!', PAGE, y + h / 2, look));
+      right = Math.max(right, PAGE + 100);
+      y += h + 15;
+      continue;
+    }
+    const empty = item.expr.type === 'empty';
+    const track = buildRail(item.expr, look);
+    y += empty ? 4 : track.up;
+    const from = PAGE + LEAD;
+    const to = from + track.w;
+    shapes.push(
+      ...track.draw(from, y),
+      { type: 'circle', cx: PAGE + 4, cy: y, r: 4, style: { fill: 'none', stroke: look.stroke, strokeWidth: 2 } },
+      { type: 'circle', cx: to + LEAD, cy: y, r: 4, style: { fill: look.stroke, stroke: look.stroke, strokeWidth: 1 } },
+      { type: 'line', x1: PAGE + 8, y1: y, x2: from, y2: y, style: rail },
+      { type: 'line', x1: to, y1: y, x2: to + LEAD - 4, y2: y, style: rail },
+      { type: 'polygon', points: [[to + 11, y - 3], [to + 17, y], [to + 11, y + 3]], style: { fill: look.stroke, stroke: 'none' } },
+    );
+    right = Math.max(right, to + LEAD + 4);
+    y += (empty ? 4 : track.down) + 15;
   }
-
-  return {
-    width: totalW,
-    height: totalH,
-    background: '#fff',
-    children: shapes,
-  };
+  return decoratePage({
+    width: right + PAGE, height: y + PAGE - 5, background: pageColor(rules, 'ebnf', ast.background), children: shapes,
+  }, ast.page);
 }
 
 export function layoutRegex(ast: RegexAst): Scene {
-  const rail = layoutRegexRailroad(ast);
-  if (rail) return rail;
-
-  // Fall back to monospace text box if the pattern fails to parse.
-  const titleHeight = ast.title ? TITLE_FONT + TITLE_GAP : 0;
-  const lines = ast.pattern ? ast.pattern.split('\n') : ['(empty regex)'];
-
-  const lineWidths = lines.map((l) => measureText(l, BODY_FONT).width);
-  const contentW = Math.max(...lineWidths, 200);
-  const contentH = lines.length * (BODY_FONT * 1.4);
-
-  const boxW = contentW + CELL_PAD_X * 2;
-  const boxH = contentH + CELL_PAD_Y * 2;
-  const totalW = boxW + PAGE_PAD * 2;
-  const totalH = boxH + PAGE_PAD * 2 + titleHeight;
-
-  const shapes: Shape[] = [];
-  if (ast.title) {
-    shapes.push({
-      type: 'text',
-      x: totalW / 2,
-      y: PAGE_PAD + TITLE_FONT,
-      text: ast.title,
-      anchor: 'middle',
-      baseline: 'alphabetic',
-      font: { family: FONT_FAMILY, size: TITLE_FONT, weight: 'bold', color: '#000' },
-    });
+  const rules = ast.styles ?? [];
+  const background = pageColor(rules, 'regex', ast.background);
+  const look = lookOf('regex', rules);
+  if (!ast.expr) {
+    if (!ast.pattern) return emptyTree('regex');
+    const lines = [ast.pattern.replace(/\n/g, ''), `Error parsing: ${ast.parseError}`];
+    return decoratePage({
+      width: Math.max(...lines.map((l) => l.length)) * 8.5 + 30, height: 70, background,
+      children: lines.map((text, i) => label(text, 15, 24 + i * 22, look, { family: 'monospace', color: i === 0 ? look.text : '#A00' })),
+    }, ast.page);
   }
-
-  const boxX = PAGE_PAD;
-  const boxY = PAGE_PAD + titleHeight;
-  shapes.push({
-    type: 'rect',
-    x: boxX,
-    y: boxY,
-    w: boxW,
-    h: boxH,
-    rx: 4, ry: 4,
-    style: { fill: COLOR_REGEX_FILL, stroke: COLOR_LINE, strokeWidth: 1 },
-  });
-
-  const startY = boxY + CELL_PAD_Y + BODY_FONT * 0.9;
-  for (let i = 0; i < lines.length; i++) {
-    shapes.push({
-      type: 'text',
-      x: boxX + CELL_PAD_X,
-      y: startY + i * BODY_FONT * 1.4,
-      text: lines[i]!,
-      anchor: 'start',
-      baseline: 'alphabetic',
-      font: { family: FONT_MONO, size: BODY_FONT, color: '#000' },
-    });
-  }
-
-  return {
-    width: totalW,
-    height: totalH,
-    background: '#fff',
-    children: shapes,
-  };
-}
-
-function wrapTokens(body: string, maxCharsPerLine: number): string[] {
-  if (body.length <= maxCharsPerLine) return [body];
-  const tokens = body.split(/\s+/);
-  const lines: string[] = [];
-  let cur = '';
-  for (const t of tokens) {
-    if (cur.length === 0) {
-      cur = t;
-    } else if (cur.length + 1 + t.length <= maxCharsPerLine) {
-      cur += ' ' + t;
-    } else {
-      lines.push(cur);
-      cur = t;
-    }
-  }
-  if (cur) lines.push(cur);
-  return lines;
-}
-
-function emptyScene(kind: string): Scene {
-  return {
-    width: 240,
-    height: 60,
-    background: '#fff',
-    children: [
-      {
-        type: 'text',
-        x: 120, y: 30,
-        text: `(empty ${kind})`,
-        anchor: 'middle', baseline: 'middle',
-        font: { family: FONT_FAMILY, size: 12, color: '#999' },
-      },
-    ],
-  };
+  const { names } = ast;
+  const track = buildRail(ast.expr, { ...look, ...(names ? { nameOf: (t: string) => descriptiveName(t, names) } : {}) });
+  const pad = 15;
+  return decoratePage({
+    width: track.w + pad * 2, height: track.up + track.down + pad * 2, background,
+    children: track.draw(pad, pad + track.up),
+  }, ast.page);
 }

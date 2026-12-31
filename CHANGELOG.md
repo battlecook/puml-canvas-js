@@ -73,6 +73,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   keys and numbers stay as written. Adds highlight classes in YAML, `*` and `**`
   in highlight paths, `<style>` for nodes, headers, separators, arrows and
   highlights, and title, header, footer, caption and legend.
+- **EBNF and regex: rewritten parsers and layout** in the current PlantUML look,
+  with title, header, footer, caption, legend and `<style>`.
+  - EBNF: comments as notes, `4 * x`, `{x}-`, `a - b`, names with accents and
+    hyphens, `:=` and `::=`. A rule that cannot be read is marked and the
+    others are still drawn.
+  - Regex: `{1,2}` above the loop, entries of `[…]` one by one, named groups,
+    lookarounds, all escapes, and `!option useDescriptiveNames` with `language`
+    (English, German, French, Japanese, Korean).
 - Objects and lists inside a `json` element of other diagrams are nested tables.
 - Several declarations on one line of a `<style>` block.
 - Tables, lists and rules in legends.
@@ -108,6 +116,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `EbnfRule` and `RegexAst` have the parsed `expr`; `EbnfAst` has `items`, the
+  rules and the comments between them.
 - `JsonAst` and `YamlAst` have the same fields: `root` is the value as written,
   `data` the plain one, `styles` a list of rules, `page` the texts around it.
   Text that is not JSON or YAML leaves `root` out.
