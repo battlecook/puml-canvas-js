@@ -62,6 +62,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   several roots, `top to bottom` and `right to left direction`, levels by
   indentation, `<<class>>` and `<style>` by name, depth and class, and for WBS
   `<`/`>`, empty nodes and links between nodes.
+- **Gantt: rewritten parser, scheduler and layout** in the current PlantUML
+  look, with the table of dates. Statements can be joined with `and` in any
+  order. Adds weekly to yearly scales with zoom, `print between`, open and
+  paused days, work shared between resources and their load, progress, deleted
+  tasks, link styles, separators, markers, notes, `<style>` and `language`.
+- Tables, lists and rules in legends.
 - `{{salt … }}` and other diagrams inside labels.
 - `scale` and `skinparam dpi`.
 - The first activity syntax (`(*) --> "Step"`, `===bar===`, `if "x" then`).
@@ -94,6 +100,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `GanttAst` is new: tasks have `starts` and `ends` lists in place of
+  `startAfter`, `startDate` and the like.
 - `SaltAst` has a `grid` in place of `rows`; `MindmapAst` has `roots` beside
   `root`; `Scene` may have a `scale`.
 - Text is measured with a per-character width table instead of a flat average,

@@ -1,793 +1,520 @@
-import type { GanttAst, GanttTask, WeekdayName } from '../../ast/gantt.js';
-import type { Scene, Shape } from '../../scene/types.js';
-import { measureText } from '../sequence/measure.js';
+/** Gantt charts: a table of dates, a calendar, and a row for every task. */
+import type { GanttAst, GanttLink, GanttTask } from '../../ast/gantt.js';
+import type { Scene, Shape, Style } from '../../scene/types.js';
+import { resolveStyle, type BlockStyle } from '../../parser/common/style-block.js';
+import { creoleBlock, type BlockLook } from '../common/block.js';
+import { decoratePage } from '../common/page.js';
+import { translateShapes } from '../common/shapes.js';
+import { emptyTree, pageColor } from '../tree/node.js';
+import { namesFor, weekNumber } from './calendar.js';
+import { schedule, weekdayOf } from './schedule.js';
 
-const PAGE_PAD = 16;
-const TITLE_FONT = 16;
-const TITLE_GAP = 10;
-const HEADER_MONTH_H = 18;
-const HEADER_DAY_H = 22;
-const HEADER_TOTAL_H = HEADER_MONTH_H + HEADER_DAY_H;
-const DAY_WIDTH = 28;
-const ROW_HEIGHT = 26;
-const LABEL_W_MIN = 140;
-const LABEL_PAD_X = 10;
-const BAR_PAD_Y = 4;
-const SECTION_HEIGHT = 22;
-const COLOR_SECTION_FILL = '#eaeaea';
-const COLOR_SECTION_TEXT = '#333';
-const NOTE_LINE_H = 14;
-const NOTE_PAD_Y = 4;
-const NOTE_PAD_X = 6;
-const COLOR_NOTE_FILL = '#fffbcc';
-const COLOR_NOTE_STROKE = '#c0b754';
-const COLOR_NOTE_TEXT = '#333';
-const NAMED_RANGE_LABEL_H = 16;
-const COLOR_TODAY_DEFAULT = '#d33';
-const FONT_FAMILY = 'sans-serif';
-const FONT_LABEL = 12;
-const FONT_HEADER = 11;
-const FONT_BAR = 11;
-const COLOR_GRID = '#dcdcdc';
-const COLOR_TEXT = '#000';
-const COLOR_HEADER_FILL = '#f7f7f7';
-const COLOR_CLOSED = '#f0f0f0';
-const COLOR_BAR_DEFAULT = '#82b4ff';
-const COLOR_BAR_STROKE = '#3a6cb2';
-const COLOR_MILESTONE = '#222';
-const COLOR_DEP_ARROW = '#666';
+const DAY = 86400000;
+const GRID = '#C0C0C0';
+const INK = '#181818';
+/** Width of a day at each scale. */
+const DAY_W = { daily: 16, weekly: 4, monthly: 16 / 15, quarterly: 0.4, yearly: 4 / 15 };
+const MARGIN = 20;
+/** Days a chart shows at most. */
+const LONGEST = 15000;
 
-const WEEKDAY_NAMES: WeekdayName[] = [
-  'sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday',
-];
-const MONTH_SHORT = [
-  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
-];
+const line = (x1: number, y1: number, x2: number, y2: number, stroke = GRID, more: Style = {}): Shape =>
+  ({ type: 'line', x1, y1, x2, y2, style: { stroke, strokeWidth: 1, ...more } });
+const box = (x: number, y: number, w: number, h: number, style: Style): Shape => ({ type: 'rect', x, y, w, h, style });
+const drawn = (color: string | undefined): boolean => color !== 'none';
 
-const COLOR_NAMES: Record<string, string> = {
-  lightblue: '#add8e6',
-  lightgreen: '#90ee90',
-  lightcoral: '#f08080',
-  salmon: '#fa8072',
-  gold: '#ffd700',
-  orange: '#ffa500',
-  red: '#ff4444',
-  green: '#44aa44',
-  blue: '#4488ff',
-  yellow: '#ffff66',
-  pink: '#ffc0cb',
-  violet: '#ee82ee',
-  grey: '#bbbbbb',
-  gray: '#bbbbbb',
-};
-
-interface PlannedTask {
+interface Bar {
   task: GanttTask;
-  startOffset: number;
-  endOffset: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** Half of a milestone. */
+  r?: number;
+}
+
+interface Row {
+  tasks: GanttTask[];
+  y: number;
+  h: number;
 }
 
 export function layoutGantt(ast: GanttAst): Scene {
-  if (ast.tasks.length === 0) {
-    return emptyScene();
-  }
-
-  // When `Project starts <date>` is omitted, render an abstract day axis
-  // (1, 2, 3 ...) rather than a calendar. Closed-day handling is skipped
-  // because we have no real weekdays to map to.
-  const hasStartDate = !!ast.startDate;
-  const closed = new Set<WeekdayName>(hasStartDate ? ast.closedDays : []);
-  const startDate = hasStartDate ? parseDate(ast.startDate) : new Date(Date.UTC(2000, 0, 1));
-  const startMs = startDate.getTime();
-  // Inclusive ms ranges marked closed via `YYYY-MM-DD to YYYY-MM-DD is closed`.
-  // Only meaningful when a calendar start date is in play (otherwise the day
-  // axis is abstract and has no real calendar dates to compare against).
-  const closedRanges: Array<{ fromMs: number; toMs: number }> = [];
-  if (hasStartDate && ast.closedRanges) {
-    for (const r of ast.closedRanges) {
-      closedRanges.push({
-        fromMs: parseDate(r.from).getTime(),
-        toMs: parseDate(r.to).getTime(),
-      });
-    }
-  }
-
-  const byId = new Map<string, GanttTask>();
-  for (const t of ast.tasks) byId.set(t.id, t);
-
-  // `[A] -> [B]` dependency: auto-position B after A's end when B has no
-  // explicit start of its own. Mutates the task in place (cheap and only
-  // affects positioning; the AST is not exposed back to the caller here).
-  if (ast.dependencies) {
-    for (const dep of ast.dependencies) {
-      const to = byId.get(dep.to);
-      if (!to) continue;
-      const hasOwnStart =
-        !!to.startDate || to.startDay !== undefined || !!to.startAfter;
-      if (!hasOwnStart) to.startAfter = dep.from;
-    }
-  }
-
-  const planned = new Map<string, PlannedTask>();
-  // Resolve in declaration order; dependencies should resolve in order
-  for (const task of ast.tasks) {
-    let startOffset: number;
-    let endOverride: number | undefined;
-    if (task.occursFrom) {
-      // `[T] occurs from [A] to [B]` — A's end starts, B's end ends.
-      const a = planned.get(task.occursFrom.from);
-      const b = planned.get(task.occursFrom.to);
-      startOffset = a ? a.endOffset : 0;
-      if (b) endOverride = b.endOffset;
-    } else if (task.milestoneOffset) {
-      // Milestone with `happens on N days|weeks after [Other]'s end`.
-      // Position N calendar days past the dep's end offset. Closed days are
-      // intentionally ignored here — PlantUML treats the offset as raw
-      // calendar days off another task's computed end.
-      const dep = planned.get(task.milestoneOffset.after);
-      const base = dep ? dep.endOffset : 0;
-      startOffset = base + task.milestoneOffset.days;
-    } else if (task.startOffset !== undefined) {
-      // `[T] happens N days after start` / `... starts N days after start`.
-      // Treat as a project-relative day offset (project day 0 == column 0).
-      startOffset = Math.max(0, task.startOffset);
-    } else if (hasStartDate && task.startDate) {
-      // Explicit calendar start: distance in days from project start.
-      const taskMs = parseDate(task.startDate).getTime();
-      startOffset = Math.max(0, Math.round((taskMs - startMs) / 86400000));
-    } else if (task.startDay !== undefined) {
-      // Relative `D+N` offset: project day 0 maps to chart column 0.
-      startOffset = Math.max(0, task.startDay);
-    } else if (task.workingDaysAfter) {
-      // `[Task] starts N working days after [Other]'s end` — walk N working
-      // days (skipping closed weekdays + closed ranges) from the dep's end+1.
-      const dep = planned.get(task.workingDaysAfter.after);
-      const base = dep ? dep.endOffset : -1;
-      startOffset = offsetAfterNWorkingDays(
-        base,
-        task.workingDaysAfter.days,
-        startMs,
-        closed,
-        closedRanges,
-      );
-    } else if (task.startAfter) {
-      const dep = planned.get(task.startAfter);
-      if (dep) {
-        startOffset = workingDayOffsetAfter(dep.endOffset, startMs, closed, closedRanges);
-      } else {
-        startOffset = 0;
-      }
-    } else {
-      startOffset = nextWorkingOffset(0, startMs, closed, closedRanges);
-    }
-    let endOffset: number;
-    if (endOverride !== undefined) {
-      // `occurs from [A] to [B]` resolved B's end above; honour it as-is.
-      endOffset = Math.max(startOffset, endOverride);
-    } else if (task.isMilestone || task.duration === 0) {
-      endOffset = startOffset;
-    } else if (task.endDay !== undefined && task.startDay !== undefined) {
-      // Both relative endpoints set: anchor end exactly at endDay.
-      endOffset = Math.max(startOffset, task.endDay);
-    } else {
-      endOffset = endOffsetForDuration(
-        startOffset,
-        task.duration,
-        startMs,
-        closed,
-        closedRanges,
-      );
-    }
-    planned.set(task.id, { task, startOffset, endOffset });
-  }
-
-  const isWeekly = ast.printScale?.scale === 'weekly';
-  let maxOffset = Math.max(...Array.from(planned.values()).map((p) => p.endOffset));
-  // Widen the axis to fit the today marker and any colored/named date
-  // ranges declared by the source (so a today marker beyond the last task
-  // still has a column to land on).
-  if (ast.today) maxOffset = Math.max(maxOffset, ast.today.dayOffset);
-  if (hasStartDate) {
-    for (const r of ast.coloredRanges ?? []) {
-      const toOff = Math.round((parseDate(r.to).getTime() - startMs) / 86400000);
-      maxOffset = Math.max(maxOffset, toOff);
-    }
-    for (const r of ast.namedRanges ?? []) {
-      const toOff = Math.round((parseDate(r.to).getTime() - startMs) / 86400000);
-      maxOffset = Math.max(maxOffset, toOff);
-    }
-  }
-  // In weekly mode round the axis up to a whole-week boundary so each
-  // 7-day week column is fully drawn.
-  const rawTotalDays = maxOffset + 1;
-  const totalDays = isWeekly ? Math.ceil(rawTotalDays / 7) * 7 : rawTotalDays;
-
-  const labelW = Math.max(
-    LABEL_W_MIN,
-    Math.max(...ast.tasks.map((t) => measureText(t.id, FONT_LABEL).width)) + LABEL_PAD_X * 2,
-  );
-
-  const titleHeight = ast.title ? TITLE_FONT + TITLE_GAP : 0;
-  const gridW = totalDays * DAY_WIDTH;
-  const totalW = PAGE_PAD * 2 + labelW + gridW;
-
-  // Pre-compute per-task row offsets, inserting a section-header row each
-  // time the section name changes to a non-empty value. Tasks marked with
-  // `sameRowAs` reuse the y of the referenced task — no new row is added.
-  interface Row {
-    kind: 'task' | 'section';
-    y: number;
-    h: number;
-    /** Task index when kind === 'task'. */
-    taskIndex?: number;
-    /** Section title when kind === 'section'. */
-    section?: string;
-  }
-  const rows: Row[] = [];
-  const taskYById = new Map<string, number>();
-  let cursorY = 0;
-  let lastSection: string | undefined = undefined;
-  for (let r = 0; r < ast.tasks.length; r++) {
-    const t = ast.tasks[r]!;
-    if (t.sameRowAs) {
-      // Share the referenced task's row y. Skip section-change emission for
-      // this task — same-row tasks visually belong to their primary row.
-      const sharedY = taskYById.get(t.sameRowAs);
-      if (sharedY !== undefined) {
-        rows.push({ kind: 'task', y: sharedY, h: ROW_HEIGHT, taskIndex: r });
-        taskYById.set(t.id, sharedY);
-        continue;
-      }
-    }
-    const sec = t.section ?? '';
-    if (sec && sec !== lastSection) {
-      rows.push({ kind: 'section', y: cursorY, h: SECTION_HEIGHT, section: sec });
-      cursorY += SECTION_HEIGHT;
-      lastSection = sec;
-    } else if (!sec) {
-      lastSection = '';
-    }
-    rows.push({ kind: 'task', y: cursorY, h: ROW_HEIGHT, taskIndex: r });
-    taskYById.set(t.id, cursorY);
-    cursorY += ROW_HEIGHT;
-    // Reserve vertical space below the bar for a note (one line per `\n`).
-    if (t.note) {
-      const lineCount = t.note.split('\n').length;
-      cursorY += NOTE_LINE_H * lineCount + NOTE_PAD_Y * 2;
-    }
-  }
-  const bodyHeight = cursorY;
-  const totalH =
-    PAGE_PAD + titleHeight + HEADER_TOTAL_H + bodyHeight + PAGE_PAD;
-
-  const originX = PAGE_PAD + labelW;
-  const originY = PAGE_PAD + titleHeight + HEADER_TOTAL_H;
-
-  const shapes: Shape[] = [];
-
-  if (ast.title) {
-    shapes.push({
-      type: 'text',
-      x: totalW / 2,
-      y: PAGE_PAD + TITLE_FONT,
-      text: ast.title,
-      anchor: 'middle',
-      baseline: 'alphabetic',
-      font: { family: FONT_FAMILY, size: TITLE_FONT, weight: 'bold', color: '#000' },
-    });
-  }
-
-  // Closed-day background bands (only when we have a real start date and
-  // therefore real weekdays to map onto). Both closed weekdays and explicit
-  // closed date ranges produce a gray column.
-  if (hasStartDate) {
-    for (let i = 0; i < totalDays; i++) {
-      const d = addDays(startDate, i);
-      const isWeekClosed = closed.has(WEEKDAY_NAMES[d.getUTCDay()]!);
-      const isRangeClosed =
-        closedRanges.length > 0 && isInClosedRange(d.getTime(), closedRanges);
-      if (isWeekClosed || isRangeClosed) {
-        shapes.push({
-          type: 'rect',
-          x: originX + i * DAY_WIDTH,
-          y: originY,
-          w: DAY_WIDTH,
-          h: bodyHeight,
-          style: { fill: COLOR_CLOSED, stroke: 'none' },
-        });
-      }
-    }
-  }
-
-  // Colored date-range bands. These cover the whole chart body for the
-  // given inclusive range; drawn before the header so they don't overlap
-  // the axis labels. Only meaningful when a calendar `Project starts` is set.
-  if (hasStartDate && ast.coloredRanges && ast.coloredRanges.length > 0) {
-    for (const r of ast.coloredRanges) {
-      const fromOff = Math.round((parseDate(r.from).getTime() - startMs) / 86400000);
-      const toOff = Math.round((parseDate(r.to).getTime() - startMs) / 86400000);
-      if (toOff < 0 || fromOff >= totalDays) continue;
-      const lo = Math.max(0, fromOff);
-      const hi = Math.min(totalDays - 1, toOff);
-      const fill = resolveColor(r.color) ?? r.color;
-      shapes.push({
-        type: 'rect',
-        x: originX + lo * DAY_WIDTH,
-        y: originY,
-        w: (hi - lo + 1) * DAY_WIDTH,
-        h: bodyHeight,
-        style: { fill, stroke: 'none', opacity: 0.4 },
-      });
-    }
-  }
-
-  // Header background
-  shapes.push({
-    type: 'rect',
-    x: originX,
-    y: PAGE_PAD + titleHeight,
-    w: gridW,
-    h: HEADER_TOTAL_H,
-    style: { fill: COLOR_HEADER_FILL, stroke: COLOR_GRID, strokeWidth: 1 },
+  if (ast.tasks.length === 0 && ast.separators.length === 0) return emptyTree('gantt');
+  const rules = ast.styles ?? [];
+  const styleOf = (...tags: string[]): BlockStyle => resolveStyle(rules, { tags: ['ganttdiagram', ...tags] });
+  const [taskStyle, stoneStyle, noteStyle, arrowStyle, timeline, closedStyle, markerStyle] = [
+    styleOf('task'), styleOf('milestone'), styleOf('note'), styleOf('arrow'), styleOf('timeline'), styleOf('closed'), styleOf('verticalseparator'),
+  ];
+  const [undone, unstarted] = [styleOf('undone'), styleOf('unstarted', 'task')];
+  const look = (style: BlockStyle, size: number): BlockLook => ({
+    size: style.fontSize ?? size, ...(style.text ? { color: style.text } : {}), ...(style.fontFamily ? { family: style.fontFamily } : {}),
+    ...(style.bold ? { bold: true } : {}), ...(style.italic ? { italic: true } : {}),
   });
+  const grid = timeline.stroke ?? GRID;
+  const ink = timeline.text ?? '#000';
 
-  if (isWeekly) {
-    // Weekly axis: one label per 7-day group. Mode controls the label:
-    // `number` → w1/w2/… (offset by weekNumberingFrom when set);
-    // `calendar` → Mon-of-week formatted as `MMM DD` (uses startDate when
-    // present, else falls back to numeric labels).
-    const mode = ast.printScale?.weekNumberingMode ?? 'number';
-    const fromN = ast.printScale?.weekNumberingFrom ?? 1;
-    const weekCount = Math.ceil(totalDays / 7);
-    for (let w = 0; w < weekCount; w++) {
-      const wx = originX + w * 7 * DAY_WIDTH;
-      const ww = 7 * DAY_WIDTH;
-      let label: string;
-      if (mode === 'calendar' && hasStartDate) {
-        const d = addDays(startDate, w * 7);
-        label = `${MONTH_SHORT[d.getUTCMonth()]} ${String(d.getUTCDate()).padStart(2, '0')}`;
-      } else {
-        label = `w${fromN + w}`;
-      }
-      shapes.push({
-        type: 'text',
-        x: wx + ww / 2,
-        y: PAGE_PAD + titleHeight + HEADER_TOTAL_H / 2,
-        text: label,
-        anchor: 'middle',
-        baseline: 'middle',
-        font: { family: FONT_FAMILY, size: FONT_HEADER, weight: 'bold', color: COLOR_TEXT },
-      });
-      if (w > 0) {
-        shapes.push({
-          type: 'line',
-          x1: wx, y1: PAGE_PAD + titleHeight,
-          x2: wx, y2: originY + bodyHeight,
-          style: { stroke: COLOR_GRID, strokeWidth: 1 },
-        });
-      }
-    }
-  } else {
-    // Month label spans (only meaningful when we have a real calendar date).
-    if (hasStartDate) {
-      let i = 0;
-      while (i < totalDays) {
-        const d = addDays(startDate, i);
-        const monthStart = i;
-        let monthEnd = i;
-        while (monthEnd + 1 < totalDays) {
-          const next = addDays(startDate, monthEnd + 1);
-          if (next.getUTCMonth() !== d.getUTCMonth() || next.getUTCFullYear() !== d.getUTCFullYear()) break;
-          monthEnd++;
-        }
-        const spanW = (monthEnd - monthStart + 1) * DAY_WIDTH;
-        const monthLabel = `${MONTH_SHORT[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
-        shapes.push({
-          type: 'text',
-          x: originX + monthStart * DAY_WIDTH + spanW / 2,
-          y: PAGE_PAD + titleHeight + HEADER_MONTH_H / 2,
-          text: monthLabel,
-          anchor: 'middle',
-          baseline: 'middle',
-          font: { family: FONT_FAMILY, size: FONT_HEADER, weight: 'bold', color: COLOR_TEXT },
-        });
-        if (monthStart > 0) {
-          shapes.push({
-            type: 'line',
-            x1: originX + monthStart * DAY_WIDTH,
-            y1: PAGE_PAD + titleHeight,
-            x2: originX + monthStart * DAY_WIDTH,
-            y2: PAGE_PAD + titleHeight + HEADER_TOTAL_H,
-            style: { stroke: COLOR_GRID, strokeWidth: 1 },
-          });
-        }
-        i = monthEnd + 1;
-      }
-    }
+  const plan = schedule(ast);
+  const names = namesFor(ast.language);
+  const { epoch, dated } = plan;
+  const at = (day: number): number => epoch + day * DAY;
+  const slotOf = (t: GanttTask) => plan.slots.get(t.id)!;
 
-    // Day number row
-    for (let k = 0; k < totalDays; k++) {
-      const d = addDays(startDate, k);
-      const dayLabel = hasStartDate ? String(d.getUTCDate()) : String(k + 1);
-      shapes.push({
-        type: 'text',
-        x: originX + k * DAY_WIDTH + DAY_WIDTH / 2,
-        y: PAGE_PAD + titleHeight + HEADER_MONTH_H + HEADER_DAY_H / 2,
-        text: dayLabel,
-        anchor: 'middle',
-        baseline: 'middle',
-        font: { family: FONT_FAMILY, size: FONT_HEADER, color: COLOR_TEXT },
-      });
-      if (k > 0) {
-        shapes.push({
-          type: 'line',
-          x1: originX + k * DAY_WIDTH,
-          y1: PAGE_PAD + titleHeight + HEADER_MONTH_H,
-          x2: originX + k * DAY_WIDTH,
-          y2: originY + bodyHeight,
-          style: { stroke: COLOR_GRID, strokeWidth: 1 },
-        });
-      }
-    }
+  // The days to show.
+  const print = ast.print && dated ? [plan.dayOf(ast.print.from), plan.dayOf(ast.print.to) + 1] : undefined;
+  const ranges = dated ? [...ast.coloredRanges, ...ast.namedRanges] : [];
+  let [first, end] = [0, 1];
+  for (const t of ast.tasks) {
+    first = Math.min(first, slotOf(t).start);
+    end = Math.max(end, Math.ceil(slotOf(t).stop));
   }
+  for (const r of ranges) end = Math.max(end, plan.dayOf(r.to) + 1);
+  if (print) [first, end] = [print[0]!, Math.max(print[1]!, print[0]! + 1)];
+  end = Math.min(end, first + LONGEST);
+  const scale = dated ? ast.calendar : 'daily';
+  const dayW = DAY_W[scale] * (ast.zoom ?? 1);
 
-  // Outer chart border
-  shapes.push({
-    type: 'rect',
-    x: originX,
-    y: originY,
-    w: gridW,
-    h: bodyHeight,
-    style: { fill: 'none', stroke: COLOR_GRID, strokeWidth: 1 },
+  // The table on the left. Shared rows show the first task.
+  const row0 = new Map<string, Row>();
+  const items: Array<Row | { separator: number }> = [];
+  const byId = new Map(ast.tasks.map((t) => [t.id, t]));
+  const ownerOf = (task: GanttTask): GanttTask => {
+    const seen = new Set<GanttTask>();
+    let t = task;
+    while (t.sameRowAs && byId.has(t.sameRowAs) && !seen.has(t)) {
+      seen.add(t);
+      t = byId.get(t.sameRowAs)!;
+    }
+    return seen.has(t) ? task : t;
+  };
+  const owners = new Map(ast.tasks.map((t) => [t, ownerOf(t)]));
+  const separate = (count: number): void => ast.separators.forEach((s, i) => { if (s.after === count) items.push({ separator: i }); });
+  ast.tasks.forEach((t, i) => {
+    separate(i);
+    if (owners.get(t) !== t) return;
+    const row: Row = { tasks: [t, ...ast.tasks.filter((o) => o !== t && owners.get(o) === t)], y: 0, h: 0 };
+    for (const one of row.tasks) row0.set(one.id, row);
+    items.push(row);
   });
+  separate(ast.tasks.length);
+  const rows = items.filter((i): i is Row => 'tasks' in i);
 
-  // Section header rows
-  for (const row of rows) {
-    if (row.kind !== 'section') continue;
-    const ry = originY + row.y;
-    shapes.push({
-      type: 'rect',
-      x: PAGE_PAD,
-      y: ry,
-      w: totalW - PAGE_PAD * 2,
-      h: row.h,
-      style: { fill: COLOR_SECTION_FILL, stroke: COLOR_GRID, strokeWidth: 1 },
-    });
-    shapes.push({
-      type: 'text',
-      x: PAGE_PAD + LABEL_PAD_X,
-      y: ry + row.h / 2,
-      text: row.section!,
-      anchor: 'start',
-      baseline: 'middle',
-      font: { family: FONT_FAMILY, size: FONT_LABEL, weight: 'bold', color: COLOR_SECTION_TEXT },
-    });
-  }
+  const moment = (time: number, last: boolean): string => {
+    const day = last ? Math.ceil(time) - 1 : time;
+    const hours = last ? Math.round((time - day) * 24) % 24 : 0;
+    const clock = hours ? ` ${String(hours).padStart(2, '0')}:00` : '';
+    return (dated ? names.date(at(day)) : `Day ${day + 1}`) + clock;
+  };
+  const span = (days: number): string => {
+    const hours = Math.round((days % 1) * 24);
+    const whole = Math.floor(days) + (hours === 24 ? 1 : 0);
+    return [...(whole || !hours ? [names.words.days(whole)] : []), ...(hours % 24 ? [`${hours} hour${hours === 1 ? '' : 's'}`] : [])].join(', ');
+  };
+  const small: BlockLook = { size: 10, color: ink };
+  const cells = [
+    [names.words.start, ...rows.map((r) => moment(slotOf(r.tasks[0]!).start, false))],
+    [names.words.end, ...rows.map((r) => moment(slotOf(r.tasks[0]!).stop, true))],
+    [names.words.duration, ...rows.map((r) => span(slotOf(r.tasks[0]!).stop - slotOf(r.tasks[0]!).start))],
+  ].map((column) => column.map((text) => creoleBlock(text, small)));
+  const edges = [0];
+  for (const column of cells) edges.push(edges[edges.length - 1]! + Math.max(...column.map((c) => c.w)) + 10);
 
-  // Task rows
-  let drewSeparatorAbove = false;
-  for (const row of rows) {
-    if (row.kind === 'section') {
-      drewSeparatorAbove = true; // section row visually separates the next task
+  const left = edges[3]!;
+  const X = (day: number): number => left + (day - first) * dayW;
+  const right = X(end);
+
+  // Names of tasks, and how high the rows are.
+  const textOf = (t: GanttTask): string => t.name + (ast.hideResourceNames ? '' : (t.resources ?? [])
+    .map((r) => ` {${r.name}${r.percent === undefined ? '' : `:${r.percent}%`}}`).join(''));
+  const labels = new Map(ast.tasks.map((t) => [t, creoleBlock(textOf(t), look(t.isMilestone ? stoneStyle : taskStyle, 11))]));
+  const notes = new Map(ast.tasks.filter((t) => t.note !== undefined).map((t) => [t, creoleBlock(t.note!, look(noteStyle, 9))]));
+
+  const named = dated && ast.namedRanges.length > 0 ? 16 : 0;
+  const plainHead = !dated ? 16 : { daily: 39, weekly: 27, monthly: 30, quarterly: 30, yearly: 17 }[scale];
+  const top = plainHead + named;
+
+  // Rows from top to bottom. A row moves on when it would run into a note.
+  const back: Shape[] = [];
+  const front: Shape[] = [];
+  const texts: Shape[] = [];
+  const bars = new Map<string, Bar>();
+  const taken: Array<{ x1: number; x2: number; y1: number; y2: number }> = [];
+  let y = top;
+  let bottom = top;
+  let far = right;
+  const free = (x1: number, x2: number, h: number): number => {
+    let to = y;
+    for (let moved = true; moved;) {
+      moved = false;
+      for (const n of taken) if (x1 < n.x2 && x2 > n.x1 && to < n.y2 && to + h > n.y1) [to, moved] = [n.y2, true];
+    }
+    return to;
+  };
+
+  for (const item of items) {
+    if ('separator' in item) {
+      const separator = ast.separators[item.separator]!;
+      const style = separator.styles ? resolveStyle(separator.styles, { tags: ['ganttdiagram', 'separator'] }) : styleOf('separator');
+      const [margin, padding] = [style.margin ?? 5, style.padding ?? 5];
+      const label = creoleBlock(separator.text, look(style, 11));
+      const h = label.h + padding * 2;
+      y = free(left, right, h + margin * 2) + margin;
+      if (style.fill) back.push(box(left, y, right - left, h, { fill: style.fill, stroke: 'none' }));
+      const middle = y + h / 2;
+      const gap = Math.min(5, padding);
+      const stroke = style.stroke ?? INK;
+      const width = { strokeWidth: style.strokeWidth ?? 1 };
+      if (separator.text) {
+        if (padding > 0) front.push(line(left, middle, left + padding, middle, stroke, width));
+        texts.push(...label.draw(left + padding + gap, middle - label.h / 2));
+        const after = left + padding + gap * 2 + label.w;
+        if (after < right) front.push(line(after, middle, right, middle, stroke, width));
+      } else front.push(line(left, middle, right, middle, stroke, width));
+      y += h + margin;
+      bottom = Math.max(bottom, y);
       continue;
     }
-    const r = row.taskIndex!;
-    const task = ast.tasks[r]!;
-    const rowY = originY + row.y;
-
-    if (r > 0 && !drewSeparatorAbove) {
-      shapes.push({
-        type: 'line',
-        x1: PAGE_PAD, y1: rowY, x2: originX + gridW, y2: rowY,
-        style: { stroke: COLOR_GRID, strokeWidth: 1 },
-      });
-    }
-    drewSeparatorAbove = false;
-
-    // Label (left column). Prefer the display name when an alias was used
-    // (`[Display] as [Alias]`), so the row reads `Display` not `Alias`.
-    const labelSuffix = task.resources > 0 ? ` (${task.resources}p)` : '';
-    const labelText = (task.displayName ?? task.id) + labelSuffix;
-    shapes.push({
-      type: 'text',
-      x: PAGE_PAD + LABEL_PAD_X,
-      y: rowY + ROW_HEIGHT / 2,
-      text: labelText,
-      anchor: 'start',
-      baseline: 'middle',
-      font: { family: FONT_FAMILY, size: FONT_LABEL, color: COLOR_TEXT },
-    });
-
-    const p = planned.get(task.id);
-    if (!p) continue;
-    const barX = originX + p.startOffset * DAY_WIDTH;
-    const barY = rowY + BAR_PAD_Y;
-    const barH = ROW_HEIGHT - BAR_PAD_Y * 2;
-
-    if (task.isMilestone) {
-      const cx = barX + DAY_WIDTH / 2;
-      const cy = rowY + ROW_HEIGHT / 2;
-      const r2 = Math.min(DAY_WIDTH / 2 - 2, barH / 2 - 1);
-      shapes.push({
-        type: 'polygon',
-        points: [
-          [cx, cy - r2],
-          [cx + r2, cy],
-          [cx, cy + r2],
-          [cx - r2, cy],
-        ],
-        style: { fill: COLOR_MILESTONE, stroke: COLOR_MILESTONE, strokeWidth: 1 },
-      });
-    } else {
-      const barEndX = originX + (p.endOffset + 1) * DAY_WIDTH;
-      const barW = barEndX - barX;
-      const fill = resolveColor(task.color) ?? COLOR_BAR_DEFAULT;
-      shapes.push({
-        type: 'rect',
-        x: barX,
-        y: barY,
-        w: barW,
-        h: barH,
-        rx: 3, ry: 3,
-        style: { fill, stroke: COLOR_BAR_STROKE, strokeWidth: 1 },
-      });
-      if (barW > 36) {
-        shapes.push({
-          type: 'text',
-          x: barX + 6,
-          y: barY + barH / 2,
-          text: task.displayName ?? task.id,
-          anchor: 'start',
-          baseline: 'middle',
-          font: { family: FONT_FAMILY, size: FONT_BAR, color: '#000' },
-        });
+    item.h = Math.max(...item.tasks.map((t) => labels.get(t)!.h)) + 4;
+    const placed = item.tasks.flatMap((task) => {
+      const slot = slotOf(task);
+      if (slot.stop <= first || slot.start >= end) return [];
+      const label = labels.get(task)!;
+      if (task.isMilestone) {
+        const r = Math.max(4, Math.floor((stoneStyle.fontSize ?? 11) - 1) / 2);
+        const x = (X(slot.start) + X(slot.start + 1)) / 2;
+        return [{ bar: { task, x: x - r, y: 0, w: r * 2, h: r * 2, r }, label, tx: x + r + 3 }];
       }
-    }
-
-    // Notes are rendered as a yellow note block below the task bar (just
-    // below its row), spanning a few day-columns starting at the bar's
-    // left edge. One text line per `\n` in `task.note`.
-    if (task.note) {
-      const noteLines = task.note.split('\n');
-      const noteH = NOTE_LINE_H * noteLines.length + NOTE_PAD_Y * 2;
-      const noteY = rowY + ROW_HEIGHT + NOTE_PAD_Y;
-      const noteW = Math.max(
-        160,
-        ...noteLines.map((ln) => measureText(ln, FONT_LABEL).width + NOTE_PAD_X * 2),
+      const x = X(Math.max(slot.start, first)) + (slot.start >= first ? 2 : 0);
+      const x2 = X(Math.min(slot.stop, end)) - (slot.stop <= end ? 2 : 0);
+      const w = Math.max(1, x2 - x);
+      return [{ bar: { task, x, y: 0, w, h: label.h }, label, tx: label.w + 8 <= w ? x + 4 : x + w + 4 }];
+    });
+    const reach = (p: (typeof placed)[number]): number => Math.max(p.bar.x + p.bar.w, p.tx + p.label.w);
+    item.y = placed.length > 0
+      ? free(Math.min(...placed.map((p) => p.bar.x)), Math.max(...placed.map(reach)), item.h) : free(left, left, item.h);
+    y = item.y + item.h;
+    bottom = Math.max(bottom, y);
+    for (const p of placed) {
+      p.bar.y = item.y + 2;
+      bars.set(p.bar.task.id, p.bar);
+      texts.push(...p.label.draw(p.tx, p.bar.y));
+      far = Math.max(far, reach(p));
+      const note = notes.get(p.bar.task);
+      if (!note) continue;
+      const [nx, ny, nw, nh] = [X(Math.max(slotOf(p.bar.task).start, first)), item.y + item.h, note.w + 21, note.h + 10];
+      const paper = { fill: noteStyle.fill ?? '#FEFFDD', stroke: noteStyle.stroke ?? INK, strokeWidth: noteStyle.strokeWidth ?? 0.5 };
+      back.push(
+        { type: 'polygon', points: [[nx, ny], [nx, ny + nh], [nx + nw, ny + nh], [nx + nw, ny + 10], [nx + nw - 10, ny]], style: paper },
+        { type: 'polyline', points: [[nx + nw - 10, ny], [nx + nw - 10, ny + 10], [nx + nw, ny + 10]], style: { ...paper, fill: 'none' } },
+        ...note.draw(nx + 6, ny + 5),
       );
-      const noteX = barX;
-      shapes.push({
-        type: 'rect',
-        x: noteX,
-        y: noteY,
-        w: noteW,
-        h: noteH,
-        style: { fill: COLOR_NOTE_FILL, stroke: COLOR_NOTE_STROKE, strokeWidth: 1 },
-      });
-      for (let i = 0; i < noteLines.length; i++) {
-        shapes.push({
-          type: 'text',
-          x: noteX + NOTE_PAD_X,
-          y: noteY + NOTE_PAD_Y + i * NOTE_LINE_H + NOTE_LINE_H / 2,
-          text: noteLines[i]!,
-          anchor: 'start',
-          baseline: 'middle',
-          font: { family: FONT_FAMILY, size: FONT_LABEL, color: COLOR_NOTE_TEXT },
-        });
+      taken.push({ x1: nx, x2: nx + nw, y1: ny, y2: ny + nh });
+      bottom = Math.max(bottom, ny + nh);
+      far = Math.max(far, nx + nw);
+    }
+  }
+
+  const steps = calendarSteps(scale, dated, first, end, at, ast.weekRule?.first ?? 'monday');
+  if (!ast.hideResourceFootbox) {
+    for (const name of new Set(ast.tasks.flatMap((t) => (t.resources ?? []).map((r) => r.name)))) {
+      texts.push(...creoleBlock(name, { size: 13, family: 'serif' }).draw(left, bottom));
+      front.push(line(left, bottom + 15.133, right, bottom + 15.133, '#000'));
+      for (const [from, to] of steps) {
+        let load = 0;
+        for (let d = from; d < to; d++) load = Math.max(load, plan.load(name, d));
+        if (load === 0) continue;
+        const number = creoleBlock(String(load), { size: 9, family: 'serif', ...(load > 100 ? { color: '#FF0000' } : {}) });
+        texts.push(...number.draw((X(from) + X(to) - number.w) / 2, bottom + 16));
       }
+      bottom += 32;
     }
   }
 
-  // Dependency arrows: thin gray line from right edge of `from` bar's row
-  // to left edge of `to` bar's row, with a small arrowhead. Drawn last so
-  // it sits above the bars.
-  if (ast.dependencies && ast.dependencies.length > 0) {
-    const rowYByTask = new Map<number, number>();
-    for (const row of rows) {
-      if (row.kind === 'task') rowYByTask.set(row.taskIndex!, originY + row.y);
-    }
-    const taskIndexById = new Map<string, number>();
-    for (let i = 0; i < ast.tasks.length; i++) taskIndexById.set(ast.tasks[i]!.id, i);
-
-    for (const dep of ast.dependencies) {
-      const fromIdx = taskIndexById.get(dep.from);
-      const toIdx = taskIndexById.get(dep.to);
-      if (fromIdx === undefined || toIdx === undefined) continue;
-      const fromPlan = planned.get(dep.from);
-      const toPlan = planned.get(dep.to);
-      if (!fromPlan || !toPlan) continue;
-      const fromRowY = rowYByTask.get(fromIdx);
-      const toRowY = rowYByTask.get(toIdx);
-      if (fromRowY === undefined || toRowY === undefined) continue;
-
-      const fromEndX = originX + (fromPlan.endOffset + 1) * DAY_WIDTH;
-      const fromMidY = fromRowY + ROW_HEIGHT / 2;
-      const toStartX = originX + toPlan.startOffset * DAY_WIDTH;
-      const toMidY = toRowY + ROW_HEIGHT / 2;
-
-      // Simple L-shaped polyline: horizontal step out from `from`, vertical
-      // to target row, horizontal into `to`'s start.
-      const midX = (fromEndX + toStartX) / 2;
-      shapes.push({
-        type: 'polyline',
-        points: [
-          [fromEndX, fromMidY],
-          [midX, fromMidY],
-          [midX, toMidY],
-          [toStartX, toMidY],
-        ],
-        style: { fill: 'none', stroke: COLOR_DEP_ARROW, strokeWidth: 1 },
-      });
-      // Arrowhead at `to`'s start.
-      const ah = 4;
-      shapes.push({
-        type: 'polygon',
-        points: [
-          [toStartX, toMidY],
-          [toStartX - ah, toMidY - ah / 2],
-          [toStartX - ah, toMidY + ah / 2],
-        ],
-        style: { fill: COLOR_DEP_ARROW, stroke: COLOR_DEP_ARROW, strokeWidth: 1 },
-      });
-    }
+  // Coloured days, one block for neighbours that look the same.
+  const days: Shape[] = [];
+  const paint = new Map<number, string>();
+  const shade = closedStyle.fill ?? '#F1E5E5';
+  if (dated) {
+    for (let d = first; d < end; d++) if (!plan.isOpen(d)) paint.set(d, shade);
+    for (const r of ast.coloredRanges) for (let d = Math.max(first, plan.dayOf(r.from)); d <= plan.dayOf(r.to) && d < end; d++) paint.set(d, r.color);
+  }
+  const now = ast.today && (ast.today.day ?? (dated ? plan.dayOf(ast.today.date!) : undefined));
+  if (now !== undefined && now >= first && now < end && ast.today?.color) paint.set(now, ast.today.color);
+  for (let d = first; d < end; d++) {
+    const color = paint.get(d);
+    if (!color || !drawn(color)) continue;
+    const from = d;
+    while (d + 1 < end && paint.get(d + 1) === color) d++;
+    days.push(box(X(from), top, X(d + 1) - X(from), bottom - top, { fill: color, stroke: 'none' }));
   }
 
-  // Named date-range labels: small text drawn at the top of the chart body
-  // centred over the band. Only meaningful with a calendar start date.
-  if (hasStartDate && ast.namedRanges && ast.namedRanges.length > 0) {
+  // The calendar.
+  const header: Shape[] = [];
+  const text = (content: string, x: number, by: number, size: number, bold: boolean, color = ink): void => {
+    if (drawn(color)) header.push(...creoleBlock(content, { size, bold, color }).draw(x, by));
+  };
+  const width = (content: string, size: number, bold: boolean): number => creoleBlock(content, { size, bold }).w;
+  /** The longest of some texts that fits between two places, in the middle; the last one when none does. */
+  const middle = (choices: string[], x1: number, x2: number, by: number, size: number, bold: boolean, strict = false): void => {
+    const fit = choices.find((c) => width(c, size, bold) <= x2 - x1);
+    if (!fit && strict) return;
+    const content = fit ?? choices[choices.length - 1]!;
+    text(content, fit ? (x1 + x2 - width(content, size, bold)) / 2 : x1, by, size, bold);
+    far = Math.max(far, (fit ? 0 : x1 + width(content, size, bold)));
+  };
+  const rule = (x1: number, y1: number, x2: number, y2: number): void => { if (drawn(grid)) header.push(line(x1, y1, x2, y2, grid)); };
+  const months = groups(first, end, (d) => new Date(at(d)).toISOString().slice(0, 7));
+  const quarters = groups(first, end, (d) => `${new Date(at(d)).getUTCFullYear()} ${Math.floor(new Date(at(d)).getUTCMonth() / 3)}`);
+  const years = groups(first, end, (d) => String(new Date(at(d)).getUTCFullYear()));
+  const foot = !ast.hideFootbox;
+  let height: number;
+
+  const monthsAt = (by: number, form: 'long' | 'short'): void => {
+    for (const [a, b] of months) {
+      const month = names.month(at(a), form);
+      middle([`${month} ${new Date(at(a)).getUTCFullYear()}`, month, names.month(at(a), 'short')], X(a), X(b), by, 12, true);
+    }
+  };
+  const fences = (all: Array<[number, number]>, y1: number, y2: number): void => {
+    for (const [a] of all) rule(X(a), y1, X(a), y2);
+    rule(right, y1, right, y2);
+  };
+  if (timeline.fill && drawn(timeline.fill)) header.push(box(left, 0, right - left, top, { fill: timeline.fill, stroke: 'none' }));
+  const footH = !dated ? 16 : { daily: 41.969, weekly: 17.969, monthly: 34.266, quarterly: 34.266, yearly: 17 }[scale];
+  if (foot && timeline.fill && drawn(timeline.fill)) header.push(box(left, bottom, right - left, footH, { fill: timeline.fill, stroke: 'none' }));
+
+  if (!dated || scale === 'daily') {
+    const numbers = (by: number): void => {
+      for (let d = first; d < end; d++) {
+        const content = dated ? String(new Date(at(d)).getUTCDate()) : String(d + 1);
+        text(content, X(d + 0.5) - width(content, 10, false) / 2, by, 10, false, plan.isOpen(d) ? ink : closedStyle.text ?? '#989898');
+      }
+    };
+    if (dated) {
+      const weekdays = (by: number): void => {
+        for (let d = first; d < end; d++) {
+          const content = names.weekday(at(d));
+          text(content, X(d + 0.5) - width(content, 10, false) / 2, by, 10, false, plan.isOpen(d) ? ink : closedStyle.text ?? '#989898');
+        }
+      };
+      monthsAt(0, 'long');
+      weekdays(14);
+      numbers(26);
+      if (foot) {
+        weekdays(bottom);
+        numbers(bottom + 14);
+        monthsAt(bottom + 27, 'long');
+      }
+      for (let d = first; d <= end; d++) rule(X(d), top, X(d), bottom);
+      rule(left, top, right, top);
+      rule(left, bottom, right, bottom);
+    } else {
+      for (let d = first; d <= end; d++) rule(X(d), 6, X(d), bottom + (foot ? 8 : 0));
+      numbers(0);
+      if (foot) numbers(bottom + 3);
+    }
+    height = bottom + (foot ? footH : 0) + 1;
+  } else if (scale === 'weekly') {
+    fences(months, 0, 16);
+    monthsAt(0, 'short');
+    let number = ast.weeks?.from;
+    for (const [a, b] of steps) {
+      const starts = weekdayOf(at(a)) === (ast.weekRule?.first ?? 'monday');
+      if (a > first) rule(X(a), 16, X(a), bottom);
+      if (!starts) continue;
+      const content = ast.weeks?.dates ? String(new Date(at(a)).getUTCDate())
+        : String(number !== undefined ? number++ : weekNumber(at(a), ast.weekRule?.minDays ?? 4));
+      if (5 + width(content, 10, false) <= X(b) - X(a)) text(content, X(a) + 5, 16, 10, false);
+    }
+    rule(left, 16, left, bottom);
+    rule(right, 16, right, bottom);
+    for (const by of [0, 16, top, bottom]) rule(left, by, right, by);
+    if (foot) {
+      fences(months, bottom, bottom + 16);
+      monthsAt(bottom, 'short');
+      rule(left, bottom + footH, right, bottom + footH);
+    }
+    height = bottom + (foot ? footH : 0) + 1;
+  } else if (scale === 'yearly') {
+    const band = (by: number): void => {
+      fences(years, by, by + 16);
+      for (const [a, b] of years) middle([String(new Date(at(a)).getUTCFullYear())], X(a), X(b), by, 14, true, true);
+    };
+    band(0);
+    for (const by of [0, plainHead, top, bottom]) rule(left, by, right, by);
+    if (foot) {
+      band(bottom);
+      rule(left, bottom + 17, right, bottom + 17);
+    }
+    height = bottom + (foot ? 17 : 0) + 1;
+  } else {
+    const yearBand = (by: number): void => {
+      fences(years, by, by + 16);
+      for (const [a, b] of years) middle([String(new Date(at(a)).getUTCFullYear())], X(a), X(b), by, 12, true);
+    };
+    const partBand = (by: number): void => {
+      const parts = scale === 'monthly' ? months : quarters;
+      fences(parts, by, by + 14);
+      for (const [a, b] of parts) {
+        middle(scale === 'monthly' ? [names.month(at(a), 'long'), names.month(at(a), 'short')]
+          : [`Q${Math.floor(new Date(at(a)).getUTCMonth() / 3) + 1}`], X(a), X(b), by, 10, false);
+      }
+    };
+    yearBand(0);
+    partBand(16);
+    for (const by of [0, 16, plainHead, bottom]) rule(left, by, right, by);
+    if (foot) {
+      partBand(bottom);
+      yearBand(bottom + 15.969);
+      rule(left, bottom + 15.969, right, bottom + 15.969);
+      rule(left, bottom + footH, right, bottom + footH);
+    }
+    height = bottom + (foot ? footH : 0) + 1;
+  }
+  if (named) {
     for (const r of ast.namedRanges) {
-      const fromOff = Math.round((parseDate(r.from).getTime() - startMs) / 86400000);
-      const toOff = Math.round((parseDate(r.to).getTime() - startMs) / 86400000);
-      if (toOff < 0 || fromOff >= totalDays) continue;
-      const lo = Math.max(0, fromOff);
-      const hi = Math.min(totalDays - 1, toOff);
-      const cx = originX + (lo + (hi - lo + 1) / 2) * DAY_WIDTH;
-      shapes.push({
-        type: 'text',
-        x: cx,
-        y: originY + NAMED_RANGE_LABEL_H / 2 + 2,
-        text: r.label,
-        anchor: 'middle',
-        baseline: 'middle',
-        font: { family: FONT_FAMILY, size: FONT_LABEL, weight: 'bold', color: COLOR_TEXT },
-      });
+      const day = Math.max(first, plan.dayOf(r.from));
+      if (day >= end || plan.dayOf(r.to) < first) continue;
+      const label = creoleBlock(r.label, { size: 12, color: ink });
+      if (drawn(ink)) header.push(...label.draw(X(day), plainHead));
+      far = Math.max(far, X(day) + label.w - MARGIN + 1);
     }
   }
 
-  // Today marker: a vertical line at the today day-offset, coloured per the
-  // source declaration (or a default red). Sits above bars so it's visible.
-  if (ast.today) {
-    const tx = originX + ast.today.dayOffset * DAY_WIDTH + DAY_WIDTH / 2;
-    const stroke = resolveColor(ast.today.color ?? '') ?? ast.today.color ?? COLOR_TODAY_DEFAULT;
-    shapes.push({
-      type: 'line',
-      x1: tx,
-      y1: originY,
-      x2: tx,
-      y2: originY + bodyHeight,
-      style: { stroke, strokeWidth: 2 },
-    });
+  const table: Shape[] = [];
+  if (drawn(grid)) {
+    for (const by of [0, top, bottom]) table.push(line(0, by, left, by, grid));
+    for (const x of edges) table.push(line(x, 0, x, bottom, grid));
+  }
+  if (drawn(ink)) {
+    cells.forEach((column, i) => column.forEach((cell, j) => {
+      const row = rows[j - 1];
+      table.push(...cell.draw(edges[i]! + 5, row ? row.y + (row.h - cell.h) / 2 : (top - cell.h) / 2));
+    }));
   }
 
-  return {
-    width: totalW,
-    height: totalH,
-    background: '#fff',
-    children: shapes,
+  // Bars, with gaps on days without work.
+  const shapes: Shape[] = [];
+  for (const bar of bars.values()) {
+    const { task } = bar;
+    if (bar.r) {
+      const [cx, cy, r] = [bar.x + bar.r, bar.y + bar.r, bar.r];
+      const fill = task.deleted ? '#FFFFFF' : task.color ?? stoneStyle.fill ?? '#000';
+      shapes.push({
+        type: 'polygon', points: [[cx, cy - r], [cx + r, cy], [cx, cy + r], [cx - r, cy]],
+        style: { fill, stroke: task.lineColor ?? stoneStyle.stroke ?? '#000', strokeWidth: 1 },
+      });
+      continue;
+    }
+    const slot = slotOf(task);
+    const base = task.completed === 0 ? unstarted : taskStyle;
+    const border = task.deleted ? '#000' : task.lineColor ?? task.color ?? base.stroke ?? INK;
+    const fill = task.deleted ? '#FFFFFF' : task.color ?? base.fill ?? '#E2E2F0';
+    const done = task.deleted ? 100 : task.completed ?? 100;
+    const split = bar.x + (bar.w * done) / 100;
+    const [y1, y2, x2] = [bar.y, bar.y + bar.h, bar.x + bar.w];
+    const pen = { strokeWidth: taskStyle.strokeWidth ?? 1 };
+    const pieces = groups(Math.max(first, slot.start), Math.min(end, Math.ceil(slot.stop)), (d) => String(plan.rests(task, d)))
+      .map(([a, b]) => ({ x1: Math.max(bar.x, X(a)), x2: Math.min(x2, X(b)), rests: plan.rests(task, a) }));
+    const whole = pieces.every((p) => !p.rests) || pieces.every((p) => p.rests);
+    for (const p of whole ? [{ x1: bar.x, x2, rests: false }] : pieces) {
+      if (p.rests) {
+        if (p.x2 - p.x1 > 6) for (const by of [y1, y2]) shapes.push(line(p.x1 + 3, by, p.x2 - 3, by, border, { ...pen, strokeDasharray: '2,3' }));
+        continue;
+      }
+      if (split > p.x1) shapes.push(box(p.x1, y1, Math.min(split, p.x2) - p.x1, bar.h, { fill, stroke: 'none' }));
+      if (split < p.x2) shapes.push(box(Math.max(split, p.x1), y1, p.x2 - Math.max(split, p.x1), bar.h, { fill: undone.fill ?? '#FFFFFF', stroke: 'none' }));
+      const [opens, closes] = [p.x1 <= bar.x && slot.start >= first, p.x2 >= x2 && slot.stop <= end];
+      if (opens && closes) shapes.push(box(p.x1, y1, p.x2 - p.x1, bar.h, { fill: 'none', stroke: border, ...pen }));
+      else if (opens || closes) {
+        const [near, away] = opens ? [p.x1, p.x2] : [p.x2, p.x1];
+        shapes.push({ type: 'polyline', points: [[away, y1], [near, y1], [near, y2], [away, y2]], style: { fill: 'none', stroke: border, ...pen } });
+      } else for (const by of [y1, y2]) shapes.push(line(p.x1, by, p.x2, by, border, pen));
+    }
+  }
+
+  for (const at of ast.markers) {
+    const day = plan.boundary(at);
+    if (day >= first && day <= end) {
+      front.push(line(X(day), plainHead, X(day), bottom, markerStyle.stroke ?? '#000', {
+        strokeWidth: markerStyle.strokeWidth ?? 2, strokeDasharray: markerStyle.dash ?? '2,2',
+      }));
+    }
+  }
+  const arrows = ast.links.flatMap((link) => {
+    const [a, b] = [bars.get(link.from), bars.get(link.to)];
+    return a && b && a !== b ? arrow(link, a, b, arrowStyle) : [];
+  });
+
+  const page = ast.page ?? {};
+  const [above, below] = [page.title || page.header ? 10 : 0, page.legend || page.caption || page.footer ? 8 : 0];
+  const scene: Scene = {
+    width: far + MARGIN, height: height + above + below, background: pageColor(rules, 'gantt', ast.background),
+    children: [...table, ...days, ...header, ...arrows, ...back, ...shapes, ...front, ...texts],
   };
+  if (above) translateShapes(scene.children, 0, above);
+  return decoratePage(scene, ast.page);
 }
 
-function parseDate(s: string): Date {
-  const [y, m, d] = s.split('-').map(Number);
-  return new Date(Date.UTC(y!, (m! - 1), d!));
-}
-
-function addDays(d: Date, n: number): Date {
-  return new Date(d.getTime() + n * 86400000);
-}
-
-interface ClosedRangeMs {
-  fromMs: number;
-  toMs: number;
-}
-
-function isInClosedRange(ms: number, ranges: ClosedRangeMs[]): boolean {
-  for (const r of ranges) {
-    if (ms >= r.fromMs && ms <= r.toMs) return true;
+/** Runs of days for which a key stays the same, as [from, to). */
+function groups(from: number, to: number, key: (day: number) => string): Array<[number, number]> {
+  const out: Array<[number, number]> = [];
+  let before: string | undefined;
+  for (let d = from; d < to; d++) {
+    const k = key(d);
+    if (k === before) out[out.length - 1]![1] = d + 1;
+    else out.push([d, d + 1]);
+    before = k;
   }
-  return false;
+  return out;
 }
 
-function isClosed(
-  date: Date,
-  closed: Set<WeekdayName>,
-  ranges: ClosedRangeMs[],
-): boolean {
-  if (closed.has(WEEKDAY_NAMES[date.getUTCDay()]!)) return true;
-  if (ranges.length > 0 && isInClosedRange(date.getTime(), ranges)) return true;
-  return false;
-}
-
-function nextWorkingOffset(
-  offset: number,
-  startMs: number,
-  closed: Set<WeekdayName>,
-  ranges: ClosedRangeMs[],
-): number {
-  let cur = offset;
-  while (isClosed(new Date(startMs + cur * 86400000), closed, ranges)) cur++;
-  return cur;
-}
-
-function workingDayOffsetAfter(
-  endOffset: number,
-  startMs: number,
-  closed: Set<WeekdayName>,
-  ranges: ClosedRangeMs[],
-): number {
-  return nextWorkingOffset(endOffset + 1, startMs, closed, ranges);
-}
-
-/**
- * Advance N working days from `startOffset+1`. Each step that lands on a
- * non-closed day counts toward N; closed weekdays and closed ranges are
- * skipped. Returns the offset of the Nth working day. When `n` is 0, returns
- * `startOffset + 1` (the very next calendar day) — caller decides whether
- * that semantics is right.
- */
-function offsetAfterNWorkingDays(
-  startOffset: number,
-  n: number,
-  startMs: number,
-  closed: Set<WeekdayName>,
-  ranges: ClosedRangeMs[],
-): number {
-  let cur = startOffset;
-  let count = 0;
-  while (count < n) {
-    cur++;
-    if (!isClosed(new Date(startMs + cur * 86400000), closed, ranges)) count++;
+/** The columns loads are given for: days, weeks, months, quarters or years. */
+function calendarSteps(scale: GanttAst['calendar'], dated: boolean, first: number, end: number, at: (d: number) => number, weekStart: string): Array<[number, number]> {
+  if (!dated || scale === 'daily') return groups(first, end, String);
+  const date = (d: number): Date => new Date(at(d));
+  if (scale === 'weekly') {
+    let week = 0;
+    return groups(first, end, (d) => String(weekdayOf(at(d)) === weekStart ? ++week : week));
   }
-  return cur;
+  if (scale === 'monthly') return groups(first, end, (d) => date(d).toISOString().slice(0, 7));
+  if (scale === 'quarterly') return groups(first, end, (d) => `${date(d).getUTCFullYear()} ${Math.floor(date(d).getUTCMonth() / 3)}`);
+  return groups(first, end, (d) => String(date(d).getUTCFullYear()));
 }
 
-function endOffsetForDuration(
-  startOffset: number,
-  duration: number,
-  startMs: number,
-  closed: Set<WeekdayName>,
-  ranges: ClosedRangeMs[],
-): number {
-  let cur = startOffset;
-  let count = 1;
-  while (count < duration) {
-    cur++;
-    if (!isClosed(new Date(startMs + cur * 86400000), closed, ranges)) count++;
+function arrow(link: GanttLink, a: Bar, b: Bar, style: BlockStyle): Shape[] {
+  const stroke = link.color ?? style.stroke ?? INK;
+  const dash = link.line === 'dashed' ? '7,7' : link.line === 'dotted' ? '1,3' : style.dash;
+  const middle = (bar: Bar): number => bar.y + bar.h / 2;
+  const [y1, y2] = [middle(a), middle(b)];
+  /** Direction the arrow arrives in, and its tip. */
+  const dir = link.toEdge === 'start' ? 1 : -1;
+  const target = link.toEdge === 'start' ? b.x : b.x + b.w;
+  const [tip, neck] = [target - dir * 2, target - dir * 5];
+  let points: Array<[number, number]>;
+  if (link.fromEdge === link.toEdge) {
+    // Around the outside, from the same edge of both.
+    const from = a.r ? a.x + a.r - dir * 3 : link.fromEdge === 'start' ? a.x : a.x + a.w;
+    const edge = link.fromEdge === 'start' ? a.x : a.x + a.w;
+    const x = dir > 0 ? Math.min(edge, target) - 10 : Math.max(edge, target) + 10;
+    points = [[from, y1], [x, y1], [x, y2], [neck, y2]];
+  } else {
+    const edge = link.fromEdge === 'end' ? a.x + a.w : a.x;
+    const from = a.r ? a.x + a.r : edge - dir * Math.min(6, a.w / 2);
+    if (a.y === b.y) points = [[edge, y1], [neck, y2]];
+    else if ((neck - from) * dir >= 0) points = [[from, a.r ? y1 : y2 > y1 ? a.y + a.h : a.y], [from, y2], [neck, y2]];
+    else {
+      // The target is behind: leave forwards and turn between the rows.
+      const between = y2 > y1 ? a.y + a.h + 4.8 : a.y - 4.8;
+      const out = (a.r ? from : edge) + dir * (a.r ? 3 : 6);
+      points = [[a.r ? from : edge, y1], [out, y1], [out, between], [target - dir * 10, between], [target - dir * 10, y2], [neck, y2]];
+    }
   }
-  return cur;
-}
-
-function resolveColor(name: string): string | null {
-  if (!name) return null;
-  if (name.startsWith('#')) return name;
-  const lower = name.toLowerCase();
-  return COLOR_NAMES[lower] ?? null;
-}
-
-function emptyScene(): Scene {
-  return {
-    width: 280,
-    height: 60,
-    background: '#fff',
-    children: [
-      {
-        type: 'text',
-        x: 140, y: 30,
-        text: '(empty gantt — needs at least one task)',
-        anchor: 'middle', baseline: 'middle',
-        font: { family: FONT_FAMILY, size: 12, color: '#999' },
-      },
-    ],
-  };
+  return [
+    {
+      type: 'polyline', points,
+      style: { fill: 'none', stroke, strokeWidth: link.line === 'bold' ? 2 : style.strokeWidth ?? 1.5, ...(dash ? { strokeDasharray: dash } : {}) },
+    },
+    { type: 'polygon', points: [[tip - dir * 4, y2 - 4], [tip, y2], [tip - dir * 4, y2 + 4]], style: { fill: stroke, stroke, strokeWidth: 1 } },
+  ];
 }

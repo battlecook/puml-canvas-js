@@ -118,7 +118,8 @@ export function resolveStyle(rules: StyleRule[], subject: StyleSubject): BlockSt
       const depth = /^(\w*):depth\((\d+)\)$/.exec(s);
       if (depth && Number(depth[2]) === subject.depth && (!depth[1] || subject.tags.includes(depth[1]))) weight += 100;
       else if (s.startsWith('.') && (subject.classes?.includes(s.slice(1)) || (deep && subject.inherited?.includes(s.slice(1))))) weight += 1000;
-      else if (subject.tags.includes(s)) weight += 1;
+      // The name of the diagram is only where a rule is written.
+      else if (subject.tags.includes(s)) weight += s.endsWith('diagram') ? 0 : 1;
       else return [];
     }
     return [{ weight, style }];

@@ -150,8 +150,8 @@ export type {
   WeekdayName,
   GanttTask,
   GanttAst,
-  GanttDependency,
-  GanttPrintScale,
+  GanttLink,
+  GanttMoment,
   GanttResourceAssignment,
 } from './gantt.js';
 

@@ -1,667 +1,290 @@
+/**
+ * Gantt diagrams. Lines about tasks are sentences: a task in brackets followed
+ * by statements joined with `and`, in any order. `then` starts a sentence about
+ * a task that follows the one before.
+ */
 import type {
-  GanttAst,
-  GanttTask,
-  WeekdayName,
-  GanttDependency,
-  GanttResourceAssignment,
-  GanttClosedRange,
-  GanttColoredRange,
-  GanttNamedRange,
+  GanttAst, GanttDuration, GanttLink, GanttMoment, GanttRange, GanttTask, WeekdayName,
 } from '../../ast/gantt.js';
+import { extractPage } from '../common/page.js';
+import { cssColor, expandNewlines, stripNonContent } from '../common/source.js';
+import { readStyleRules } from '../common/style-block.js';
 
-const WRAPPER = /^@(start|end)\w+/i;
-const LINE_COMMENT = /^\s*'/;
-const TITLE = /^title\s+(.+)\s*$/i;
+const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+const WEEKDAY = 'monday|tuesday|wednesday|thursday|friday|saturday|sunday';
+const DATE = String.raw`(?:\d{4}[-/]\d{1,2}[-/]\d{1,2}|(?:the\s+)?\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?(?:${MONTHS.join('|')}),?\s+\d{4})`;
+const RANGE = String.raw`(?:the\s+)?(${DATE})(?:\s+to\s+(?:the\s+)?(${DATE}))?`;
+const SPAN = String.raw`\d+\s+(?:working\s+)?(?:day|week|month)s?(?:\s+and\s+\d+\s+(?:working\s+)?(?:day|week|month)s?)*`;
+const COLOR = String.raw`(#?\w+(?:[/\\|-]#?\w+)?)`;
 
-// Project start. Accepts ISO (`YYYY-MM-DD`) or slash (`YYYY/MM/DD`) dates,
-// with an optional `on` keyword (`project starts on 2020-07-01`).
-const PROJECT_STARTS =
-  /^Project\s+starts\s+(?:on\s+)?(\d{4}[-/]\d{2}[-/]\d{2})\s*$/i;
-// `Project starts the 6th of July 2020` — English date form (optional `the`,
-// optional ordinal suffix). Used by the PlantUML docs for `printscale weekly`
-// examples. Normalised to an ISO startDate.
-const PROJECT_STARTS_ENGLISH =
-  /^Project\s+starts\s+(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)?\s+of\s+(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{4})\s*$/i;
-// `<weekday> are/is close[d]` — accept both "close" and "closed" spellings.
-const WEEKDAY_CLOSED =
-  /^(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\s+(?:are|is)\s+closed?\s*$/i;
-// `YYYY-MM-DD to YYYY-MM-DD is close[d]` — inclusive calendar range.
-const DATE_RANGE_CLOSED =
-  /^(\d{4}[-/]\d{2}[-/]\d{2})\s+to\s+(\d{4}[-/]\d{2}[-/]\d{2})\s+(?:is|are)\s+closed?\s*$/i;
-// `YYYY/MM/DD to YYYY/MM/DD are colored in <color>` — coloured band.
-const DATE_RANGE_COLORED =
-  /^(\d{4}[-/]\d{2}[-/]\d{2})\s+to\s+(\d{4}[-/]\d{2}[-/]\d{2})\s+(?:are|is)\s+colored\s+in\s+(\S+)\s*$/i;
-// `YYYY/MM/DD to YYYY/MM/DD are named [Label]` — labelled band.
-const DATE_RANGE_NAMED =
-  /^(\d{4}[-/]\d{2}[-/]\d{2})\s+to\s+(\d{4}[-/]\d{2}[-/]\d{2})\s+(?:are|is)\s+named\s+\[([^\]]+)\]\s*$/i;
-// `today is N days after start [and is colored in <color>]`.
-const TODAY_OFFSET =
-  /^today\s+is\s+(\d+)\s+days?\s+after\s+start(?:\s+and\s+is\s+colored\s+in\s+(\S+))?\s*$/i;
+const re = (source: string): RegExp => new RegExp(source, 'i');
 
-const MONTH_NUM: Record<string, number> = {
-  january: 1, february: 2, march: 3, april: 4, may: 5, june: 6,
-  july: 7, august: 8, september: 9, october: 10, november: 11, december: 12,
+const DAYS_CLOSED = re(String.raw`^(${WEEKDAY})s?\s+(?:is|are)\s+(closed?|open(?:ed)?)$`);
+const DAYS_ARE = re(String.raw`^${RANGE}\s+(?:is|are)\s+(?:(closed?)|(open(?:ed)?)|colou?red\s+in\s+${COLOR}|named\s+\[(.+)\])$`);
+const PROJECT = re(String.raw`^(?:the\s+)?project\s+starts?\s+(?:(?:on|at)\s+)?(?:the\s+)?(${DATE})$`);
+const SCALE = /^(?:print|project)\s*scale\s+(daily|weekly|monthly|quarterly|yearly)(?:\s+zoom\s+([\d.]+))?(.*)$/i;
+const WEEK_RULE = re(String.raw`^weeks?\s+starts?\s+(?:on\s+)?(${WEEKDAY})(?:\s+and\s+must\s+have\s+at\s+least\s+(\d)\s+days?)?$`);
+const PRINT = re(String.raw`^print\s+between\s+(?:the\s+)?(${DATE})\s+and\s+(?:the\s+)?(${DATE})$`);
+const TODAY = re(String.raw`^today\s+is\s+(?:(?:the\s+)?(${DATE})|(\d+)\s+days?\s+after\s+start|(?=colou?red))(?:(?:\s+and\s+is\s+)?colou?red\s+in\s+${COLOR})?$`);
+const OFF = re(String.raw`^\{([^}]+)\}\s+is\s+(?:off|on)\s+(?:on\s+)?${RANGE}$`);
+const MARKER = /^separator\s+just\s+(.+)$/i;
+const SEPARATOR = /^--+\s*(.*?)\s*--+$/;
+const LINK = /^\[(.+?)\]\s*-+(?:\[([^\]]+)\]-*)?>\s*\[(.+?)\]$/;
+const SUBJECT = /^(then\s+)?\[((?:[^[\]]|\[\[[^\]]*\]\])+)\](?:\s+as\s+\[([^\]]+)\])?\s*(.*)$/i;
+const LINK_STYLE = /^\s+with\s+([\w#\s]+?)\s+link\b/i;
+
+/** Longest task or gap that is taken as written. */
+const LONGEST = 20000;
+
+function isoDate(text: string): string {
+  const digits = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/.exec(text);
+  const words = /(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?([a-z]+),?\s+(\d{4})$/i.exec(text);
+  const [y, m, d] = digits ? [digits[1], digits[2], digits[3]] : [words![3], MONTHS.indexOf(words![2]!.toLowerCase()) + 1, words![1]];
+  // Days past the end of a month run into the next one.
+  return new Date(Date.UTC(Number(y), Number(m) - 1, Number(d))).toISOString().slice(0, 10);
+}
+
+const range = (from: string, to: string | undefined): GanttRange => ({ from: isoDate(from), to: isoDate(to ?? from) });
+
+function duration(text: string): GanttDuration {
+  let [days, weeks] = [0, 0];
+  for (const [, n, unit] of text.matchAll(/(\d+)\s+(?:working\s+)?(day|week|month)/gi)) {
+    if (/week/i.test(unit!)) weeks += Number(n);
+    else days += Number(n) * (/month/i.test(unit!) ? 30 : 1);
+  }
+  weeks = Math.min(weeks, LONGEST / 7);
+  return { days: Math.min(days, LONGEST), ...(weeks ? { weeks } : {}) };
+}
+
+const colors = (text: string): { color: string; lineColor?: string } => {
+  const [fill, line] = text.split(/[/\\|-]/);
+  return { color: cssColor(fill!), ...(line ? { lineColor: cssColor(line) } : {}) };
 };
 
-// printscale forms. Order matters: most specific first.
-const PRINTSCALE_WEEKLY_CAL = /^printscale\s+weekly\s+with\s+calendar\s+date\s*$/i;
-const PRINTSCALE_WEEKLY_NUM = /^printscale\s+weekly\s+with\s+week\s+numbering\s+from\s+(-?\d+)\s*$/i;
-const PRINTSCALE_WEEKLY = /^printscale\s+weekly\s*$/i;
-const PRINTSCALE_DAILY = /^printscale\s+daily\s*$/i;
-
-// `[Display] as [Alias]` form is supported anywhere a task is declared.
-// The optional alias becomes the canonical id; the bracket label becomes
-// the display name. Without `as`, the bracket label is both id and display.
-const TASK_LASTS =
-  /^\[([^\]]+)\](?:\s+as\s+\[([^\]]+)\])?\s+lasts\s+(\d+)\s+days?(?:\s+and\s+starts\s+at\s+\[([^\]]+)\]'s\s+end)?(?:\s+and\s+is\s+colored\s+in\s+(\S+))?\s*$/i;
-const TASK_STARTS_AT = /^\[([^\]]+)\]\s+starts\s+at\s+\[([^\]]+)\]'s\s+end\s*$/i;
-// `[Task] starts N working day(s) after [Other]'s end (and requires <duration>)?`
-// Closed weekdays and closed date ranges are skipped when counting N. The
-// optional `and requires <duration>` tail sets the task's duration on the
-// same line.
-const TASK_STARTS_WORKING_DAYS_AFTER =
-  /^\[([^\]]+)\](?:\s+as\s+\[([^\]]+)\])?\s+starts\s+(\d+)\s+working\s+days?\s+after\s+\[([^\]]+)\]'?s?\s+end(?:\s+and\s+requires\s+(\d+\s+(?:day|days|week|weeks|month|months)(?:\s+and\s+\d+\s+(?:day|days|week|weeks|month|months))*))?\s*$/i;
-// `[Task] starts YYYY-MM-DD and ends YYYY-MM-DD` — combined start + end on
-// one line. Must be checked before the bare `starts` pattern.
-const TASK_STARTS_AND_ENDS_DATE =
-  /^\[([^\]]+)\](?:\s+as\s+\[([^\]]+)\])?\s+starts\s+(\d{4}-\d{2}-\d{2})\s+and\s+ends\s+(\d{4}-\d{2}-\d{2})\s*$/i;
-// `[Task] starts (at)? YYYY-MM-DD and requires <duration>` — combined start +
-// duration on one line. Must be checked before the bare `starts` pattern.
-const TASK_STARTS_AND_REQUIRES =
-  /^\[([^\]]+)\](?:\s+as\s+\[([^\]]+)\])?\s+starts\s+(?:at\s+)?(\d{4}-\d{2}-\d{2})\s+and\s+requires\s+(.+?)\s*$/i;
-// `[Task] starts YYYY-MM-DD` — explicit calendar start.
-const TASK_STARTS_DATE = /^\[([^\]]+)\](?:\s+as\s+\[([^\]]+)\])?\s+starts\s+(\d{4}-\d{2}-\d{2})\s*$/i;
-// `[Task] starts at YYYY-MM-DD` — explicit calendar start with `at`.
-const TASK_STARTS_AT_DATE = /^\[([^\]]+)\](?:\s+as\s+\[([^\]]+)\])?\s+starts\s+at\s+(\d{4}-\d{2}-\d{2})\s*$/i;
-// `[Task] ends YYYY-MM-DD` — explicit calendar end.
-const TASK_ENDS_DATE = /^\[([^\]]+)\]\s+ends\s+(\d{4}-\d{2}-\d{2})\s*$/i;
-// `[Task] ends at YYYY-MM-DD` — explicit calendar end with `at`.
-const TASK_ENDS_AT_DATE = /^\[([^\]]+)\]\s+ends\s+at\s+(\d{4}-\d{2}-\d{2})\s*$/i;
-// `[Task] starts D+N` — relative day offset from project day 0.
-const TASK_STARTS_DAY = /^\[([^\]]+)\](?:\s+as\s+\[([^\]]+)\])?\s+starts\s+D\+(\d+)\s*$/i;
-// `[Task] ends D+N` — relative end day offset from project day 0.
-const TASK_ENDS_DAY = /^\[([^\]]+)\]\s+ends\s+D\+(\d+)\s*$/i;
-const TASK_HAPPENS = /^\[([^\]]+)\]\s+happens\s+at\s+\[([^\]]+)\]'s\s+end\s*$/i;
-// `[M] happens at YYYY-MM-DD` — milestone at an explicit calendar date.
-const TASK_HAPPENS_AT_DATE =
-  /^\[([^\]]+)\]\s+happens\s+at\s+(\d{4}[-/]\d{2}[-/]\d{2})\s*$/i;
-// `[M] happens YYYY-MM-DD` — milestone at an explicit calendar date (no `at`).
-const TASK_HAPPENS_DATE =
-  /^\[([^\]]+)\]\s+happens\s+(\d{4}[-/]\d{2}[-/]\d{2})\s*$/i;
-// `[M] happens on N day|days|week|weeks after [Other]'s end` — milestone
-// offset (in calendar days) from another task's computed end.
-const TASK_HAPPENS_AFTER =
-  /^\[([^\]]+)\]\s+happens\s+on\s+(\d+)\s+(day|days|week|weeks)\s+after\s+\[([^\]]+)\]'?s?\s+end\s*$/i;
-// `[M] happens N days after start` — milestone N days after the project start.
-const TASK_HAPPENS_AFTER_START =
-  /^\[([^\]]+)\]\s+happens\s+(\d+)\s+(day|days|week|weeks)\s+after\s+start\s*$/i;
-// `[Task] requires N days and starts N days after start` — task with
-// duration plus a project-relative start offset.
-const TASK_REQUIRES_AND_STARTS_AFTER_START =
-  /^\[([^\]]+)\](?:\s+as\s+\[([^\]]+)\])?\s+requires\s+(\d+)\s+days?\s+and\s+starts\s+(\d+)\s+(day|days|week|weeks)\s+after\s+start\s*$/i;
-// `[Task] requires N days and starts N days after start` — same form with
-// the clauses reversed: `starts N days after start and requires N days`.
-const TASK_STARTS_AFTER_START_AND_REQUIRES =
-  /^\[([^\]]+)\](?:\s+as\s+\[([^\]]+)\])?\s+(?:starts\s+)?(\d+)\s+(day|days|week|weeks)\s+after\s+start\s+and\s+requires\s+(\d+)\s+days?\s*$/i;
-// `[Task] occurs from [A] to [B]` — duration defined by two referenced
-// tasks/milestones (start at A's end, end at B's end).
-const TASK_OCCURS_FROM_TO =
-  /^\[([^\]]+)\](?:\s+as\s+\[([^\]]+)\])?\s+occurs\s+from\s+\[([^\]]+)\]\s+to\s+\[([^\]]+)\]\s*$/i;
-// `[Task] displays on same row as [Other]` — share the chart row of `Other`.
-const TASK_SAME_ROW_AS =
-  /^\[([^\]]+)\]\s+displays\s+on\s+same\s+row\s+as\s+\[([^\]]+)\]\s*$/i;
-// `note bottom` opens a note block; `end note` closes it. Inner lines are
-// stitched into the previous task's `note` field.
-const NOTE_BOTTOM_OPEN = /^note\s+bottom\s*$/i;
-const NOTE_END = /^end\s+note\s*$/i;
-const TASK_COLOR = /^\[([^\]]+)\]\s+is\s+colored\s+in\s+(\S+)\s*$/i;
-const TASK_RESOURCES = /^\[([^\]]+)\]\s+requires\s+(\d+)\s+(?:people|person)\s*$/i;
-// `[Task] requires <duration>` where duration is a compound time expression
-// like `15 days`, `1 week`, or `1 week and 4 days`. Distinguished from
-// `requires N people/person` (handled above) by the unit set.
-const TASK_REQUIRES_DURATION =
-  /^\[([^\]]+)\](?:\s+as\s+\[([^\]]+)\])?\s+requires\s+(\d+\s+(?:day|days|week|weeks|month|months)(?:\s+and\s+\d+\s+(?:day|days|week|weeks|month|months))*)\s*$/i;
-// `[Task] on {Name[:N%]} ({Name[:N%]})* (on {...})* requires <duration>` —
-// task with one or more resource assignments. Each `on` may be followed by
-// one brace group or several space-separated brace groups (e.g.
-// `on {Alice} {Bob}`). Multiple `on` clauses may also be chained. The
-// trailing duration shares the same compound time-expression grammar as
-// TASK_REQUIRES_DURATION.
-const TASK_ON_RESOURCES_REQUIRES =
-  /^\[([^\]]+)\](?:\s+as\s+\[([^\]]+)\])?\s+((?:on\s+\{[^}]+\}(?:\s+\{[^}]+\})*\s+)+)requires\s+(\d+\s+(?:day|days|week|weeks|month|months)(?:\s+and\s+\d+\s+(?:day|days|week|weeks|month|months))*)\s*(?:then\s+\[([^\]]+)\](?:\s+as\s+\[([^\]]+)\])?\s+((?:on\s+\{[^}]+\}(?:\s+\{[^}]+\})*\s+)*)requires\s+(\d+\s+(?:day|days|week|weeks|month|months)(?:\s+and\s+\d+\s+(?:day|days|week|weeks|month|months))*))?\s*$/i;
-const THEN_LASTS = /^then\s+\[([^\]]+)\](?:\s+as\s+\[([^\]]+)\])?\s+lasts\s+(\d+)\s+days?\s*$/i;
-// `then [Task] requires <duration>` — used by the inline-then-chain pre-split
-// for lines like `[A] requires 14 days then [B] requires 4 days then ...`.
-const THEN_REQUIRES_DURATION =
-  /^then\s+\[([^\]]+)\](?:\s+as\s+\[([^\]]+)\])?\s+requires\s+(\d+\s+(?:day|days|week|weeks|month|months)(?:\s+and\s+\d+\s+(?:day|days|week|weeks|month|months))*)\s*$/i;
-const THEN_COLOR = /^then\s+\[([^\]]+)\]\s+is\s+colored\s+in\s+(\S+)\s*$/i;
-
-// One `{Name[:N%]}` brace group. Used to extract resource assignments out of
-// the concatenated resource section captured above. Any `on` keywords in the
-// blob are skipped — every brace group in the blob is treated as a resource
-// assignment.
-const RESOURCE_BRACE_GROUP = /\{([^}]+)\}/g;
-const RESOURCE_PERCENT = /^([^:]+?)(?::\s*(\d+)%?)?\s*$/;
-
-function parseResourceClauses(blob: string): GanttResourceAssignment[] {
-  const out: GanttResourceAssignment[] = [];
-  RESOURCE_BRACE_GROUP.lastIndex = 0;
-  let m: RegExpExecArray | null;
-  while ((m = RESOURCE_BRACE_GROUP.exec(blob))) {
-    const inner = m[1]!.trim();
-    const parts = RESOURCE_PERCENT.exec(inner);
-    if (parts) {
-      const name = parts[1]!.trim();
-      const ra: GanttResourceAssignment = { name };
-      if (parts[2] !== undefined) ra.percent = Number(parts[2]);
-      out.push(ra);
-    } else {
-      out.push({ name: inner });
-    }
+function linkStyle(text: string | undefined): Pick<GanttLink, 'color' | 'line'> {
+  const out: Pick<GanttLink, 'color' | 'line'> = {};
+  for (const word of (text ?? '').split(/[\s,;]+/).filter(Boolean)) {
+    if (/^(?:dashed|dotted|bold)$/i.test(word)) out.line = word.toLowerCase() as 'bold';
+    else if (!/^(?:solid|plain)$/i.test(word)) out.color = cssColor(word);
   }
   return out;
 }
-// `[A] -> [B]` — dependency arrow.
-const DEPENDENCY = /^\[([^\]]+)\]\s*->\s*\[([^\]]+)\]\s*$/;
-// Section separator: `-- Section name --`. Trailing dashes may be one-or-more.
-const SECTION_SEPARATOR = /^--+\s*(.+?)\s*--+\s*$/;
 
-// PlantUML uses 1 week = 7 days and 1 month = 30 days by default.
-const DURATION_UNIT_DAYS: Record<string, number> = {
-  day: 1, days: 1,
-  week: 7, weeks: 7,
-  month: 30, months: 30,
-};
-
-/**
- * Normalise `YYYY/MM/DD` or `YYYY-MM-DD` to ISO `YYYY-MM-DD`. Slash-separated
- * forms are accepted in the wider date-range patterns; per-task patterns are
- * still ISO-only and use this only when the input happens to match either form.
- */
-function toIso(date: string): string {
-  return date.replace(/\//g, '-');
-}
-
-function parseIsoUtcMs(iso: string): number {
-  const [y, mo, d] = iso.split('-').map(Number);
-  return Date.UTC(y!, mo! - 1, d!);
-}
-
-function inclusiveDayCount(startIso: string, endIso: string): number {
-  const ms = parseIsoUtcMs(endIso) - parseIsoUtcMs(startIso);
-  return Math.floor(ms / 86400000) + 1;
-}
-
-function parseDurationDays(expr: string): number {
-  let total = 0;
-  for (const part of expr.split(/\s+and\s+/i)) {
-    const m = /^(\d+)\s+(day|days|week|weeks|month|months)$/i.exec(part.trim());
-    if (!m) return Number.NaN;
-    total += Number(m[1]) * (DURATION_UNIT_DAYS[m[2]!.toLowerCase()] ?? 0);
-  }
-  return total;
-}
-
-export function parseGantt(source: string): GanttAst {
+export function parseGantt(source: string, styling = source): GanttAst {
+  const { page, source: text } = extractPage(stripNonContent(source, { keepStyle: true }));
   const ast: GanttAst = {
-    kind: 'gantt',
-    title: '',
-    startDate: '',
-    closedDays: [],
-    tasks: [],
+    kind: 'gantt', title: page.title?.text ?? '', startDate: '', calendar: 'daily', closedDays: [], closedRanges: [], openRanges: [],
+    coloredRanges: [], namedRanges: [], resourcesOff: [], tasks: [], links: [], separators: [], markers: [],
+    styles: readStyleRules(styling),
   };
-  const byId = new Map<string, GanttTask>();
-  // Fallback display-name -> id index for resolving references that use a
-  // display name on a task that was originally declared with an alias.
-  const byDisplay = new Map<string, string>();
-  const dependencies: GanttDependency[] = [];
-  let previousTaskId = '';
-  let currentSection = '';
+  if (Object.keys(page).length > 0) ast.page = page;
 
-  /**
-   * Get-or-create a task. When `alias` is provided the canonical id is the
-   * alias and `display` is recorded as the displayName; otherwise `display`
-   * doubles as the id.
-   */
-  const upsert = (display: string, alias?: string): GanttTask => {
-    const id = (alias && alias.trim()) || display;
+  const byId = new Map<string, GanttTask>();
+  const byName = new Map<string, string>();
+  let last: GanttTask | undefined;
+
+  const idOf = (label: string): string => (byId.has(label.trim()) ? label.trim() : byName.get(label.trim()) ?? label.trim());
+  const task = (label: string, alias?: string): GanttTask => {
+    const id = alias?.trim() ?? idOf(label);
     let t = byId.get(id);
     if (!t) {
-      t = { id, duration: 1, startAfter: '', isMilestone: false, color: '', resources: 0 };
-      if (alias && alias.trim()) t.displayName = display;
-      if (currentSection) t.section = currentSection;
+      t = { id, name: expandNewlines(label.trim()), isMilestone: false, starts: [], ends: [] };
       byId.set(id, t);
-      if (display && display !== id && !byDisplay.has(display)) {
-        byDisplay.set(display, id);
-      }
+      if (!byName.has(label.trim())) byName.set(label.trim(), id);
       ast.tasks.push(t);
-    } else if (alias && alias.trim() && !t.displayName && display && display !== id) {
-      // Backfill display name on a task that was first referenced without
-      // its alias form (unlikely in normal usage but harmless).
-      t.displayName = display;
     }
     return t;
   };
 
-  /**
-   * Resolve a bare bracket reference: prefer alias/id match, then fall
-   * back to display-name index. Used by reference-only lines such as
-   * `[X] ends 2020-…`, `[X] -> [Y]`, etc.
-   */
-  const resolveRef = (label: string): string => {
-    const trimmed = label.trim();
-    if (byId.has(trimmed)) return trimmed;
-    const viaDisplay = byDisplay.get(trimmed);
-    return viaDisplay ?? trimmed;
+  /** A moment at the start of a text, and how much of the text it took. */
+  const moment = (s: string): { at: GanttMoment; length: number } | null => {
+    const lead = /^(?:(?:at|on|the)\s+)*/i.exec(s)![0].length;
+    const body = s.slice(lead);
+    const found = (m: RegExpExecArray, at: GanttMoment) => ({ at, length: lead + m[0].length });
+    let m = re(`^${DATE}`).exec(body);
+    if (m) return found(m, { date: isoDate(m[0]) });
+    if ((m = /^D\s*\+\s*(\d+)/i.exec(body))) return found(m, { day: Math.min(Number(m[1]), LONGEST) });
+    const edge = String.raw`\[([^\]]+)\]\s*(?:'s|’s)?\s+(start|end)`;
+    if ((m = re(`^${edge}`).exec(body))) return found(m, { task: idOf(m[1]!), edge: m[2]!.toLowerCase() as 'end' });
+    if ((m = re(String.raw`^(${SPAN})\s+(after|before)\s+(?:${edge}|(?:the\s+)?(?:project(?:'s)?\s+)?start)`).exec(body))) {
+      const shift = {
+        ...duration(m[1]!), ...(/before/i.test(m[2]!) ? { before: true } : {}), ...(/working/i.test(m[1]!) ? { working: true } : {}),
+      };
+      return found(m, m[3] ? { task: idOf(m[3]), edge: m[4]!.toLowerCase() as 'end', shift } : { day: 0, shift });
+    }
+    return null;
   };
 
-  /**
-   * Pre-split a line at every ` then [` boundary into multiple pseudo-lines
-   * so an inline chain like
-   *   `[A] requires 14 days then [B] requires 4 days then [C] requires 6 days`
-   * is processed as three logical lines (the first stays as-is; later ones
-   * keep their leading `then`). The TASK_ON_RESOURCES_REQUIRES pattern still
-   * handles a single inline `then` natively, so this pre-split only fires
-   * when there are two or more ` then [` boundaries on one line.
-   */
-  const splitThenChain = (text: string): string[] => {
-    const parts = text.split(/\s+then\s+(?=\[)/i);
-    if (parts.length <= 2) return [text];
-    return parts.map((p, i) => (i === 0 ? p : `then ${p}`));
+  const join = (t: GanttTask, toEdge: 'start' | 'end', at: GanttMoment, style: string | undefined): void => {
+    if (at.task && !t.isMilestone) ast.links.push({ from: at.task, fromEdge: at.edge!, to: t.id, toEdge, ...linkStyle(style) });
   };
 
-  /**
-   * Pre-pass: collect lines, drop wrappers/comments, and detect
-   * `note bottom ... end note` blocks. Each completed note block emits a
-   * synthetic `__note__` pseudo-line whose body is the joined inner text;
-   * the main loop attaches it to the previous task.
-   */
-  const lines: string[] = [];
-  let inNote = false;
-  let noteLines: string[] = [];
-  for (const raw of source.split(/\r\n|\r|\n/)) {
-    const trimmed = raw.trim();
-    if (inNote) {
-      if (NOTE_END.test(trimmed)) {
-        const body = noteLines.join('\n');
-        lines.push(`__note__:${body}`);
-        noteLines = [];
-        inNote = false;
-        continue;
+  /** Read one statement about a task; returns what is left of the sentence. */
+  const statement = (t: GanttTask, s: string): string | null => {
+    let m: RegExpExecArray | null;
+    const rest = (n: number): string => s.slice(n);
+    if ((m = /^on((?:\s*(?:\bon\s*)?\{[^}]*\})+)/i.exec(s))) {
+      for (const [, body] of m[1]!.matchAll(/\{([^}]*)\}/g)) {
+        const part = /^(.*?)(?:\s*:\s*(\d+)\s*%?)?$/.exec(body!.trim())!;
+        (t.resources ??= []).push({ name: part[1]!, ...(part[2] ? { percent: Number(part[2]) } : {}) });
       }
-      // Preserve original (non-leading/trailing-whitespace) content.
-      noteLines.push(raw.trim());
-      continue;
+      return rest(m[0].length);
     }
-    if (!trimmed) continue;
-    if (LINE_COMMENT.test(trimmed)) continue;
-    if (WRAPPER.test(trimmed)) continue;
-    if (NOTE_BOTTOM_OPEN.test(trimmed)) {
-      inNote = true;
-      noteLines = [];
-      continue;
+    if ((m = /^requires\s+(\d+)\s+(?:people|persons?)\b/i.exec(s))) {
+      t.people = Number(m[1]);
+      return rest(m[0].length);
     }
-    for (const sub of splitThenChain(trimmed)) lines.push(sub);
-  }
+    if ((m = re(`^(?:requires|lasts)\\s+(${SPAN})\\b`).exec(s))) {
+      t.duration = duration(m[1]!);
+      return rest(m[0].length);
+    }
+    if ((m = /^(starts|ends|happens)\s+(?:just\s+)?/i.exec(s))) {
+      const verb = m[1]!.toLowerCase();
+      const when = moment(rest(m[0].length));
+      if (!when) return null;
+      const after = rest(m[0].length + when.length);
+      const style = LINK_STYLE.exec(after);
+      if (verb === 'happens') t.isMilestone = true;
+      const toEdge = verb === 'ends' ? 'end' : 'start';
+      t[toEdge === 'end' ? 'ends' : 'starts'].push(when.at);
+      join(t, toEdge, when.at, style?.[1]);
+      return after.slice(style?.[0].length ?? 0);
+    }
+    if ((m = /^occurs\s+from\s+\[([^\]]+)\]\s+to\s+\[([^\]]+)\]/i.exec(s))) {
+      const [from, to]: GanttMoment[] = [{ task: idOf(m[1]!), edge: 'start' }, { task: idOf(m[2]!), edge: 'end' }];
+      t.starts.push(from!);
+      t.ends.push(to!);
+      join(t, 'start', from!, undefined);
+      join(t, 'end', to!, undefined);
+      return rest(m[0].length);
+    }
+    if ((m = re(`^(?:is\\s+)?colou?red\\s+in\\s+${COLOR}`).exec(s))) {
+      Object.assign(t, colors(m[1]!));
+      return rest(m[0].length);
+    }
+    if ((m = /^is\s+(\d+)\s*%\s*(?:completed?|done)?/i.exec(s))) {
+      t.completed = Math.min(100, Number(m[1]));
+      return rest(m[0].length);
+    }
+    if ((m = /^is\s+deleted\b/i.exec(s))) {
+      t.deleted = true;
+      return rest(m[0].length);
+    }
+    if ((m = /^displays?\s+on\s+(?:the\s+)?same\s+row\s+as\s+\[([^\]]+)\]/i.exec(s))) {
+      t.sameRowAs = idOf(m[1]!);
+      return rest(m[0].length);
+    }
+    if ((m = /^links?\s+to\s+\[\[\s*(\S+?)\s*(?:\s[^\]]*)?\]\]/i.exec(s))) {
+      t.url = m[1]!;
+      return rest(m[0].length);
+    }
+    if ((m = re(String.raw`^pauses?\s+on\s+(?:(${WEEKDAY})s?|${RANGE})`).exec(s))) {
+      if (m[1]) (t.pauses ??= []).push(m[1].toLowerCase());
+      else {
+        const { from, to } = range(m[2]!, m[3]);
+        const end = Date.parse(to);
+        for (let at = Date.parse(from), n = 0; at <= end && n < LONGEST; at += 86400000, n++) {
+          (t.pauses ??= []).push(new Date(at).toISOString().slice(0, 10));
+        }
+      }
+      return rest(m[0].length);
+    }
+    return null;
+  };
 
-  for (const text of lines) {
-    // Synthetic `__note__:<body>` injected by the pre-pass for completed
-    // `note bottom ... end note` blocks. Attach to the previous task.
-    if (text.startsWith('__note__:')) {
-      const body = text.slice('__note__:'.length);
-      if (previousTaskId) {
-        const prev = byId.get(previousTaskId);
-        if (prev) prev.note = prev.note ? `${prev.note}\n${body}` : body;
-      }
-      continue;
+  const sentence = (line: string): boolean => {
+    const m = SUBJECT.exec(line);
+    if (!m) return false;
+    const before = last;
+    const t = task(m[2]!, m[3]);
+    if (m[1] && before && before !== t) {
+      t.starts.push({ task: before.id, edge: 'end' });
+      ast.links.push({ from: before.id, fromEdge: 'end', to: t.id, toEdge: 'start' });
     }
+    let rest = m[4]!;
+    while (rest) {
+      const next = statement(t, rest);
+      if (next === null) {
+        // Skip to the next statement that can be read.
+        const skip = /\s+and\s+/i.exec(rest);
+        if (!skip) break;
+        rest = rest.slice(skip.index + skip[0].length);
+      } else rest = next.replace(/^\s*(?:,\s*)?(?:and\s+)?/i, '');
+    }
+    if (!/^(?:is|displays?|links?|pauses?)\s/i.test(m[4]!)) last = t;
+    return true;
+  };
+
+  const lines = text.split(/\r\n|\r|\n/);
+  const late = lines.reduce((n, l, i) => (/<style>/i.test(l) ? i : n), -1);
+  let note: string[] | null = null;
+  let styled = false;
+  lines.forEach((raw, at) => {
+    const line = raw.trim();
+    if (note) {
+      if (/^end\s*note$/i.test(line)) {
+        if (last) last.note = [last.note, ...note].filter((l) => l !== undefined).join('\n');
+        note = null;
+      } else if (!line.startsWith("'")) note.push(line);
+      return;
+    }
+    if (/^<style>/i.test(line)) styled = true;
+    if (styled) {
+      if (/<\/style>/i.test(line)) styled = false;
+      return;
+    }
+    if (!line || line.startsWith('@')) return;
 
     let m: RegExpExecArray | null;
-    if ((m = SECTION_SEPARATOR.exec(text))) {
-      currentSection = m[1]!.trim();
-      continue;
-    }
-    if (PRINTSCALE_WEEKLY_CAL.test(text)) {
-      ast.printScale = { scale: 'weekly', weekNumberingMode: 'calendar' };
-      continue;
-    }
-    if ((m = PRINTSCALE_WEEKLY_NUM.exec(text))) {
-      ast.printScale = {
-        scale: 'weekly',
-        weekNumberingMode: 'number',
-        weekNumberingFrom: Number(m[1]),
+    if ((m = /^note\s+\w+(?:\s+of\s+\[[^\]]+\])?(?:\s*:\s*(.+))?$/i.exec(line))) {
+      if (m[1] && last) last.note = expandNewlines(m[1]);
+      else note = [];
+    } else if ((m = LINK.exec(line)) && !m[1]!.includes(']')) {
+      const [from, to] = [task(m[1]!), task(m[3]!)];
+      to.starts.push({ task: from.id, edge: 'end' });
+      ast.links.push({ from: from.id, fromEdge: 'end', to: to.id, toEdge: 'start', ...linkStyle(m[2]) });
+      last = to;
+    } else if (SUBJECT.test(line)) {
+      for (const part of line.split(/\s+(?=then\s+\[)/i)) sentence(part);
+    } else if ((m = SEPARATOR.exec(line))) {
+      ast.separators.push({
+        text: expandNewlines(m[1]!), after: ast.tasks.length,
+        ...(at < late ? { styles: readStyleRules(lines.slice(0, at).join('\n')) } : {}),
+      });
+    } else if ((m = MARKER.exec(line))) {
+      const when = moment(m[1]!);
+      if (when) ast.markers.push(when.at);
+    } else if ((m = PROJECT.exec(line))) ast.startDate = isoDate(m[1]!);
+    else if ((m = SCALE.exec(line))) {
+      ast.calendar = m[1]!.toLowerCase() as 'daily';
+      if (Number(m[2]) > 0) ast.zoom = Math.min(Number(m[2]), 50);
+      const from = /numbering\s+from\s+(-?\d+)/i.exec(m[3]!);
+      if (from) ast.weeks = { from: Number(from[1]) };
+      else if (/calendar\s+date/i.test(m[3]!)) ast.weeks = { dates: true };
+    } else if ((m = WEEK_RULE.exec(line))) {
+      ast.weekRule = { first: m[1]!.toLowerCase() as WeekdayName, minDays: Math.min(7, Math.max(1, Number(m[2] ?? 4))) };
+    } else if ((m = PRINT.exec(line))) ast.print = range(m[1]!, m[2]);
+    else if ((m = DAYS_CLOSED.exec(line))) {
+      const day = m[1]!.toLowerCase() as WeekdayName;
+      ast.closedDays = ast.closedDays.filter((d) => d !== day);
+      if (/^close/i.test(m[2]!)) ast.closedDays.push(day);
+    } else if ((m = TODAY.exec(line))) {
+      ast.today = {
+        ...(m[1] ? { date: isoDate(m[1]) } : m[2] ? { day: Number(m[2]) } : { date: new Date().toISOString().slice(0, 10) }),
+        ...(m[3] ? { color: colors(m[3]).color } : {}),
       };
-      continue;
-    }
-    if (PRINTSCALE_WEEKLY.test(text)) {
-      ast.printScale = { scale: 'weekly', weekNumberingMode: 'number' };
-      continue;
-    }
-    if (PRINTSCALE_DAILY.test(text)) {
-      ast.printScale = { scale: 'daily' };
-      continue;
-    }
-    if ((m = TASK_ON_RESOURCES_REQUIRES.exec(text))) {
-      const days1 = parseDurationDays(m[4]!);
-      if (Number.isFinite(days1) && days1 > 0) {
-        const t1 = upsert(m[1]!.trim(), m[2]?.trim());
-        t1.duration = days1;
-        const r1 = parseResourceClauses(m[3]!);
-        if (r1.length > 0) {
-          t1.resourceAssignments = (t1.resourceAssignments ?? []).concat(r1);
-        }
-        previousTaskId = t1.id;
-
-        // Optional `then [...] (on {...})* requires <duration>` tail.
-        if (m[5]) {
-          const days2 = parseDurationDays(m[8]!);
-          if (Number.isFinite(days2) && days2 > 0) {
-            const t2 = upsert(m[5]!.trim(), m[6]?.trim());
-            t2.duration = days2;
-            t2.startAfter = t1.id;
-            if (m[7]) {
-              const r2 = parseResourceClauses(m[7]);
-              if (r2.length > 0) {
-                t2.resourceAssignments = (t2.resourceAssignments ?? []).concat(r2);
-              }
-            }
-            previousTaskId = t2.id;
-          }
-        }
-        continue;
-      }
-    }
-    if ((m = TASK_REQUIRES_DURATION.exec(text))) {
-      const days = parseDurationDays(m[3]!);
-      if (Number.isFinite(days) && days > 0) {
-        const task = upsert(m[1]!.trim(), m[2]?.trim());
-        task.duration = days;
-        previousTaskId = task.id;
-        continue;
-      }
-    }
-    if ((m = TITLE.exec(text))) {
-      ast.title = m[1]!.trim();
-      continue;
-    }
-    if ((m = PROJECT_STARTS.exec(text))) {
-      ast.startDate = toIso(m[1]!);
-      continue;
-    }
-    if ((m = PROJECT_STARTS_ENGLISH.exec(text))) {
-      const day = Number(m[1]);
-      const month = MONTH_NUM[m[2]!.toLowerCase()]!;
-      const year = Number(m[3]);
-      ast.startDate =
-        `${year.toString().padStart(4, '0')}-` +
-        `${String(month).padStart(2, '0')}-` +
-        `${String(day).padStart(2, '0')}`;
-      continue;
-    }
-    if ((m = WEEKDAY_CLOSED.exec(text))) {
-      ast.closedDays.push(m[1]!.toLowerCase() as WeekdayName);
-      continue;
-    }
-    if ((m = DATE_RANGE_CLOSED.exec(text))) {
-      const range: GanttClosedRange = { from: toIso(m[1]!), to: toIso(m[2]!) };
-      (ast.closedRanges ??= []).push(range);
-      continue;
-    }
-    if ((m = DATE_RANGE_COLORED.exec(text))) {
-      const range: GanttColoredRange = {
-        from: toIso(m[1]!),
-        to: toIso(m[2]!),
-        color: m[3]!.trim(),
-      };
-      (ast.coloredRanges ??= []).push(range);
-      continue;
-    }
-    if ((m = DATE_RANGE_NAMED.exec(text))) {
-      const range: GanttNamedRange = {
-        from: toIso(m[1]!),
-        to: toIso(m[2]!),
-        label: m[3]!.trim(),
-      };
-      (ast.namedRanges ??= []).push(range);
-      continue;
-    }
-    if ((m = TODAY_OFFSET.exec(text))) {
-      ast.today = { dayOffset: Number(m[1]) };
-      if (m[2]) ast.today.color = m[2]!.trim();
-      continue;
-    }
-    if ((m = TASK_LASTS.exec(text))) {
-      const task = upsert(m[1]!.trim(), m[2]?.trim());
-      task.duration = Number(m[3]);
-      if (m[4]) task.startAfter = resolveRef(m[4]);
-      if (m[5]) task.color = m[5]!.trim();
-      previousTaskId = task.id;
-      continue;
-    }
-    if ((m = TASK_STARTS_DAY.exec(text))) {
-      const task = upsert(m[1]!.trim(), m[2]?.trim());
-      task.startDay = Number(m[3]);
-      if (task.endDay !== undefined && task.endDay >= task.startDay) {
-        task.duration = task.endDay - task.startDay + 1;
-      }
-      previousTaskId = task.id;
-      continue;
-    }
-    if ((m = TASK_ENDS_DAY.exec(text))) {
-      const id = resolveRef(m[1]!);
-      const task = byId.get(id) ?? upsert(m[1]!.trim());
-      task.endDay = Number(m[2]);
-      if (task.startDay !== undefined && task.endDay >= task.startDay) {
-        task.duration = task.endDay - task.startDay + 1;
-      }
-      previousTaskId = task.id;
-      continue;
-    }
-    if ((m = TASK_STARTS_AND_ENDS_DATE.exec(text))) {
-      const task = upsert(m[1]!.trim(), m[2]?.trim());
-      task.startDate = m[3]!;
-      task.endDate = m[4]!;
-      const d = inclusiveDayCount(task.startDate, task.endDate);
-      if (d > 0) task.duration = d;
-      previousTaskId = task.id;
-      continue;
-    }
-    if ((m = TASK_STARTS_AND_REQUIRES.exec(text))) {
-      const days = parseDurationDays(m[4]!);
-      if (Number.isFinite(days) && days > 0) {
-        const task = upsert(m[1]!.trim(), m[2]?.trim());
-        task.startDate = m[3]!;
-        task.duration = days;
-        previousTaskId = task.id;
-        continue;
-      }
-    }
-    if ((m = TASK_STARTS_AT_DATE.exec(text))) {
-      const task = upsert(m[1]!.trim(), m[2]?.trim());
-      task.startDate = m[3]!;
-      if (task.endDate) {
-        const d = inclusiveDayCount(task.startDate, task.endDate);
-        if (d > 0) task.duration = d;
-      }
-      previousTaskId = task.id;
-      continue;
-    }
-    if ((m = TASK_STARTS_DATE.exec(text))) {
-      const task = upsert(m[1]!.trim(), m[2]?.trim());
-      task.startDate = m[3]!;
-      if (task.endDate) {
-        const d = inclusiveDayCount(task.startDate, task.endDate);
-        if (d > 0) task.duration = d;
-      }
-      previousTaskId = task.id;
-      continue;
-    }
-    if ((m = TASK_ENDS_AT_DATE.exec(text))) {
-      const id = resolveRef(m[1]!);
-      const task = byId.get(id) ?? upsert(m[1]!.trim());
-      task.endDate = m[2]!;
-      if (task.startDate) {
-        const d = inclusiveDayCount(task.startDate, task.endDate);
-        if (d > 0) task.duration = d;
-      }
-      previousTaskId = task.id;
-      continue;
-    }
-    if ((m = TASK_ENDS_DATE.exec(text))) {
-      const id = resolveRef(m[1]!);
-      const task = byId.get(id) ?? upsert(m[1]!.trim());
-      task.endDate = m[2]!;
-      if (task.startDate) {
-        const d = inclusiveDayCount(task.startDate, task.endDate);
-        if (d > 0) task.duration = d;
-      }
-      previousTaskId = task.id;
-      continue;
-    }
-    if ((m = TASK_STARTS_WORKING_DAYS_AFTER.exec(text))) {
-      const task = upsert(m[1]!.trim(), m[2]?.trim());
-      const n = Number(m[3]);
-      const afterId = resolveRef(m[4]!);
-      task.workingDaysAfter = { after: afterId, days: n };
-      // Carry startAfter too so layout fallbacks (e.g. dep chains) still
-      // reason about ordering; the layout uses workingDaysAfter when set.
-      task.startAfter = afterId;
-      if (m[5]) {
-        const days = parseDurationDays(m[5]);
-        if (Number.isFinite(days) && days > 0) task.duration = days;
-      }
-      previousTaskId = task.id;
-      continue;
-    }
-    if ((m = TASK_STARTS_AT.exec(text))) {
-      const task = upsert(m[1]!.trim());
-      task.startAfter = resolveRef(m[2]!);
-      previousTaskId = task.id;
-      continue;
-    }
-    if ((m = TASK_HAPPENS.exec(text))) {
-      const task = upsert(m[1]!.trim());
-      task.startAfter = resolveRef(m[2]!);
-      task.isMilestone = true;
-      task.duration = 0;
-      previousTaskId = task.id;
-      continue;
-    }
-    if ((m = TASK_HAPPENS_AT_DATE.exec(text))) {
-      const task = upsert(m[1]!.trim());
-      task.startDate = toIso(m[2]!);
-      task.isMilestone = true;
-      task.duration = 0;
-      previousTaskId = task.id;
-      continue;
-    }
-    if ((m = TASK_HAPPENS_AFTER.exec(text))) {
-      const task = upsert(m[1]!.trim());
-      const n = Number(m[2]);
-      const unit = m[3]!.toLowerCase();
-      const unitDays = DURATION_UNIT_DAYS[unit] ?? 1;
-      task.isMilestone = true;
-      task.duration = 0;
-      task.milestoneOffset = { after: resolveRef(m[4]!), days: n * unitDays };
-      previousTaskId = task.id;
-      continue;
-    }
-    if ((m = TASK_HAPPENS_AFTER_START.exec(text))) {
-      const task = upsert(m[1]!.trim());
-      const n = Number(m[2]);
-      const unit = m[3]!.toLowerCase();
-      const unitDays = DURATION_UNIT_DAYS[unit] ?? 1;
-      task.isMilestone = true;
-      task.duration = 0;
-      task.startOffset = n * unitDays;
-      previousTaskId = task.id;
-      continue;
-    }
-    if ((m = TASK_HAPPENS_DATE.exec(text))) {
-      const task = upsert(m[1]!.trim());
-      task.startDate = toIso(m[2]!);
-      task.isMilestone = true;
-      task.duration = 0;
-      previousTaskId = task.id;
-      continue;
-    }
-    if ((m = TASK_REQUIRES_AND_STARTS_AFTER_START.exec(text))) {
-      const task = upsert(m[1]!.trim(), m[2]?.trim());
-      task.duration = Number(m[3]);
-      const n = Number(m[4]);
-      const unit = m[5]!.toLowerCase();
-      const unitDays = DURATION_UNIT_DAYS[unit] ?? 1;
-      task.startOffset = n * unitDays;
-      previousTaskId = task.id;
-      continue;
-    }
-    if ((m = TASK_STARTS_AFTER_START_AND_REQUIRES.exec(text))) {
-      const task = upsert(m[1]!.trim(), m[2]?.trim());
-      const n = Number(m[3]);
-      const unit = m[4]!.toLowerCase();
-      const unitDays = DURATION_UNIT_DAYS[unit] ?? 1;
-      task.startOffset = n * unitDays;
-      task.duration = Number(m[5]);
-      previousTaskId = task.id;
-      continue;
-    }
-    if ((m = TASK_OCCURS_FROM_TO.exec(text))) {
-      const task = upsert(m[1]!.trim(), m[2]?.trim());
-      task.occursFrom = { from: resolveRef(m[3]!), to: resolveRef(m[4]!) };
-      previousTaskId = task.id;
-      continue;
-    }
-    if ((m = TASK_SAME_ROW_AS.exec(text))) {
-      const id = resolveRef(m[1]!);
-      const task = byId.get(id) ?? upsert(m[1]!.trim());
-      task.sameRowAs = resolveRef(m[2]!);
-      // Don't reset previousTaskId here — same-row directives shouldn't
-      // break a `then ...` chain or note-block attachment.
-      continue;
-    }
-    if ((m = TASK_COLOR.exec(text))) {
-      const id = resolveRef(m[1]!);
-      const task = byId.get(id) ?? upsert(m[1]!.trim());
-      task.color = m[2]!.trim();
-      continue;
-    }
-    if ((m = TASK_RESOURCES.exec(text))) {
-      const id = resolveRef(m[1]!);
-      const task = byId.get(id) ?? upsert(m[1]!.trim());
-      task.resources = Number(m[2]);
-      continue;
-    }
-    if ((m = THEN_LASTS.exec(text))) {
-      const task = upsert(m[1]!.trim(), m[2]?.trim());
-      task.duration = Number(m[3]);
-      task.startAfter = previousTaskId;
-      previousTaskId = task.id;
-      continue;
-    }
-    if ((m = THEN_REQUIRES_DURATION.exec(text))) {
-      const days = parseDurationDays(m[3]!);
-      if (Number.isFinite(days) && days > 0) {
-        const task = upsert(m[1]!.trim(), m[2]?.trim());
-        task.duration = days;
-        task.startAfter = previousTaskId;
-        previousTaskId = task.id;
-        continue;
-      }
-    }
-    if ((m = THEN_COLOR.exec(text))) {
-      const id = resolveRef(m[1]!);
-      const task = byId.get(id) ?? upsert(m[1]!.trim());
-      task.color = m[2]!.trim();
-      continue;
-    }
-    if ((m = DEPENDENCY.exec(text))) {
-      const from = resolveRef(m[1]!);
-      const to = resolveRef(m[2]!);
-      dependencies.push({ from, to });
-      continue;
-    }
-  }
-
-  if (dependencies.length > 0) ast.dependencies = dependencies;
+    } else if ((m = DAYS_ARE.exec(line))) {
+      const days = range(m[1]!, m[2]);
+      if (m[3]) ast.closedRanges.push(days);
+      else if (m[4]) ast.openRanges.push(days);
+      else if (m[5]) ast.coloredRanges.push({ ...days, color: colors(m[5]).color });
+      else ast.namedRanges.push({ ...days, label: m[6]! });
+    } else if ((m = OFF.exec(line))) ast.resourcesOff.push({ name: m[1]!.trim(), ...range(m[2]!, m[3]) });
+    else if (/^hide\s+footbox$/i.test(line)) ast.hideFootbox = true;
+    else if (/^hide\s+ress?ources?\s+names?$/i.test(line)) ast.hideResourceNames = true;
+    else if (/^hide\s+ress?ources?\s+footbox$/i.test(line)) ast.hideResourceFootbox = true;
+    else if ((m = /^language\s+([a-z]{2,3}(?:-\w+)?)$/i.exec(line))) ast.language = m[1]!;
+    else if ((m = /^skinparam\s+backgroundcolor\s+(\S+)$/i.exec(line))) ast.background = cssColor(m[1]!);
+  });
   return ast;
 }

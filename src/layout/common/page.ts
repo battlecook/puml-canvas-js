@@ -1,5 +1,6 @@
 import type { HorizontalSide, PageElements } from '../../parser/common/page.js';
 import type { Scene, Shape } from '../../scene/types.js';
+import { creoleBlock } from './block.js';
 import { translateShapes } from './shapes.js';
 import { richText } from './text.js';
 
@@ -39,7 +40,9 @@ export function decoratePage(scene: Scene, page: PageElements | undefined): Scen
     opts: { bold?: boolean; color?: string; boxed?: boolean } = {},
   ): Band[] => {
     if (!item?.text) return [];
-    const t = richText(item.text, size, opts.bold);
+    // Tables, lists and rules in a legend.
+    const block = opts.boxed && /^\s*(?:\|.*\||[*#]+\s+\S.*|-{4,}|={4,})\s*$/m.test(item.text) ? creoleBlock(item.text, { size }) : undefined;
+    const t = block ?? richText(item.text, size, opts.bold);
     const pad = opts.boxed ? 7 : 0;
     const [w, h] = [t.w + pad * 2, t.h + pad * 2];
     return [{
@@ -49,7 +52,8 @@ export function decoratePage(scene: Scene, page: PageElements | undefined): Scen
           type: 'rect', x: cx - w / 2, y: cy - h / 2, w, h, rx: 7.5, ry: 7.5,
           style: { fill: '#DDDDDD', stroke: '#000', strokeWidth: 1 },
         } satisfies Shape] : []),
-        ...recolor(opts.boxed ? t.draw(cx, cy, 'middle') : t.drawCentered(cx, cy), opts.color ?? '#000'),
+        ...recolor('drawCentered' in t ? (opts.boxed ? t.draw(cx, cy, 'middle') : t.drawCentered(cx, cy))
+          : t.draw(cx - t.w / 2, cy - t.h / 2), opts.color ?? '#000'),
       ],
     }];
   };

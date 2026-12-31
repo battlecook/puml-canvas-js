@@ -201,6 +201,8 @@ export function applyPalette(scene: Scene, name: string, kind: string, title = '
         const style = s.style ?? {};
         const fill = style.fill ?? 'none';
         if (fill === 'none' || fill === 'transparent') return { ...s, style: line(style) };
+        // Days off are a tint of the ground.
+        if (kind === 'gantt' && fill === '#F1E5E5') return { ...s, style: { ...style, fill: free, opacity: 0.18 } };
         const slot = slotOf(fill);
         if (slot) {
           const next = {

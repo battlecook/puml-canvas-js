@@ -56,9 +56,9 @@ describe('gantt release train (user repro)', () => {
   it('captures color overrides', () => {
     const ast = parseToAst(RELEASE);
     if (ast.kind !== 'gantt') throw new Error('expected gantt');
-    expect(ast.tasks.find((t) => t.id === 'Parser implementation')?.color).toBe('LightBlue');
-    expect(ast.tasks.find((t) => t.id === 'QA sweep')?.color).toBe('Salmon');
-    expect(ast.tasks.find((t) => t.id === 'Patch window')?.color).toBe('Gold');
+    expect(ast.tasks.find((t) => t.id === 'Parser implementation')?.color).toBe('lightblue');
+    expect(ast.tasks.find((t) => t.id === 'QA sweep')?.color).toBe('salmon');
+    expect(ast.tasks.find((t) => t.id === 'Patch window')?.color).toBe('gold');
   });
 
   it('renders to a non-trivial scene with a calendar and bars', () => {

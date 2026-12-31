@@ -143,7 +143,7 @@ function parseDiagram(source: string, sprites: Record<string, Sprite>, themed: s
   }
 
   if (detection.kind === 'gantt') {
-    return parseGantt(source);
+    return parseGantt(plain, styling);
   }
 
   if (detection.kind === 'json') {
