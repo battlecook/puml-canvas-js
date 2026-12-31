@@ -6,7 +6,7 @@ PlantUML text and render to SVG directly.
 
 - **15 diagram types** supported (Sequence, Class, Activity, Use case, State,
   Component, Deployment, Object, Mindmap, WBS, Gantt, JSON, YAML, EBNF, Regex, DOT, Ditaa, Math, Chronology).
-- **Zero runtime dependencies**. About 240 KB gzipped.
+- **Zero runtime dependencies**. About 250 KB gzipped.
 - **MIT licensed**. Independent re-implementation — does not embed or derive
   from the upstream PlantUML project (GPL-3.0-licensed).
 - Works in any DOM-capable environment (browser, jsdom).
@@ -156,7 +156,7 @@ The official `plantuml.js` is the Java implementation transpiled via TeaVM:
 the bundle is several megabytes, slow to boot, and ships a JVM subset to
 the browser. This project is a from-scratch implementation:
 
-- About 240 KB gzipped instead of megabytes
+- About 250 KB gzipped instead of megabytes
 - Idiomatic, debuggable TypeScript
 - Tree-shakable
 - No Java/JVM baggage
@@ -165,11 +165,21 @@ The trade-off: feature parity is intentionally less than 100 %. We aim for
 the syntax the vast majority of real diagrams use, not every PlantUML
 extension or edge case.
 
+## Styling
+
+`skinparam` and `<style>` set colours, fonts, borders and corners of elements,
+notes, arrows and the texts around a diagram. For the whole drawing there are
+`defaultFontName/Size/Color`, `padding`, `roundCorner`, `shadowing` and
+`monochrome true|reverse`; for the layout `nodesep`, `ranksep`,
+`linetype ortho|polyline`, `minClassWidth`, `sameClassWidth`, `packageStyle`,
+`componentStyle`, `actorStyle`, `conditionStyle` and `conditionEndStyle`.
+`!option handwritten true` draws everything by hand, the same way every time.
+
 ## Limitations
 
 The following are recognized but not yet implemented:
 
-- some `skinparam` settings — consumed silently
+- a few `skinparam` settings — consumed silently
 - `!theme … from …` and themes of your own
 - sprite libraries bundled with PlantUML (`jar:archimate/…`, `listsprites`)
 - in formulas: LaTeX macros (`\newcommand`) and packages; signs come from the

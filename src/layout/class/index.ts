@@ -5,14 +5,14 @@ import {
 } from '../common/edges.js';
 import { decoratePage } from '../common/page.js';
 import { linked } from '../common/links.js';
+import { amount, edgeLook, isOn } from '../common/looks.js';
 import { fitCanvas, type Rect } from '../common/shapes.js';
 import { buildNote, noteMargins, placeNotes } from '../common/notes.js';
 import { expandTextShapes } from '../common/text.js';
 import { layoutClusters, linkedFrame } from '../common/clusters.js';
 import { PAGE_PAD, layoutLevel } from '../common/levels.js';
-import type { EdgeStyle } from '../common/types.js';
 import { plainLink } from '../../parser/class/relationships.js';
-import { buildClassBox, symbolOutline, visibilityIcon } from './box.js';
+import { buildClassBox, isBox, symbolOutline, visibilityIcon } from './box.js';
 import { packageFrame } from './packages.js';
 
 const LOOP_ROOM = SELF_LOOP_OUT + 28;
@@ -28,12 +28,13 @@ const EMPTY: Scene = {
 export function layoutClass(ast: ClassAst): Scene {
   if (ast.classes.length === 0 && ast.packages.length === 0) return EMPTY;
   const direction = ast.direction ?? 'TB';
-  const style: EdgeStyle = {
-    color: ast.arrowColor ?? '#181818', fontFamily: 'sans-serif', labelFontSize: 13, labelBeside: true,
-    ...(ast.arrowColor ? { markerColor: ast.arrowColor } : {}),
-  };
-  const boxOptions = { hideEmptyMembers: ast.hideEmptyMembers, textVisibility: ast.textVisibility ?? false };
-  const boxes = new Map(ast.classes.map((c) => [c.id, buildClassBox(c, boxOptions)]));
+  const style = edgeLook(ast.arrowColor);
+  const boxOptions = { hideEmptyMembers: ast.hideEmptyMembers, textVisibility: ast.textVisibility ?? false, minWidth: amount('minClassWidth') ?? 0 };
+  let boxes = new Map(ast.classes.map((c) => [c.id, buildClassBox(c, boxOptions)]));
+  if (isOn('sameClassWidth')) {
+    const minWidth = Math.max(0, ...ast.classes.filter(isBox).map((c) => boxes.get(c.id)!.size.w));
+    boxes = new Map(ast.classes.map((c) => [c.id, buildClassBox(c, { ...boxOptions, minWidth })]));
+  }
   const hidden = new Set(ast.classes.filter((c) => c.hidden).map((c) => c.id));
 
   // A note joined to classes by explicit lines takes part in the layout.

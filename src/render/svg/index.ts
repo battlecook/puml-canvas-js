@@ -22,6 +22,7 @@ import { flatPaint, parseGradient } from '../../scene/paint.js';
 import { svgEl } from './dom.js';
 
 const XLINK_NS = 'http://www.w3.org/1999/xlink';
+const SHADOW_ID = 'puml-shadow';
 
 export interface SvgRendererOptions {
   document?: Document;
@@ -31,6 +32,7 @@ export class SvgRenderer implements Renderer<SVGSVGElement> {
   private readonly doc: Document;
   /** Gradients used by the scene being rendered: paint → element id. */
   private gradients = new Map<string, string>();
+  private shadows = false;
 
   constructor(opts: SvgRendererOptions = {}) {
     const doc = opts.document ?? (typeof document !== 'undefined' ? document : undefined);
@@ -42,6 +44,7 @@ export class SvgRenderer implements Renderer<SVGSVGElement> {
 
   render(scene: Scene): SVGSVGElement {
     this.gradients = new Map();
+    this.shadows = false;
     const root = svgEl(this.doc, 'svg', {
       width: scene.width * (scene.scale ?? 1),
       height: scene.height * (scene.scale ?? 1),
@@ -61,7 +64,7 @@ export class SvgRenderer implements Renderer<SVGSVGElement> {
     }
 
     this.renderAll(scene.children, root);
-    if (this.gradients.size > 0) root.insertBefore(this.renderGradients(), root.firstChild);
+    if (this.gradients.size > 0 || this.shadows) root.insertBefore(this.renderDefs(), root.firstChild);
 
     return root;
   }
@@ -118,6 +121,7 @@ export class SvgRenderer implements Renderer<SVGSVGElement> {
       'stroke-width': style?.strokeWidth,
       'stroke-dasharray': style?.strokeDasharray,
       opacity: style?.opacity,
+      filter: style?.shadow ? this.shadow() : undefined,
     };
   }
 
@@ -133,7 +137,12 @@ export class SvgRenderer implements Renderer<SVGSVGElement> {
     return `url(#${id})`;
   }
 
-  private renderGradients(): SVGElement {
+  private shadow(): string {
+    this.shadows = true;
+    return `url(#${SHADOW_ID})`;
+  }
+
+  private renderDefs(): SVGElement {
     const defs = svgEl(this.doc, 'defs', {});
     for (const [paint, id] of this.gradients) {
       const g = parseGradient(paint)!;
@@ -145,7 +154,19 @@ export class SvgRenderer implements Renderer<SVGSVGElement> {
       el.appendChild(svgEl(this.doc, 'stop', { offset: '100%', 'stop-color': g.to }));
       defs.appendChild(el);
     }
+    if (this.shadows) defs.appendChild(this.renderShadow());
     return defs;
+  }
+
+  private renderShadow(): SVGElement {
+    const el = svgEl(this.doc, 'filter', { id: SHADOW_ID, x: -1, y: -1, width: '300%', height: '300%' });
+    el.appendChild(svgEl(this.doc, 'feGaussianBlur', { result: 'blurred', stdDeviation: 2 }));
+    el.appendChild(svgEl(this.doc, 'feColorMatrix', {
+      type: 'matrix', in: 'blurred', result: 'grey', values: '0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 .4 0',
+    }));
+    el.appendChild(svgEl(this.doc, 'feOffset', { result: 'moved', in: 'grey', dx: 4, dy: 4 }));
+    el.appendChild(svgEl(this.doc, 'feBlend', { in: 'SourceGraphic', in2: 'moved', mode: 'normal' }));
+    return el;
   }
 
   private renderRect(s: RectShape): SVGElement {

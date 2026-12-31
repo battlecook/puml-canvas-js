@@ -14,11 +14,14 @@ import type {
   SwitchNode,
   WhileNode,
 } from '../../ast/activity.js';
+import type { SkinProps } from '../../parser/common/skin.js';
+import { cssColor } from '../../parser/common/source.js';
 import type { Scene, Shape, Style } from '../../scene/types.js';
 import { buildNote } from '../common/notes.js';
 import { decoratePage } from '../common/page.js';
 import { fitCanvas } from '../common/shapes.js';
-import { richText, type RichText } from '../common/text.js';
+import { lookOf, radiusOf, setting, sizeOf } from '../common/looks.js';
+import { recolorText, richText, type RichText } from '../common/text.js';
 import { actionShape } from './shapes.js';
 
 /*
@@ -35,7 +38,6 @@ import { actionShape } from './shapes.js';
  */
 
 const PAGE_PAD = 16;
-const TITLE_FONT = 16;
 const FONT = 12;
 const LABEL_FONT = 11;
 const GAP = 26;
@@ -231,30 +233,32 @@ class Builder {
   }
 
   private node(node: ActivityNode): Box {
+    const dots = lookOf('activity');
     switch (node.type) {
       case 'action': return this.action(node);
       case 'start':
-        return this.leaf(20, 20, (cx, y) => [circle(cx, y + 10, 10, DARK, DARK)]);
+        return this.leaf(20, 20, (cx, y) => [circle(cx, y + 10, 10, dots.startColor ?? lookOf('start').fill ?? DARK, DARK)]);
       case 'stop':
         return this.leaf(22, 22, (cx, y) => [
-          circle(cx, y + 11, 11, 'none', DARK),
-          circle(cx, y + 11, 6, DARK, DARK),
+          circle(cx, y + 11, 11, 'none', dots.stopColor ?? DARK),
+          circle(cx, y + 11, 6, lookOf('stop').fill ?? DARK, dots.stopColor ?? DARK),
         ], true);
       case 'end':
         return this.leaf(22, 22, (cx, y) => {
           const d = 6.2;
-          const style: Style = { stroke: DARK, strokeWidth: 2.5 };
+          const color = dots.endColor ?? DARK;
+          const style: Style = { stroke: color, strokeWidth: 2.5 };
           return [
-            { type: 'circle', cx, cy: y + 11, r: 10, style: { fill: 'none', stroke: DARK, strokeWidth: 1.5 } },
+            { type: 'circle', cx, cy: y + 11, r: 10, style: { fill: 'none', stroke: color, strokeWidth: 1.5 } },
             { type: 'line', x1: cx - d, y1: y + 11 - d, x2: cx + d, y2: y + 11 + d, style },
             { type: 'line', x1: cx - d, y1: y + 11 + d, x2: cx + d, y2: y + 11 - d, style },
           ];
         }, true);
       case 'connector': {
-        const label = richText(node.name, FONT);
+        const label = inFont(node.name, dots, FONT);
         const d = Math.max(22, label.w + 10);
         return this.leaf(d, d, (cx, y) => [
-          circle(cx, y + d / 2, d / 2, node.color ?? FILL, LINE),
+          circle(cx, y + d / 2, d / 2, node.color ?? dots.fill ?? FILL, dots.stroke ?? LINE),
           ...label.draw(cx, y + d / 2, 'middle'),
         ]);
       }
@@ -366,7 +370,10 @@ class Builder {
   private partition(node: PartitionNode): Box {
     const PAD = 14;
     const body = this.seq(node.body);
-    const title = richText(node.name, FONT, true);
+    const look = lookOf('partition');
+    const title = inFont(node.name, look, FONT, true);
+    const line = { stroke: look.stroke ?? '#000', strokeWidth: look.lineWidth ?? 1.5 };
+    const round = radiusOf(look, node.frame === 'card' ? 6 : 0);
     const header = node.name ? title.h + 14 : PAD;
     const ext: Extents = new Map(body.ext);
     const [first, last] = laneRange(ext);
@@ -389,8 +396,8 @@ class Builder {
         const x2 = ax(last) + ext.get(last)!.r;
         const shapes: Shape[] = [{
           type: 'rect', x: x1, y, w: x2 - x1, h,
-          ...(node.frame === 'card' ? { rx: 6, ry: 6 } : {}),
-          style: { fill: node.color ?? 'none', stroke: '#000', strokeWidth: 1.5 },
+          ...(round > 0 ? { rx: round, ry: round } : {}),
+          style: { fill: node.color ?? look.fill ?? 'none', ...line },
         }];
         if (node.name) {
           if (node.frame === 'rectangle' || node.frame === 'card') {
@@ -401,7 +408,7 @@ class Builder {
             shapes.push({
               type: 'polyline',
               points: [[x1, tabB], [tabR - 8, tabB], [tabR, tabB - 8], [tabR, y]],
-              style: { fill: 'none', stroke: '#000', strokeWidth: 1.5 },
+              style: { fill: 'none', ...line },
             });
             shapes.push(...title.draw(x1 + 5, y + title.h / 2 + 3, 'start'));
           }
@@ -422,8 +429,8 @@ class Builder {
     const elseB: IfBranch = node.elseBranch ?? { label: '', body: [] };
     const a = this.seq(thenB.body);
     const b = this.seq(elseB.body);
-    const thenLabel = richText(thenB.label, LABEL_FONT);
-    const elseLabel = richText(elseB.label, LABEL_FONT);
+    const thenLabel = label(thenB.label);
+    const elseLabel = label(elseB.label);
 
     if (b.empty) {
       return a.single && a.out === null && sameLane(a, lane)
@@ -445,7 +452,7 @@ class Builder {
     const lane = this.lane;
     const hex = hexagon(node.condition);
     const boxes = node.cases.map((c) => this.seq(c.body));
-    const labels = node.cases.map((c) => richText(c.label, LABEL_FONT));
+    const labels = node.cases.map((c) => label(c.label));
     if (boxes.length === 0) return this.leaf(hex.w, hex.h, hex.draw);
     const padded = boxes.map((box, i) => {
       const e: Extents = new Map(box.ext);
@@ -596,7 +603,7 @@ class Builder {
     const hexes = node.branches.map((b) => hexagon(b.condition ?? node.condition));
     const branches = [...node.branches, node.elseBranch ?? { label: '', body: [] }];
     const boxes = branches.map((b) => this.seq(b.body));
-    const labels = branches.map((b) => richText(b.label, LABEL_FONT));
+    const labels = branches.map((b) => label(b.label));
     const elseIdx = branches.length - 1;
     const columns = boxes.map((box, i) => {
       const e: Extents = new Map(box.ext);
@@ -671,7 +678,7 @@ class Builder {
     const lane = this.lane;
     const isFork = node.type === 'fork';
     const boxes = node.branches.map((b) => this.seq(b));
-    const label = richText(isFork ? node.label ?? '' : '', LABEL_FONT);
+    const caption = label(isFork ? node.label ?? '' : '');
     const columns = boxes.map((b) => {
       const e: Extents = new Map(b.ext);
       grow(e, b.in, 10, Math.max(10, labelWidth(b.inArrow)));
@@ -693,8 +700,8 @@ class Builder {
       }
     });
     const barLanes = laneRange(ext);
-    if (label.w > 0) grow(ext, barLanes[1], 0, ext.get(barLanes[1])!.r + label.w + 6);
-    const labelRoom = label.w > 0 ? label.w + 6 : 0;
+    if (caption.w > 0) grow(ext, barLanes[1], 0, ext.get(barLanes[1])!.r + caption.w + 6);
+    const labelRoom = caption.w > 0 ? caption.w + 6 : 0;
     const hiddenIn = (b: Box): boolean => b.inArrow?.style === 'hidden';
     const multiStart = boxes.every(hiddenIn);
 
@@ -713,11 +720,12 @@ class Builder {
           const x2 = isFork
             ? ax(barLanes[1]) + ext.get(barLanes[1])!.r - labelRoom
             : Math.max(...xs, ax(lane));
+          const color = isFork ? lookOf('activity').barColor ?? BAR : lookOf('arrow').stroke ?? LINE;
           shapes.push({
             type: 'rect', x: x1, y: by, w: x2 - x1, h: barH, ...(isFork ? { rx: 2.5, ry: 2.5 } : {}),
-            style: { fill: isFork ? BAR : LINE, stroke: isFork ? BAR : LINE, strokeWidth: isFork ? 1 : 0 },
+            style: { fill: color, stroke: color, strokeWidth: isFork ? 1 : 0 },
           });
-          if (label.w > 0 && by > y) shapes.push(...label.draw(x2 + 5, by + barH / 2, 'start'));
+          if (caption.w > 0 && by > y) shapes.push(...caption.draw(x2 + 5, by + barH / 2, 'start'));
         };
         bar(y, ports.filter((p) => !hiddenIn(p.b)).map((p) => p.inX));
         const ends: Array<Point & { arrow?: ArrowNode | undefined }> = [];
@@ -756,8 +764,8 @@ class Builder {
     const lane = this.lane;
     const hex = hexagon(node.condition);
     const { box, back } = this.loopBody(node.body, node.backward);
-    const yes = richText(node.yesLabel, LABEL_FONT);
-    const no = richText(node.noLabel, LABEL_FONT);
+    const yes = label(node.yesLabel);
+    const no = label(node.noLabel);
     const bodyY = hex.h + Math.max(connectorHeight(box.inArrow), yes.h + 14);
     const bodyH = Math.max(box.h, back ? back.h + 12 : 0, box.empty ? 10 : 0);
     const backY = bodyY + bodyH + JOIN_ROW;
@@ -804,8 +812,8 @@ class Builder {
     const { box, back, breaks: breakCount } = this.loopBody(node.body, node.backward);
     const condLane = this.lane;
     const hex = hexagon(node.condition);
-    const yes = richText(node.yesLabel, LABEL_FONT);
-    const no = richText(node.noLabel, LABEL_FONT);
+    const yes = label(node.yesLabel);
+    const no = label(node.noLabel);
     const bodyY = entry.h + connectorHeight(box.inArrow);
     const bodyH = Math.max(box.h, back ? back.h - 10 : 0);
     const hexY = bodyY + bodyH + (box.empty ? 0 : connectorHeight(box.outArrow));
@@ -924,10 +932,12 @@ interface Hex {
 }
 
 function hexagon(condition: string): Hex {
-  const text = richText(condition, LABEL_FONT);
-  if (text.w === 0) {
+  const look = lookOf('activitydiamond');
+  const text = inFont(condition, look, LABEL_FONT);
+  const beside = setting('conditionStyle') === 'diamond';
+  if (text.w === 0 || beside) {
     const d = MERGE_R * 2;
-    return { w: d, h: d, draw: (cx, y) => [diamond(cx, y)] };
+    return { w: d, h: d, draw: (cx, y) => [diamond(cx, y), ...text.draw(cx + 6, y - text.h / 2 - 1, 'start')] };
   }
   const w = text.w + 24;
   const h = Math.max(24, text.h + 10);
@@ -940,7 +950,7 @@ function hexagon(condition: string): Hex {
         {
           type: 'polygon',
           points: [[l + 12, y], [r - 12, y], [r, y + h / 2], [r - 12, y + h], [l + 12, y + h], [l, y + h / 2]],
-          style: { fill: FILL, stroke: LINE, strokeWidth: 0.75 },
+          style: diamondStyle(),
         },
         ...text.draw(cx, y + h / 2, 'middle'),
       ];
@@ -948,12 +958,17 @@ function hexagon(condition: string): Hex {
   };
 }
 
+function diamondStyle(): Style {
+  const look = lookOf('activitydiamond');
+  return { fill: look.fill ?? FILL, stroke: look.stroke ?? LINE, strokeWidth: look.lineWidth ?? lookOf('activity').lineWidth ?? 0.75 };
+}
+
 function diamond(cx: number, y: number): Shape {
   const r = MERGE_R;
   return {
     type: 'polygon',
     points: [[cx, y], [cx + r, y + r], [cx, y + r * 2], [cx - r, y + r]],
-    style: { fill: FILL, stroke: LINE, strokeWidth: 0.75 },
+    style: diamondStyle(),
   };
 }
 
@@ -975,16 +990,28 @@ function mergeArrows(...arrows: Array<ArrowNode | undefined>): ArrowNode | undef
 }
 
 function connectorHeight(arrow: ArrowNode | undefined): number {
-  return arrow?.label ? Math.max(GAP, richText(arrow.label, LABEL_FONT).h + 18) : GAP;
+  return arrow?.label ? Math.max(GAP, label(arrow.label).h + 18) : GAP;
 }
 
 function labelWidth(arrow: ArrowNode | undefined): number {
-  return arrow?.label ? richText(arrow.label, LABEL_FONT).w + 8 : 0;
+  return arrow?.label ? label(arrow.label).w + 8 : 0;
 }
 
 function arrowLabel(x: number, cy: number, arrow: ArrowNode): Shape[] {
-  return richText(arrow.label, LABEL_FONT).draw(x + 5, cy, 'start');
+  return label(arrow.label).draw(x + 5, cy, 'start');
 }
+
+/** Text in the font of `look`. */
+function inFont(text: string, look: SkinProps, usual: number, bold = false): RichText {
+  const block = richText(text, sizeOf(look, usual), bold || /bold/.test(look.fontStyle ?? ''));
+  if (!look.text && !look.fontFamily && !look.fontStyle) return block;
+  return {
+    ...block, draw: (...at) => recolorText(block.draw(...at), look), drawCentered: (...at) => recolorText(block.drawCentered(...at), look),
+  };
+}
+
+/** What is written at arrows, `yes` and `no` included. */
+const label = (text: string): RichText => inFont(text, lookOf('arrow'), LABEL_FONT);
 
 /** Vertical connector with an elbow when the two ends are not aligned. */
 function connector(from: Point, to: Point, arrow: ArrowNode | undefined, head: boolean): Shape[] {
@@ -1007,8 +1034,9 @@ function polyline(
   if (arrow?.style === 'hidden') return [];
   const pts = raw.filter((p, i) => i === 0 || Math.hypot(p[0] - raw[i - 1]![0], p[1] - raw[i - 1]![1]) > 0.01);
   if (pts.length < 2) return [];
-  const color = arrow?.color ?? LINE;
-  const style: Style = { stroke: color, strokeWidth: arrow?.style === 'bold' ? 2 : 1 };
+  const look = lookOf('arrow');
+  const color = arrow?.color ?? look.stroke ?? LINE;
+  const style: Style = { stroke: color, strokeWidth: arrow?.style === 'bold' ? 2 : look.lineWidth ?? 1 };
   if (arrow?.style === 'dashed') style.strokeDasharray = '7,7';
   if (arrow?.style === 'dotted') style.strokeDasharray = '1,3';
   const shapes: Shape[] = pts.length === 2
@@ -1042,6 +1070,14 @@ function merge(
   }
   const shapes: Shape[] = [];
   const mid = y + MERGE_R;
+  if (!always && setting('conditionEndStyle') === 'hline') {
+    const xs = [cx, ...ends.map((e) => e.x)];
+    for (const e of ends) shapes.push(...connector(e, { x: e.x, y: mid }, e.arrow, true));
+    return [
+      ...shapes, ...polyline([[Math.min(...xs), mid], [Math.max(...xs), mid]], undefined, false),
+      ...polyline([[cx, mid], [cx, y + MERGE_R * 2]], undefined, false),
+    ];
+  }
   for (const e of ends) {
     if (Math.abs(e.x - cx) <= MERGE_R) {
       shapes.push(...connector(e, { x: cx, y }, e.arrow, true));
@@ -1077,13 +1113,14 @@ function backPath(
 // --- entry point -------------------------------------------------------------
 
 export function layoutActivity(ast: ActivityAst): Scene {
-  const lanes = ast.swimlanes ?? [];
+  // A lane of its own needs no borders.
+  const lanes = (ast.swimlanes?.length ?? 0) > 1 ? ast.swimlanes! : [];
   const minW = parseFloat(ast.styles?.element?.minimumwidth ?? '');
   const builder = new Builder(lanes, Number.isFinite(minW) && minW > 0 ? minW : 0);
   const body = builder.seq(ast.body);
 
-  const title = richText(ast.title, TITLE_FONT, true);
-  const headers = lanes.map((l) => richText(l.name, 14));
+  const laneLook = lookOf('swimlane');
+  const headers = lanes.map((l) => inFont(l.name, laneLook, 14));
   const headerH = lanes.length > 0 ? Math.max(...headers.map((x) => x.h)) + 12 : 0;
   const count = Math.max(1, lanes.length);
 
@@ -1098,9 +1135,8 @@ export function layoutActivity(ast: ActivityAst): Scene {
     edges.push(edges[i]! + w);
   }
   const contentRight = edges[count]!;
-  const shiftX = Math.max(0, (title.w - (contentRight - PAGE_PAD)) / 2);
-  const width = contentRight + PAGE_PAD + shiftX * 2;
-  const top = PAGE_PAD + (title.h > 0 ? title.h + 10 : 0);
+  const width = contentRight + PAGE_PAD;
+  const top = PAGE_PAD;
   const bodyY = top + headerH;
   const bottom = bodyY + body.h + (lanes.length > 0 ? 12 : 0);
 
@@ -1108,25 +1144,26 @@ export function layoutActivity(ast: ActivityAst): Scene {
   lanes.forEach((lane, i) => {
     if (!lane.color) return;
     shapes.push({
-      type: 'rect', x: edges[i]! + shiftX, y: top, w: edges[i + 1]! - edges[i]!, h: bottom - top,
+      type: 'rect', x: edges[i]!, y: top, w: edges[i + 1]! - edges[i]!, h: bottom - top,
       style: { fill: lane.color, stroke: 'none', strokeWidth: 0 },
     });
   });
   if (lanes.length > 0) {
     for (const x of edges) {
       shapes.push({
-        type: 'line', x1: x + shiftX, y1: top, x2: x + shiftX, y2: bottom,
-        style: { stroke: '#000', strokeWidth: 1.5 },
+        type: 'line', x1: x, y1: top, x2: x, y2: bottom,
+        style: { stroke: laneLook.stroke ?? '#000', strokeWidth: laneLook.lineWidth ?? 1.5 },
       });
     }
     headers.forEach((text, i) => {
-      shapes.push(...text.draw((edges[i]! + edges[i + 1]!) / 2 + shiftX, top + headerH / 2 - 2, 'middle'));
+      shapes.push(...text.draw((edges[i]! + edges[i + 1]!) / 2, top + headerH / 2 - 2, 'middle'));
     });
   }
-  shapes.push(...title.draw(width / 2, PAGE_PAD + title.h / 2, 'middle'));
-  shapes.push(...body.draw((l) => axes[l]! + shiftX, bodyY));
+  shapes.push(...body.draw((l) => axes[l]!, bodyY));
   shapes.push(...builder.gotoLines());
 
   const size = fitCanvas(shapes, width, bottom + PAGE_PAD, PAGE_PAD);
-  return decoratePage({ ...size, background: '#fff', children: shapes }, ast.page);
+  const ground = setting('backgroundColor');
+  return decoratePage({ ...size, background: ground ? cssColor(ground) : '#fff', children: shapes },
+    { ...ast.page, ...(ast.title ? { title: { text: ast.title } } : {}) });
 }

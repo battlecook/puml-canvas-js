@@ -2,6 +2,8 @@ import type { Participant } from '../../ast/sequence.js';
 import { linked } from '../common/links.js';
 import { resolveSkin, type Skin } from '../../parser/common/skin.js';
 import type { Shape, Style } from '../../scene/types.js';
+import { cssColor } from '../../parser/common/source.js';
+import { amount, setting, sizeOf } from '../common/looks.js';
 import { recolorText, richText, type RichText } from '../common/text.js';
 import { symbol, symbolHeight } from '../container/elements.js';
 
@@ -49,7 +51,7 @@ export function buildHead(p: Participant, skin: Skin, opts: HeadOptions): Head {
 function build(p: Participant, skin: Skin, opts: HeadOptions): Head {
   const names = p.stereotype?.label ? p.stereotype.label.replace(/[«»]/g, '').split('\n') : [];
   const look = { ...resolveSkin(skin, 'participant', names), ...resolveSkin(skin, p.shape, names) };
-  const size = look.fontSize ?? FONT;
+  const size = sizeOf(look, FONT);
   const line = { stroke: look.stroke ?? STROKE, strokeWidth: look.lineWidth ?? 0.5 };
   const dash = look.dash ?? (look.lineStyle === 'dashed' ? '7,7' : look.lineStyle === 'dotted' ? '1,3' : undefined);
   const style: Style = { fill: p.color ?? look.fill ?? FILL, ...line, ...(dash ? { strokeDasharray: dash } : {}) };
@@ -57,9 +59,16 @@ function build(p: Participant, skin: Skin, opts: HeadOptions): Head {
   const paint = (shapes: Shape[]): Shape[] => recolorText(shapes, look);
 
   const stereo = p.stereotype?.label
-    ? richText(opts.guillemets ? `<i>«${p.stereotype.label}»` : `<i>~<~< ${p.stereotype.label} >>`, size) : undefined;
+    ? richText(opts.guillemets ? `<i>«${p.stereotype.label}»` : `<i>~<~< ${p.stereotype.label} >>`, look.stereoSize ?? amount('stereotypeFontSize') ?? size) : undefined;
   const name = richText(opts.underline ? `<u>${p.label}` : p.label, size, /bold/.test(look.fontStyle ?? ''));
-  const text = stackText(!stereo ? [name] : opts.stereotypeBelow ? [name, stereo] : [stereo, name]);
+  const usual = setting('stereotypeFontColor');
+  const stereoColor = look.stereoColor ?? (usual && cssColor(usual));
+  const own = stereo && {
+    ...stereo, drawCentered: (x: number, y: number): Shape[] => recolorText(stereo.drawCentered(x, y), {
+      ...(stereoColor && stereoColor !== 'none' ? { text: stereoColor } : {}), ...(look.stereoFamily ? { fontFamily: look.stereoFamily } : {}),
+    }),
+  };
+  const text = stackText(!own ? [name] : opts.stereotypeBelow ? [name, own] : [own, name]);
 
   if (['actor', 'boundary', 'control', 'entity', 'database'].includes(p.shape)) {
     const figure = p.shape === 'database' ? undefined : {

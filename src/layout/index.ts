@@ -22,11 +22,17 @@ import { applyPalette } from '../theme/index.js';
 import { translateShapes } from './common/shapes.js';
 import { withLinkStyle } from './common/links.js';
 import { withSprites } from './common/art.js';
+import { finish } from './common/finish.js';
+import { withSkin } from './common/looks.js';
+import { sketch } from './common/sketch.js';
 
 export function layout(ast: DiagramAst): Scene {
-  let scene = withLinkStyle(ast.linkStyle, () => withSprites(drawEmbedded(ast.sprites), () => layoutDiagram(ast)));
+  let scene = withLinkStyle(ast.linkStyle, () => withSprites(drawEmbedded(ast.sprites), () =>
+    withSkin(ast.look, () => layoutDiagram(ast))));
   // Graphs in DOT have their own colours.
   if (ast.theme && ast.kind !== 'dot') scene = applyPalette(scene, ast.theme, ast.kind, 'title' in ast ? ast.title : '');
+  if (ast.look) scene = finish(scene, ast.look);
+  if (ast.sketched) scene = sketch(scene);
   const scale = scaleOf(scene, (ast as DiagramExtras).scale);
   return scale === 1 ? scene : { ...scene, scale };
 }

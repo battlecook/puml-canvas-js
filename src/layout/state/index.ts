@@ -9,10 +9,11 @@ import { PAGE_PAD, layoutLevel } from '../common/levels.js';
 import { noteMargins, placeNotes } from '../common/notes.js';
 import { decoratePage } from '../common/page.js';
 import { linked } from '../common/links.js';
+import { edgeLook } from '../common/looks.js';
 import { snapToBorder } from '../common/ports.js';
 import { fitCanvas, type Rect } from '../common/shapes.js';
 import { expandTextShapes, richText } from '../common/text.js';
-import type { BoxSize, EdgeStyle } from '../common/types.js';
+import type { BoxSize } from '../common/types.js';
 import { buildStateBox, compositeFrame, isEntry, isExit, type StateBox } from './box.js';
 
 const EMPTY: Scene = {
@@ -29,10 +30,7 @@ const regionId = (state: string, index: number): string => `${state}::region${in
 export function layoutState(ast: StateAst): Scene {
   if (ast.states.length === 0) return EMPTY;
   const direction = ast.direction ?? 'TB';
-  const style: EdgeStyle = {
-    color: ast.arrowColor ?? '#181818', fontFamily: 'sans-serif', labelFontSize: 13, labelBeside: true,
-    ...(ast.arrowColor ? { markerColor: ast.arrowColor } : {}),
-  };
+  const style = edgeLook(ast.arrowColor);
   const boxOptions = { hideEmptyDescription: ast.hideEmptyDescription ?? false, direction };
 
   // Composite states become clusters, their concurrent regions clusters inside.
@@ -80,7 +78,7 @@ export function layoutState(ast: StateAst): Scene {
   const margins = noteMargins(notes);
   for (const r of loops) {
     const m = margins.get(r.source) ?? { left: 0, right: 0, height: 0 };
-    margins.set(r.source, { ...m, right: m.right + SELF_LOOP_OUT + 8 + richText(r.label, 13).w });
+    margins.set(r.source, { ...m, right: m.right + SELF_LOOP_OUT + 8 + richText(r.label, style.labelFontSize).w });
   }
 
   const level = layoutClusters({

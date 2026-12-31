@@ -1,14 +1,13 @@
-import type { HorizontalSide, LegendLook, PageElements } from '../../parser/common/page.js';
+import type { HorizontalSide, PageElements } from '../../parser/common/page.js';
+import { cssColor } from '../../parser/common/source.js';
 import type { Scene, Shape } from '../../scene/types.js';
 import { creoleBlock } from './block.js';
+import { lookOf, setting } from './looks.js';
 import { translateShapes } from './shapes.js';
-import { richText } from './text.js';
+import { recolorText, richText } from './text.js';
 
 const GAP = 10;
 const PAD = 10;
-
-const recolor = (shapes: Shape[], color: string): Shape[] => shapes.map((s) =>
-  (s.type === 'text' && (!s.font?.color || /^#0{3,6}$/.test(s.font.color)) ? { ...s, font: { ...s.font, color } } : s));
 
 /** `mainframe`: a border with the label in a tab at the top left. */
 function frame(scene: Scene, text: string): Scene {
@@ -34,39 +33,57 @@ function frame(scene: Scene, text: string): Scene {
 /** Stack title, header, legend, caption and footer around a finished scene. */
 export function decoratePage(scene: Scene, page: PageElements | undefined): Scene {
   if (!page || Object.keys(page).length === 0) return scene;
+  const ground = setting('backgroundColor');
+  // A theme has a colour of its own for the legend.
+  const sheet = ground && !setting('theme') ? cssColor(ground) : undefined;
   type Band = { w: number; h: number; align: HorizontalSide; draw(cx: number, cy: number): Shape[] };
   const band = (
-    item: { text: string; align?: HorizontalSide } | undefined, size: number, align: HorizontalSide,
-    opts: { bold?: boolean; color?: string; boxed?: boolean; look?: LegendLook | undefined } = {},
+    kind: 'title' | 'header' | 'footer' | 'caption' | 'legend', usual: number, align: HorizontalSide, bold = false,
   ): Band[] => {
+    const item = page[kind];
     if (!item?.text) return [];
+    const look = lookOf(kind);
+    const legend = kind === 'legend';
+    // Text around the diagram keeps its size when the default is another one.
+    const size = look.fontSize ?? usual;
     // Tables, lists and rules in a legend.
-    const block = opts.boxed && /^\s*(?:(?:<#[^>|]*>)?\|.*\||[*#]+\s+\S.*|-{4,}|={4,})\s*$/m.test(item.text) ? creoleBlock(item.text, { size, ...(opts.look?.text ? { color: opts.look.text } : {}) }) : undefined;
-    const t = block ?? richText(item.text, size, opts.bold);
-    const pad = opts.boxed ? 7 : 0;
+    const block = legend && /^\s*(?:(?:<#[^>|]*>)?\|.*\||[*#]+\s+\S.*|-{4,}|={4,})\s*$/m.test(item.text)
+      ? creoleBlock(item.text, { size, ...(look.text ? { color: look.text } : {}) }) : undefined;
+    const t = block ?? richText(item.text, size, bold && !/plain|normal/.test(look.fontStyle ?? ''));
+    const boxed = legend || look.fill !== undefined || look.stroke !== undefined;
+    const pad = legend ? 7 : boxed ? 5 : 0;
     const [w, h] = [t.w + pad * 2, t.h + pad * 2];
+    const round = look.round !== undefined ? look.round / 2 : legend ? 7.5 : 0;
+    const color = look.text ?? (/^(?:header|footer)$/.test(kind) ? setting('defaultFontColor') ?? '#888888' : undefined);
+    const dress = (shapes: Shape[]): Shape[] => recolorText(shapes, {
+      ...(color && !(block && look.text) ? { text: color } : {}),
+      ...(look.fontFamily ? { fontFamily: look.fontFamily } : {}), ...(look.fontStyle ? { fontStyle: look.fontStyle } : {}),
+    });
     return [{
       w, h, align: item.align ?? align,
       draw: (cx, cy) => [
-        ...(opts.boxed ? [{
-          type: 'rect', x: cx - w / 2, y: cy - h / 2, w, h, rx: 7.5, ry: 7.5,
-          style: { fill: opts.look?.fill ?? '#DDDDDD', stroke: opts.look?.stroke ?? '#000', strokeWidth: 1 },
+        ...(boxed ? [{
+          type: 'rect', x: cx - w / 2, y: cy - h / 2, w, h, ...(round ? { rx: round, ry: round } : {}),
+          style: {
+            fill: look.fill ?? (legend ? sheet ?? '#DDDDDD' : 'none'), stroke: look.stroke ?? (legend ? '#000' : 'none'),
+            strokeWidth: look.lineWidth ?? 1, shadow: false,
+          },
         } satisfies Shape] : []),
-        ...(block && opts.look?.text ? (shapes: Shape[]): Shape[] => shapes : (shapes: Shape[]): Shape[] => recolor(shapes, opts.color ?? opts.look?.text ?? '#000'))('drawCentered' in t ? (opts.boxed ? t.draw(cx, cy, 'middle') : t.drawCentered(cx, cy))
+        ...dress('drawCentered' in t ? (legend ? t.draw(cx, cy, 'middle') : t.drawCentered(cx, cy))
           : t.draw(cx - t.w / 2, cy - t.h / 2)),
       ],
     }];
   };
-  const legend = band(page.legend, 14, 'center', { boxed: true, look: page.legend?.look });
+  const legend = band('legend', 14, 'center');
   const above = [
-    ...band(page.header, 10, 'right', { color: '#888888' }),
-    ...band(page.title, 14, 'center', { bold: true }),
+    ...band('header', 10, 'right'),
+    ...band('title', 14, 'center', true),
     ...(page.legend?.top ? legend : []),
   ];
   const below = [
     ...(page.legend?.top ? [] : legend),
-    ...band(page.caption, 14, 'center'),
-    ...band(page.footer, 10, 'center', { color: '#888888' }),
+    ...band('caption', 14, 'center'),
+    ...band('footer', 10, 'center'),
   ];
   const width = Math.max(scene.width, ...[...above, ...below].map((b) => b.w + PAD * 2));
   const shapes: Shape[] = [];

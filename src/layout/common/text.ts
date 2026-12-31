@@ -1,4 +1,5 @@
 import type { Shape } from '../../scene/types.js';
+import { amount, fontStack } from './looks.js';
 import { TABLE, creoleBlock, wrap, type CreoleBlock } from './block.js';
 import { drawLabelSpans, measureSpansWidth, parseLabelMarkup, type LabelSpan } from '../sequence/markup.js';
 
@@ -25,6 +26,17 @@ export const splitLinks = (text: string): string => text.replace(
 
 /** Multi-line text with inline markup. Empty text measures 0 × 0. */
 export function richText(text: string, size: number, bold = false, maxWidth = 0): RichText {
+  const block = measured(text, size, bold, maxWidth);
+  const pad = text ? amount('padding') : undefined;
+  if (!pad) return block;
+  // `skinparam padding` keeps other things away from every text.
+  return {
+    w: block.w + pad * 2, h: block.h + pad * 2, drawCentered: block.drawCentered,
+    draw: (x, cy, anchor) => block.draw(anchor === 'start' ? x + pad : anchor === 'end' ? x - pad : x, cy, anchor),
+  };
+}
+
+function measured(text: string, size: number, bold: boolean, maxWidth: number): RichText {
   if (!text) return { w: 0, h: 0, draw: () => [], drawCentered: () => [] };
   const lines = splitLinks(text)
     .replace(/\\t/g, '    ')
@@ -90,7 +102,7 @@ export function recolorText(
     const font = { ...s.font };
     if (look.text && (!font.color || /^#0{3,6}$/.test(font.color))) font.color = look.text;
     if (look.fontFamily && (!font.family || font.family === 'sans-serif')) {
-      font.family = `${/\s/.test(look.fontFamily) ? `"${look.fontFamily}"` : look.fontFamily}, sans-serif`;
+      font.family = fontStack(look.fontFamily);
     }
     if (/bold/.test(look.fontStyle ?? '')) font.weight = 'bold';
     if (/italic/.test(look.fontStyle ?? '')) font.style = 'italic';

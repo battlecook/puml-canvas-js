@@ -30,7 +30,7 @@ import { OPEN_ICONIC } from '../icons/open-iconic.js';
 import { extractEmbedded } from './common/embedded.js';
 import { extractLinks } from './common/links.js';
 import { extractPage } from './common/page.js';
-import { readSkin, resolveSkin } from './common/skin.js';
+import { readSkin } from './common/skin.js';
 import { extractSprites } from './common/sprites.js';
 import { isTheme, themeSkinparams } from '../theme/index.js';
 import type { Sprite } from '../scene/sprite.js';
@@ -52,28 +52,26 @@ export function parsePreprocessed(source: string): DiagramAst {
     sprites[name] = { w: 0, h: 0, diagram: parsePreprocessed(diagram) };
   }
   let theme: string | undefined;
-  const plain = text.replace(/^[ \t]*!theme[ \t]+(\S+).*$/gim, (_, name: string) => {
+  let sketched = false;
+  const plain = text.replace(/^[ \t]*!option[ \t]+handwritten[ \t]+true[ \t]*$/gim, () => {
+    sketched = true;
+    return '';
+  }).replace(/^[ \t]*!theme[ \t]+(\S+).*$/gim, (_, name: string) => {
     if (isTheme(name)) theme = name.toLowerCase() === '_none_' ? undefined : name.toLowerCase();
     return '';
   });
   const links = extractLinks(plain);
-  const ast = links.restore(parseDiagram(links.source, sprites, theme ? themeSkinparams(theme) : '', links.plain));
-  dressLegend(ast, plain);
+  const themed = theme ? themeSkinparams(theme) : '';
+  const ast = links.restore(parseDiagram(links.source, sprites, themed, links.plain));
+  if (/^\s*skinparam\b|<style>/im.test(plain) || themed) ast.look = readSkin(`${themed}\n${plain}`);
+  if (theme) ast.look!.globals.set('theme', theme);
+  if (sketched) ast.sketched = true;
   if (theme) ast.theme = theme;
   const scale = readScale(plain);
   // `scale` means something else in a timing diagram.
   if (scale && !(ast.kind === 'timing' && ast.scale)) (ast as DiagramExtras).scale = scale;
   if (Object.keys(sprites).length > 0) ast.sprites = sprites;
   return ast;
-}
-
-/** The colours of `skinparam legend…`, whatever kind of diagram it is. */
-function dressLegend(ast: DiagramAst, source: string): void {
-  const legend = 'page' in ast ? ast.page?.legend : undefined;
-  if (!legend || !/^\s*skinparam\s*legend/im.test(source)) return;
-  const skin = readSkin(source);
-  const { fill, stroke, text } = resolveSkin(skin, 'legend', []);
-  legend.look = { ...(fill ? { fill } : {}), ...(stroke ? { stroke } : {}), ...(text ? { text } : {}) };
 }
 
 function readScale(source: string): DiagramExtras['scale'] {

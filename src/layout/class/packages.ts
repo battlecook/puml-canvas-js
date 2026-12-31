@@ -1,32 +1,52 @@
 import type { ClassPackage } from '../../ast/class.js';
 import type { Shape, Style } from '../../scene/types.js';
 import type { ClusterFrame } from '../common/clusters.js';
-import { richText } from '../common/text.js';
+import type { SkinProps } from '../../parser/common/skin.js';
+import { lookOf, radiusOf, setting, sizeOf } from '../common/looks.js';
+import { roundedPolygon } from '../common/shapes.js';
+import { recolorText, richText, type RichText } from '../common/text.js';
 import type { BoxSize, Position } from '../common/types.js';
 
-function headerHeight(pkg: ClassPackage): number {
-  return Math.max(16, richText(pkg.name, 13, true).h) + 8;
-}
+/** `skinparam packageStyle`; whatever has no shape of its own is a folder. */
+const STYLES = new Set(['rectangle', 'cloud', 'node', 'database', 'frame']);
 
-export function packageFrame(pkg: ClassPackage): ClusterFrame {
+interface Title { text: RichText; look: SkinProps }
+
+function titleOf(pkg: ClassPackage): Title {
+  const look = lookOf('package');
+  const text = richText(pkg.name, sizeOf(look, 13), !/plain|normal/.test(look.fontStyle ?? ''));
   return {
-    minWidth: richText(pkg.name, 13, true).w + 24,
-    header: headerHeight(pkg),
-    draw: (pos, size) => drawFrame(pkg, pos, size),
+    look,
+    text: {
+      ...text, draw: (...at) => recolorText(text.draw(...at), look), drawCentered: (...at) => recolorText(text.drawCentered(...at), look),
+    },
   };
 }
 
-function drawFrame(pkg: ClassPackage, pos: Position, size: BoxSize): Shape[] {
+const headerHeight = (title: Title): number => Math.max(16, title.text.h) + 8;
+
+export function packageFrame(pkg: ClassPackage): ClusterFrame {
+  const title = titleOf(pkg);
+  return {
+    minWidth: title.text.w + 24,
+    header: headerHeight(title),
+    draw: (pos, size) => drawFrame(pkg, title, pos, size),
+  };
+}
+
+function drawFrame(pkg: ClassPackage, { text: title, look }: Title, pos: Position, size: BoxSize): Shape[] {
   const { x, y } = pos;
   const { w, h } = size;
-  const style: Style = { fill: pkg.color ?? 'none', stroke: '#000', strokeWidth: 1.5 };
-  const line: Style = { fill: 'none', stroke: '#000', strokeWidth: 1.5 };
-  const title = richText(pkg.name, 13, true);
-  const head = headerHeight(pkg);
+  const line: Style = { fill: 'none', stroke: look.stroke ?? '#000', strokeWidth: look.lineWidth ?? 1.5 };
+  const style: Style = { ...line, fill: pkg.color ?? look.fill ?? 'none' };
+  const round = radiusOf(look, 0);
+  const corners = round > 0 ? { rx: round, ry: round } : {};
+  const head = headerHeight({ text: title, look });
   const centered = title.draw(x + w / 2, y + head / 2 + 3, 'middle');
-  switch (pkg.style) {
+  const usual = setting('packageStyle') ?? '';
+  switch (pkg.style ?? (usual === 'rect' ? 'rectangle' : STYLES.has(usual) ? usual : undefined)) {
     case 'rectangle':
-      return [{ type: 'rect', x, y, w, h, style }, ...centered];
+      return [{ type: 'rect', x, y, w, h, ...corners, style }, ...centered];
     case 'cloud':
       return [{ type: 'rect', x, y, w, h, rx: 22, ry: 22, style }, ...centered];
     case 'node': {
@@ -65,13 +85,22 @@ function drawFrame(pkg: ClassPackage, pos: Position, size: BoxSize): Shape[] {
     case 'frame': {
       const r = x + title.w + 14;
       return [
-        { type: 'rect', x, y, w, h, style },
+        { type: 'rect', x, y, w, h, ...corners, style },
         { type: 'polyline', points: [[x, y + head], [r - 8, y + head], [r, y + head - 8], [r, y]], style: line },
         ...title.draw(x + 6, y + head / 2, 'start'),
       ];
     }
     default: {
       const tab = Math.min(w, title.w + 14);
+      if (round > 0) {
+        const outline: Array<[number, number]> = [
+          [x, y], [x + tab, y], [x + tab + 7, y + head], [x + w, y + head], [x + w, y + h], [x, y + h]];
+        return [
+          roundedPolygon(outline, outline.filter((_, i) => i !== 2), round, style),
+          { type: 'line', x1: x, y1: y + head, x2: x + tab + 7, y2: y + head, style: line },
+          ...title.draw(x + 6, y + head / 2, 'start'),
+        ];
+      }
       return [
         { type: 'polygon', points: [[x, y], [x + tab, y], [x + tab + 7, y + head], [x, y + head]], style },
         { type: 'rect', x, y: y + head, w, h: h - head, style },

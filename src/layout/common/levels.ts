@@ -9,6 +9,7 @@ import {
   type DrawableEdge,
 } from '../class/sugiyama.js';
 import { withoutLinks } from './links.js';
+import { amount } from './looks.js';
 import { measureText } from '../sequence/measure.js';
 import { alignLayers } from './coordinates.js';
 import { withRows, type Ports } from './rows.js';
@@ -29,7 +30,9 @@ export function layoutLevel(
   ids: string[], sizes: Map<string, BoxSize>, rels: ClassRelationship[], direction: 'TB' | 'LR',
   hints: LevelHints = {},
 ): LevelResult {
-  const { outward = new Set<string>(), attach, looseInOneRow = false, gaps = GAPS } = hints;
+  const { outward = new Set<string>(), attach, looseInOneRow = false } = hints;
+  const usual = hints.gaps ?? GAPS;
+  const gaps = { node: amount('nodesep') ?? usual.node, rank: amount('ranksep') ?? usual.rank };
   const linked = new Set(rels.flatMap((r) => [r.source, r.target]));
   const joined = ids.filter((id) => linked.has(id));
   const loose = ids.filter((id) => !linked.has(id) && !outward.has(id));

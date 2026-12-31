@@ -790,7 +790,8 @@ describe('use case layout', () => {
     // (2) The un-stereotyped `Start` ellipse picks up the default nested
     // `BackgroundColor` (DarkSeaGreen).
     const ellipses = scene.children.filter(
-      (s): s is typeof s & { style?: { fill?: string } } => s.type === 'ellipse',
+      // Drawn by hand, an ellipse is a path.
+      (s): s is typeof s & { style?: { fill?: string } } => s.type === 'path',
     );
     const darkFill = ellipses.find((e) => e.style?.fill === DARK_SEA_GREEN);
     expect(darkFill).toBeTruthy();

@@ -1,7 +1,8 @@
 import type { ActionNode } from '../../ast/activity.js';
 import type { Shape, Style } from '../../scene/types.js';
 import { linked } from '../common/links.js';
-import { richText } from '../common/text.js';
+import { lookOf, radiusOf, setting, sizeOf } from '../common/looks.js';
+import { recolorText, richText } from '../common/text.js';
 
 const PAD_X = 11;
 const PAD_Y = 9;
@@ -16,9 +17,19 @@ export function actionShape(node: ActionNode, minW: number, fill: string, line: 
 interface ActionShape { w: number; h: number; draw(cx: number, y: number): Shape[] }
 
 function build(node: ActionNode, minW: number, fill: string, line: string): ActionShape {
-  const text = richText(node.text || ' ', 12);
+  const look = lookOf('activity');
+  const block = richText(node.text || ' ', sizeOf(look, 12), /bold/.test(look.fontStyle ?? ''));
+  const centered = setting('defaultTextAlignment') === 'center';
+  const text = {
+    ...block,
+    draw: (x: number, cy: number, anchor: 'start' | 'middle' | 'end'): Shape[] =>
+      recolorText(centered && anchor === 'middle' ? block.drawCentered(x, cy) : block.draw(x, cy, anchor), look),
+  };
+  const round = radiusOf(look, 12);
+  line = look.stroke ?? line;
+  const strokeWidth = look.lineWidth ?? 0.75;
   const h = text.h + PAD_Y * 2;
-  const style: Style = { fill: node.color ?? fill, stroke: line, strokeWidth: 0.75 };
+  const style: Style = { fill: node.color ?? look.fill ?? fill, stroke: line, strokeWidth };
   const kind = node.shape ?? '';
 
   // Extra width on each side for shapes whose outline cuts into the box.
@@ -80,7 +91,7 @@ function build(node: ActionNode, minW: number, fill: string, line: string): Acti
           shapes.push(poly([[l + NOTCH, y], [r, y], [r - NOTCH, b], [l, b]]));
           break;
         case 'continuous': {
-          const open: Style = { stroke: line, strokeWidth: 0.75, fill: 'none' };
+          const open: Style = { stroke: line, strokeWidth, fill: 'none' };
           if (node.color) {
             shapes.push({
               type: 'polygon',
@@ -100,11 +111,11 @@ function build(node: ActionNode, minW: number, fill: string, line: string): Acti
         case 'procedure':
           shapes.push({ type: 'rect', x: l, y, w, h, style });
           for (const x of [l + 6, r - 6]) {
-            shapes.push({ type: 'line', x1: x, y1: y, x2: x, y2: b, style: { stroke: line, strokeWidth: 0.75 } });
+            shapes.push({ type: 'line', x1: x, y1: y, x2: x, y2: b, style: { stroke: line, strokeWidth } });
           }
           break;
         default:
-          shapes.push({ type: 'rect', x: l, y, w, h, rx: 12, ry: 12, style });
+          shapes.push({ type: 'rect', x: l, y, w, h, rx: round, ry: round, style });
       }
       shapes.push(...text.draw(cx + (left - right) / 2, m, 'middle'));
       return shapes;

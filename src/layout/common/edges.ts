@@ -1,7 +1,9 @@
+import type { EndMarker } from '../../ast/class.js';
 import type { Shape, Style } from '../../scene/types.js';
 import { around } from './route.js';
 import type { Rect } from './shapes.js';
 import { withoutLinks } from './links.js';
+import { setting } from './looks.js';
 import { richText } from './text.js';
 import { measureText } from '../sequence/measure.js';
 import { drawMarker, markerLength, shortenPolyline, type Vec } from '../class/markers.js';
@@ -98,15 +100,20 @@ export function drawLayeredEdge(
   // two edges of the same node pair become visually distinct curves. Because
   // `computeLateralOffsets` assigns the bidirectional pair opposite-signed
   // offsets, the two curves bow to opposite sides.
-  const bowed = lateralOffset !== 0;
-  const start = rawStart;
-  const end = rawEnd;
+  const lines = setting('linetype');
+  const route = lines === 'ortho' ? orthogonal(
+    { ...sPos, ...sSize }, { ...tPos, ...tSize }, wpVec,
+    [!params.ellipses?.has(fromId) && !params.diamonds?.has(fromId), !params.ellipses?.has(toId) && !params.diamonds?.has(toId)],
+    lateralOffset) : [];
+  const bowed = lateralOffset !== 0 && route.length === 0;
+  const start = route[0] ?? rawStart;
+  const end = route[route.length - 1] ?? rawEnd;
   const qualifiers = [
     drawQualifier(fromId === rel.source ? rel.sourceQualifier : rel.targetQualifier, start, sPos, sSize, style),
     drawQualifier(fromId === rel.source ? rel.targetQualifier : rel.sourceQualifier, end, tPos, tSize, style),
   ].flat();
 
-  const original: Vec[] = bowed
+  const original: Vec[] = route.length > 0 ? route : bowed
     ? separatedSplinePoints([start, ...wpVec, end], lateralOffset)
     : [start, ...wpVec, end];
 
@@ -122,7 +129,7 @@ export function drawLayeredEdge(
   // structural `rel.style` classification.
   const strokeColor = rel.lineColor ?? style.color;
   const markerColor = rel.lineColor ?? style.markerColor;
-  const lineStyle: Style = resolveLineStyle(rel, strokeColor);
+  const lineStyle: Style = resolveLineStyle(rel, strokeColor, style);
 
   // Bezier rendering kicks in when EITHER:
   //   * the engine flagged this edge for smoothing AND there's at least one
@@ -134,7 +141,7 @@ export function drawLayeredEdge(
   // straight `<line>`. We use the *shortened* polyline as the Bezier's control
   // hull so the marker (which sits ahead of the shortened endpoint) lines up
   // with the curve's tip without overshooting the node rect.
-  const useBezier = (curve === 'bezier' || bowed) && shortened.length >= 3;
+  const useBezier = route.length === 0 && ((curve === 'bezier' && lines !== 'polyline') || bowed) && shortened.length >= 3;
 
   const shapes: Shape[] = [
     useBezier ? makeBezierPath(shortened, lineStyle) : makeLine(shortened, lineStyle),
@@ -156,9 +163,9 @@ export function drawLayeredEdge(
   const endTangentRef = useBezier
     ? bezierTangentAtEnd(original)
     : { x: original[original.length - 2]!.x, y: original[original.length - 2]!.y };
-  const startMarkerShape = drawMarker(startMarker, original[0]!, startTangentRef, markerColor);
+  const startMarkerShape = marker(startMarker, original[0]!, startTangentRef, markerColor, style);
   if (startMarkerShape) shapes.push(startMarkerShape);
-  const endMarkerShape = drawMarker(endMarker, original[original.length - 1]!, endTangentRef, markerColor);
+  const endMarkerShape = marker(endMarker, original[original.length - 1]!, endTangentRef, markerColor, style);
   if (endMarkerShape) shapes.push(endMarkerShape);
 
   const pointsArr: Array<[number, number]> = original.map((v) => [v.x, v.y]);
@@ -267,17 +274,17 @@ export function drawMemberEdge(
   const c2 = { x: end.x + into * bulge, y: end.y };
   const color = rel.lineColor ?? style.markerColor;
   const mid = { x: (start.x + 3 * c1.x + 3 * c2.x + end.x) / 8, y: (start.y + end.y) / 2 };
-  const markers = [drawMarker(rel.sourceMarker, start, c1, color), drawMarker(rel.targetMarker, end, c2, color)];
+  const markers = [marker(rel.sourceMarker, start, c1, color, style), marker(rel.targetMarker, end, c2, color, style)];
   return [
     {
       type: 'path',
       d: `M ${fmt(a!.x)} ${fmt(a!.y)} C ${fmt(c1.x)} ${fmt(c1.y)}, ${fmt(c2.x)} ${fmt(c2.y)}, ${fmt(b!.x)} ${fmt(b!.y)}`,
-      style: resolveLineStyle(rel, rel.lineColor ?? style.color),
+      style: resolveLineStyle(rel, rel.lineColor ?? style.color, style),
     },
     ...markers.filter((m): m is Shape => m !== null),
     ...(rel.label ? [{
       type: 'text', x: mid.x + 5, y: mid.y - (out === into ? 0 : 10), text: rel.label, anchor: 'start', baseline: 'middle',
-      font: { family: style.fontFamily, size: style.labelFontSize, color: rel.textColor ?? '#000' },
+      font: { family: style.fontFamily, size: style.labelFontSize, color: rel.textColor ?? style.labelColor ?? '#000' },
     } satisfies Shape] : []),
   ];
 }
@@ -309,13 +316,13 @@ export function drawLayeredSelfLoop(
 
   const strokeColor = rel.lineColor ?? style.color;
   const markerColor = rel.lineColor ?? style.markerColor;
-  const lineStyle: Style = resolveLineStyle(rel, strokeColor);
+  const lineStyle: Style = resolveLineStyle(rel, strokeColor, style);
 
   const shapes: Shape[] = [makeLine(shortened, lineStyle)];
 
-  const startMarkerShape = drawMarker(rel.sourceMarker, original[0]!, original[1]!, markerColor);
+  const startMarkerShape = marker(rel.sourceMarker, original[0]!, original[1]!, markerColor, style);
   if (startMarkerShape) shapes.push(startMarkerShape);
-  const endMarkerShape = drawMarker(rel.targetMarker, original[3]!, original[2]!, markerColor);
+  const endMarkerShape = marker(rel.targetMarker, original[3]!, original[2]!, markerColor, style);
   if (endMarkerShape) shapes.push(endMarkerShape);
 
   if (rel.label) {
@@ -326,7 +333,7 @@ export function drawLayeredSelfLoop(
       text: rel.label,
       anchor: 'start',
       baseline: 'middle',
-      font: { family: style.fontFamily, size: style.labelFontSize, color: rel.textColor ?? '#000' },
+      font: { family: style.fontFamily, size: style.labelFontSize, color: rel.textColor ?? style.labelColor ?? '#000' },
     });
   }
   return shapes;
@@ -345,9 +352,52 @@ export function drawLayeredSelfLoop(
  * (`'dashed'` ↔ long-dash, anything else ↔ solid) so existing diagrams render
  * identically.
  */
-function resolveLineStyle(rel: EdgeAttrs, stroke: string): Style {
+function resolveLineStyle(rel: EdgeAttrs, stroke: string, common: EdgeStyle): Style {
   const style = baseLineStyle(rel, stroke);
-  return rel.lineWidth ? { ...style, strokeWidth: rel.lineWidth } : style;
+  const width = rel.lineWidth ?? (rel.lineStyle === 'bold' ? undefined : common.lineWidth);
+  return width ? { ...style, strokeWidth: width } : style;
+}
+
+/** The end of an edge, its outline as thick as the line. */
+function marker(kind: EndMarker, at: Vec, from: Vec, color: string | undefined, style: EdgeStyle): Shape | null {
+  const shape = drawMarker(kind, at, from, color);
+  if (!shape || style.lineWidth === undefined || shape.type === 'group' || shape.type === 'text' || shape.type === 'image') return shape;
+  return { ...shape, style: { ...shape.style, strokeWidth: style.lineWidth } };
+}
+
+/**
+ * `skinparam linetype ortho`: from box to box in level and upright pieces, by
+ * way of `via`. An end that is not a box is met in its middle.
+ */
+function orthogonal(from: Rect, to: Rect, via: Vec[], square: [boolean, boolean], shift: number): Vec[] {
+  const upright = from.y + from.h <= to.y || to.y + to.h <= from.y;
+  if (!upright) {
+    const flip = (r: Rect): Rect => ({ x: r.y, y: r.x, w: r.h, h: r.w });
+    if (from.x + from.w > to.x && to.x + to.w > from.x) return [];
+    return orthogonal(flip(from), flip(to), via.map((v) => ({ x: v.y, y: v.x })), square, shift).map((v) => ({ x: v.y, y: v.x }));
+  }
+  const down = from.y < to.y;
+  const span = (r: Rect, free: boolean): [number, number] =>
+    (free && r.w > 16 ? [r.x + 8, r.x + r.w - 8] : [r.x + r.w / 2, r.x + r.w / 2]);
+  const [a, b] = [span(from, square[0]), span(to, square[1])];
+  const clamp = (v: number, [lo, hi]: [number, number]): number => Math.min(Math.max(v, lo), hi);
+  const [lo, hi] = [Math.max(a[0], b[0]), Math.min(a[1], b[1])];
+  const middle = (r: Rect): number => r.x + r.w / 2;
+  let [x0, x1] = [middle(from) + shift, middle(to) + shift];
+  if (via.length > 0) [x0, x1] = [clamp(via[0]!.x, a), clamp(via[via.length - 1]!.x, b)];
+  else if (lo <= hi) {
+    // Straight, and out of the middle of the smaller box if possible.
+    x0 = x1 = clamp(middle(from.w < to.w ? from : to) + shift, [lo, hi]);
+  }
+  const stops: Vec[] = [
+    { x: x0, y: down ? from.y + from.h : from.y }, ...via, { x: x1, y: down ? to.y : to.y + to.h },
+  ];
+  const out: Vec[] = [stops[0]!];
+  for (let i = 1; i < stops.length; i++) {
+    const [p, q] = [stops[i - 1]!, stops[i]!];
+    if (Math.abs(p.x - q.x) > 0.5) out.push({ x: p.x, y: (p.y + q.y) / 2 }, { x: q.x, y: (p.y + q.y) / 2 });
+  }
+  return [...out, stops[stops.length - 1]!];
 }
 
 function baseLineStyle(rel: EdgeAttrs, stroke: string): Style {
@@ -750,7 +800,7 @@ function multLabel(text: string, near: Vec, far: Vec, t: number, style: EdgeStyl
       text,
       anchor: dx > 0 ? 'start' : 'end',
       baseline: 'alphabetic',
-      font: { family: style.fontFamily, size: style.labelFontSize, color: '#000' },
+      font: { family: style.fontFamily, size: style.labelFontSize, color: style.labelColor ?? '#000' },
     };
   }
   if (style.labelBeside) {
@@ -761,7 +811,7 @@ function multLabel(text: string, near: Vec, far: Vec, t: number, style: EdgeStyl
     const x = near.x + (dx / (dy || 1)) * (cy - near.y);
     return {
       type: 'text', x: x - 6, y: cy, text, anchor: 'end', baseline: 'middle',
-      font: { family: style.fontFamily, size: style.labelFontSize, color: '#000' },
+      font: { family: style.fontFamily, size: style.labelFontSize, color: style.labelColor ?? '#000' },
     };
   }
   return {
@@ -771,6 +821,6 @@ function multLabel(text: string, near: Vec, far: Vec, t: number, style: EdgeStyl
     text,
     anchor: 'middle',
     baseline: 'alphabetic',
-    font: { family: style.fontFamily, size: style.labelFontSize, color: '#000' },
+    font: { family: style.fontFamily, size: style.labelFontSize, color: style.labelColor ?? '#000' },
   };
 }

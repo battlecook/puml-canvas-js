@@ -82,6 +82,8 @@ export interface EdgeStyle {
    */
   markerColor?: string;
   labelColor?: string;
+  /** Width of lines that have none of their own. */
+  lineWidth?: number;
   /** Lines of a label one below the other's middle. */
   labelCentered?: boolean;
   /** Put labels next to the line instead of on top of it. */

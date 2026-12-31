@@ -12,6 +12,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Styling: most `skinparam`s that were ignored now work in all kinds of UML
+  diagrams.** Title, header, footer, caption and legend; colours, fonts and
+  borders of notes and arrows; `default` fonts; class attributes, stereotypes
+  and packages; everything in activity diagrams; `shadowing`, `monochrome`,
+  `padding`, `linetype`, `nodesep`, `ranksep`, class widths, `packageStyle`,
+  `conditionStyle`, `conditionEndStyle` and `BoxPadding`.
+- **Handwritten mode**: `!option handwritten true`.
 - **Preprocessor.** `!$var`, `!if`/`!ifdef`, `!while`, `!foreach`,
   `!procedure`, `!function`, `!define`/`!definelong`, `!include` (including
   `!includesub` and `file!ID`), JSON values and the `%builtin()` functions.
@@ -166,6 +173,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Titles and footers of component, deployment, use case and activity diagrams
+  have the size and place they have elsewhere; a single swimlane is not framed;
+  `BorderColor` in `<style>` is ignored, as `LineColor` is its name there.
 - States, classes, use cases and containers followed by a link were not drawn, and
   a link in a sequence message was cut at its colon.
 - `\n` in the name of a use case or actor breaks the line.

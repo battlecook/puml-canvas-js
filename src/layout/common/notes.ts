@@ -2,10 +2,12 @@ import type { Margin } from './types.js';
 import type { Shape } from '../../scene/types.js';
 import type { DiagramNote, NoteSide } from '../../parser/common/source.js';
 import { drawLabelSpans, measureSpansWidth, parseLabelMarkup, type LabelSpan } from '../sequence/markup.js';
-import { fitCanvas, pathPoints, shapeBounds, type Rect } from './shapes.js';
+import { amount, lookOf, radiusOf, setting, sizeOf } from './looks.js';
+import { recolorText } from './text.js';
+import { fitCanvas, roundedPolygon, pathPoints, shapeBounds, type Rect } from './shapes.js';
 
-const FONT = 13;
-const LINE_H = 16;
+const USUAL_FONT = 13;
+const USUAL_LINE_H = 16;
 const RULE_H = 8;
 const PAD_X = 6;
 const PAD_Y = 5;
@@ -34,8 +36,16 @@ export interface NoteLook {
 
 /** Measure a note and return a drawer; `tip` adds the callout spike. */
 export function buildNote(text: string, color?: string, look: NoteLook = {}): NoteBox {
-  const { shape = 'note', stroke = STROKE } = look;
-  const [padX, padY] = shape === 'note' ? [PAD_X, PAD_Y] : shape === 'hnote' ? [12, 4] : [4, 4];
+  const { shape = 'note' } = look;
+  const skin = lookOf('note');
+  const stroke = look.stroke ?? skin.stroke ?? STROKE;
+  const strokeWidth = skin.lineWidth ?? 0.5;
+  const FONT = sizeOf(skin, USUAL_FONT);
+  const LINE_H = USUAL_LINE_H * (FONT / USUAL_FONT);
+  const round = radiusOf(skin, 0);
+  const alignment = setting('noteTextAlignment');
+  const more = amount('padding') ?? 0;
+  const [padX, padY] = (shape === 'note' ? [PAD_X, PAD_Y] : shape === 'hnote' ? [12, 4] : [4, 4]).map((p) => p + more) as [number, number];
   const fold = shape === 'note' ? FOLD : 0;
   const rows: Row[] = text.split('\n').map((line) => {
     if (/^\s*(?:-{4,}|\.{4,}|_{4,})\s*$/.test(line)) return { rule: 1 };
@@ -54,7 +64,8 @@ export function buildNote(text: string, color?: string, look: NoteLook = {}): No
     }
   }
   const natural = w;
-  const style = { fill: color ?? FILL, stroke, strokeWidth: 0.5 };
+  const style = { fill: color ?? skin.fill ?? FILL, stroke, strokeWidth };
+  const inner = natural - padX * 2 - fold;
 
   return {
     w,
@@ -63,18 +74,18 @@ export function buildNote(text: string, color?: string, look: NoteLook = {}): No
       const w = Math.max(natural, width);
       const textX = x + padX + (w - natural) / 2;
       const shapes: Shape[] = shape === 'rnote'
-        ? [{ type: 'rect', x, y, w, h, style }]
+        ? [{ type: 'rect', x, y, w, h, ...(round ? { rx: round, ry: round } : {}), style }]
         : shape === 'hnote'
           ? [{
             type: 'polygon', style,
             points: [[x + 10, y], [x + w - 10, y], [x + w, y + h / 2], [x + w - 10, y + h], [x + 10, y + h], [x, y + h / 2]],
           }]
           : [
-            { type: 'polygon', points: outline(x, y, w, h, tip), style },
+            roundedPolygon(outline(x, y, w, h, tip), [[x, y], [x + w, y + h], [x, y + h]], round, style),
             {
               type: 'polyline',
               points: [[x + w - FOLD, y], [x + w - FOLD, y + FOLD], [x + w, y + FOLD]],
-              style: { stroke, strokeWidth: 0.5, fill: 'none' },
+              style: { stroke, strokeWidth, fill: 'none' },
             },
           ];
       let cy = y + padY;
@@ -84,12 +95,15 @@ export function buildNote(text: string, color?: string, look: NoteLook = {}): No
           for (const ly of ys) {
             shapes.push({
               type: 'line', x1: x, y1: ly, x2: x + w, y2: ly,
-              style: { stroke: STROKE, strokeWidth: 0.5 },
+              style: { stroke, strokeWidth },
             });
           }
           cy += RULE_H;
         } else {
-          shapes.push(...drawLabelSpans(r.spans, textX, cy + r.height / 2, 'start', 'middle', FONT));
+          const slack = alignment === 'center' ? (inner - measureSpansWidth(r.spans, FONT)) / 2
+            : alignment === 'right' ? inner - measureSpansWidth(r.spans, FONT) : 0;
+          shapes.push(...recolorText(
+            drawLabelSpans(r.spans, textX + slack, cy + r.height / 2, 'start', 'middle', FONT), skin));
           cy += r.height;
         }
       }

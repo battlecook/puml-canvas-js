@@ -5,6 +5,8 @@ export interface Style {
   /** CSS colour or a gradient, see `paint.ts`. */
   fill?: string;
   opacity?: number;
+  /** Casts a shadow to the lower right; `false` when it never does. */
+  shadow?: boolean;
 }
 
 export interface FontStyle {

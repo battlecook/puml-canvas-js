@@ -125,7 +125,7 @@ describe('component diagram — interface shorthand + footer', () => {
     const texts = findShape(scene, isText);
     // Footer line sits below all node shapes — use the bottom of the component box.
     const footerSpans = texts.filter(
-      (t) => t.font?.color === '#888' && t.y > compBox!.y + compBox!.h,
+      (t) => t.font?.color === '#888888' && t.y > compBox!.y + compBox!.h,
     );
     // Expect at least one italic span (the surrounding `//.../`) and one bold span.
     expect(footerSpans.some((t) => t.font?.style === 'italic')).toBe(true);

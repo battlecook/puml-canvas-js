@@ -1,13 +1,14 @@
 import type {
   GroupStartStmt, MessageStmt, NoteStmt, Participant, ParticipantBox, SequenceAst, SequenceStatement,
 } from '../../ast/sequence.js';
-import { resolveSkin, type Skin } from '../../parser/common/skin.js';
+import { resolveSkin, type Skin, type SkinProps } from '../../parser/common/skin.js';
 import { cssColor } from '../../parser/common/source.js';
 import type { Scene, Shape, Style } from '../../scene/types.js';
 import { buildHandwrittenNoticeShapes, handwrittenNoticeHeight, handwrittenNoticeWidth } from '../common/handwritten.js';
 import { buildNote, type NoteBox } from '../common/notes.js';
+import { amount, radiusOf, sizeOf } from '../common/looks.js';
 import { decoratePage } from '../common/page.js';
-import { translateShapes } from '../common/shapes.js';
+import { roundedPolygon, translateShapes } from '../common/shapes.js';
 import { recolorText, richText, type RichText } from '../common/text.js';
 import { drawArrow, hasHead } from './arrows.js';
 import { numberedTexts } from './autonumber.js';
@@ -66,6 +67,10 @@ export function layoutSequence(ast: SequenceAst): Scene {
   const label = (text: string, size = TEXT, bold = false): RichText =>
     richText(guillemets ? text.replace(/<<\s*([^<>\n]+?)\s*>>/g, '«$1»') : text.replace(/<</g, '~<~<'), size, bold);
 
+  /** Text in the font set for its kind. */
+  const styled = (text: string, kind: string, usual = TEXT, bold = false): RichText =>
+    label(text, sizeOf(resolveSkin(skin, kind, []), usual), bold);
+
   const used = ast.hideUnlinked ? referenced(ast.statements) : null;
   const columns: Column[] = ast.participants
     .filter((p) => !used || used.has(p.id))
@@ -93,7 +98,7 @@ export function layoutSequence(ast: SequenceAst): Scene {
   const items: Array<() => Shape[]> = [];
 
   const boxes = boxRuns(columns.map((c) => c.p));
-  const boxTitles = new Map(boxes.map((b) => [b, b.box.title ? label(b.box.title, TEXT, true) : undefined]));
+  const boxTitles = new Map(boxes.map((b) => [b, b.box.title ? styled(b.box.title, 'box', TEXT, true) : undefined]));
   const boxRow = Math.max(0, ...[...boxTitles.values()].map((t) => (t ? t.h + 5 : 0)));
   const depth = Math.max(0, ...boxes.map((b) => b.level + 1));
   for (const b of boxes) {
@@ -161,7 +166,7 @@ export function layoutSequence(ast: SequenceAst): Scene {
 
   const message = (m: MessageStmt, i: number): void => {
     const [from, to] = [index.get(m.from), index.get(m.to)];
-    const text = label(wrap(texts[i]!, maxText), arrowSkin.fontSize ?? TEXT);
+    const text = label(wrap(texts[i]!, maxText), sizeOf(arrowSkin, TEXT));
     const y0 = m.parallel && previous ? previous.y0 : y;
     const self = from !== undefined && from === to;
 
@@ -336,13 +341,7 @@ export function layoutSequence(ast: SequenceAst): Scene {
     eventY = arrowY;
   };
 
-  const noteLook = resolveSkin(skin, 'note', []);
-  const noteBox = (s: NoteStmt, text: string): NoteBox => {
-    const box = buildNote(text, s.color ?? noteLook.fill, {
-      shape: s.shape, ...(noteLook.stroke ? { stroke: noteLook.stroke } : {}),
-    });
-    return { ...box, draw: (...args) => recolorText(box.draw(...args), noteLook) };
-  };
+  const noteBox = (s: NoteStmt, text: string): NoteBox => buildNote(text, s.color, { shape: s.shape });
   const placeNote = (box: NoteBox, x: () => number, at: number, width?: () => number): void => {
     addSpan(() => [x() - 5, x() + Math.max(box.w, width?.() ?? 0) + 5]);
     items.push(() => box.draw(x(), at, undefined, width?.()));
@@ -388,11 +387,12 @@ export function layoutSequence(ast: SequenceAst): Scene {
   const openGroup = (stmt: GroupStartStmt): void => {
     const partition = stmt.kind === 'partition';
     const named = stmt.kind === 'group' || partition;
-    const text = label(named ? stmt.label || stmt.kind : stmt.kind, TEXT, true);
+    const look = resolveSkin(skin, 'group', []);
+    const text = label(named ? stmt.label || stmt.kind : stmt.kind, look.headerSize ?? sizeOf(look, TEXT), true);
     const second = named ? stmt.label2 : stmt.label;
     const group: Group = {
       stmt, y: y + 12, h: text.h + (partition ? 10 : 2), label: text,
-      second: label(second ? `[${second}]` : '', 11, true),
+      second: styled(second ? `[${second}]` : '', 'group', 11, true),
       branches: [], spans: [],
     };
     group.branches.push({ y: group.y, color: stmt.branchColor });
@@ -409,7 +409,8 @@ export function layoutSequence(ast: SequenceAst): Scene {
     const partition = group.stmt.kind === 'partition';
     const tabW = Math.max(group.label.w + 45, 60);
     const look = resolveSkin(skin, 'group', []);
-    const line = { ...FRAME, ...(look.stroke ? { stroke: look.stroke } : {}) };
+    const line = { ...FRAME, ...(look.stroke ? { stroke: look.stroke } : {}), ...(look.lineWidth !== undefined ? { strokeWidth: look.lineWidth } : {}) };
+    const round = radiusOf(look, 0);
     const span = (): Span => {
       if (partition) return content;
       const own = group.spans.map((s) => s());
@@ -423,9 +424,14 @@ export function layoutSequence(ast: SequenceAst): Scene {
     behind.push(() => {
       const [x0, x1] = span();
       return group.branches.flatMap((b, k): Shape[] => {
-        const fill = b.color ?? (partition ? group.stmt.tabColor : undefined) ?? look.fill;
+        const fill = b.color ?? (partition ? group.stmt.tabColor : undefined) ?? look.body ?? look.fill;
         const end = group.branches[k + 1]?.y ?? bottom;
-        return fill ? [{ type: 'rect', x: x0, y: b.y, w: x1 - x0, h: end - b.y, style: { fill, stroke: 'none' } }] : [];
+        if (!fill) return [];
+        const style = { fill, stroke: 'none' };
+        if (round <= 0) return [{ type: 'rect', x: x0, y: b.y, w: x1 - x0, h: end - b.y, style }];
+        const [upper, lower]: Array<Array<[number, number]>> = [[[x0, b.y], [x1, b.y]], [[x1, end], [x0, end]]];
+        return [roundedPolygon([...upper!, ...lower!], [
+          ...(k === 0 ? upper! : []), ...(k === group.branches.length - 1 ? lower! : [])], round, style)];
       });
     });
     items.push(() => {
@@ -434,12 +440,12 @@ export function layoutSequence(ast: SequenceAst): Scene {
       if (partition) shapes.push(...group.label.drawCentered((x0 + x1) / 2, group.y + 5 + group.label.h / 2));
       else {
         shapes.push(
-          tab(x0, group.y, tabW, group.h, { ...line, fill: group.stmt.tabColor ?? look.header ?? TAB_FILL }),
-          ...recolorText(group.label.draw(x0 + 15, group.y + group.h / 2, 'start'), look.headerText ? { ...look, text: look.headerText } : look),
+          tab(x0, group.y, tabW, group.h, round, { ...line, fill: group.stmt.tabColor ?? look.header ?? TAB_FILL }),
+          ...recolorText(group.label.draw(x0 + 15, group.y + group.h / 2, 'start'), headerOf(look)),
           ...group.second.draw(x0 + tabW + 15, group.y + group.h / 2, 'start'),
         );
       }
-      shapes.push({ type: 'rect', x: x0, y: group.y, w: x1 - x0, h: bottom - group.y, style: line });
+      shapes.push({ type: 'rect', x: x0, y: group.y, w: x1 - x0, h: bottom - group.y, ...(round ? { rx: round, ry: round } : {}), style: line });
       for (const b of group.branches.slice(1)) {
         shapes.push(
           { type: 'line', x1: x0, y1: b.y, x2: x1, y2: b.y, style: { ...line, strokeWidth: 1, strokeDasharray: '2,2' } },
@@ -469,7 +475,7 @@ export function layoutSequence(ast: SequenceAst): Scene {
       case 'groupElse': {
         const group = groups[groups.length - 1];
         if (!group) return;
-        const text = label(stmt.label ? `[${stmt.label}]` : '', 11, true);
+        const text = styled(stmt.label ? `[${stmt.label}]` : '', 'group', 11, true);
         group.branches.push({ y: y + 9, color: stmt.branchColor, label: text });
         y += 9 + Math.max(9.8, text.h - 4);
         break;
@@ -478,11 +484,11 @@ export function layoutSequence(ast: SequenceAst): Scene {
       case 'space': y += stmt.size; break;
       case 'divider': {
         if (stmt.kind === 'delay') {
-          const text = label(stmt.label, 11);
+          const text = styled(stmt.label, 'delay', 11);
           const at = y;
           y += DELAY_H + text.h;
           delays.push([at + 8, y + 8]);
-          items.push(() => text.drawCentered(middle(), at + 8 + (DELAY_H + text.h) / 2));
+          items.push(() => recolorText(text.drawCentered(middle(), at + 8 + (DELAY_H + text.h) / 2), resolveSkin(skin, 'delay', [])));
         } else divider(stmt.label);
         break;
       }
@@ -513,8 +519,9 @@ export function layoutSequence(ast: SequenceAst): Scene {
   };
 
   const divider = (text: string): void => {
-    const title = label(text, TEXT, true);
+    const title = styled(text, 'divider', TEXT, true);
     const look = resolveSkin(skin, 'divider', []);
+    const round = radiusOf(look, 0);
     const fill = look.fill ?? TAB_FILL;
     const stroke = look.stroke ?? '#000';
     const [boxY, h] = [y + 18, text ? title.h + 7 : 6];
@@ -528,7 +535,7 @@ export function layoutSequence(ast: SequenceAst): Scene {
       return recolorText([
         { type: 'rect', x: x0, y: cy - 1.5, w: x1 - x0, h: 3, style: { fill, stroke: 'none' } },
         rule(-1.5), rule(1.5),
-        ...(text ? [{ type: 'rect', x: cx - w / 2, y: boxY, w, h, style: { fill, stroke, strokeWidth: 2 } } satisfies Shape] : []),
+        ...(text ? [{ type: 'rect', x: cx - w / 2, y: boxY, w, h, ...(round ? { rx: round, ry: round } : {}), style: { fill, stroke, strokeWidth: look.lineWidth ?? 2 } } satisfies Shape] : []),
         ...title.drawCentered(cx, cy),
       ], look);
     });
@@ -537,9 +544,11 @@ export function layoutSequence(ast: SequenceAst): Scene {
   const reference = (targets: string[], text: string): void => {
     const cols = targets.map((t) => columns[index.get(t)!]).filter((c): c is Column => !!c);
     if (cols.length === 0) return;
-    const body = label(text, 12);
+    const body = styled(text, 'reference', 12);
+    const mark = styled('ref', 'reference', TEXT, true);
     const look = resolveSkin(skin, 'reference', []);
-    const [at, tabH, tabW] = [y + 8, 17, 65];
+    const round = radiusOf(look, 0);
+    const [at, tabH, tabW] = [y + 8, Math.max(17, mark.h + 1), Math.max(65, mark.w + 45)];
     const h = tabH + body.h + 8;
     y = at + h - 3;
     const span = (): Span => {
@@ -552,9 +561,9 @@ export function layoutSequence(ast: SequenceAst): Scene {
     items.push(() => {
       const [x0, x1] = span();
       return recolorText([
-        { type: 'rect', x: x0, y: at, w: x1 - x0, h, style: { ...FRAME, stroke, fill: look.fill ?? 'none' } },
-        tab(x0, at, tabW, tabH, { stroke, strokeWidth: 2, fill: look.header ?? TAB_FILL }),
-        ...recolorText(label('ref', TEXT, true).draw(x0 + 13, at + tabH / 2, 'start'), look.headerText ? { ...look, text: look.headerText } : look),
+        { type: 'rect', x: x0, y: at, w: x1 - x0, h, ...(round ? { rx: round, ry: round } : {}), style: { ...FRAME, stroke, strokeWidth: look.lineWidth ?? 1.5, fill: look.fill ?? 'none' } },
+        tab(x0, at, tabW, tabH, round, { stroke, strokeWidth: 2, fill: look.header ?? TAB_FILL }),
+        ...recolorText(mark.draw(x0 + 13, at + tabH / 2, 'start'), headerOf(look)),
         ...body.drawCentered((x0 + x1) / 2, at + tabH + 4 + body.h / 2),
       ], look);
     });
@@ -599,11 +608,12 @@ export function layoutSequence(ast: SequenceAst): Scene {
     for (let b = p.box; b; b = b.parent) out.push(b);
     return out;
   };
+  const boxGap = amount('BoxPadding') ?? 0;
   for (let i = 1; i < columns.length; i++) {
     const [a, b] = [columns[i - 1]!, columns[i]!];
     const [ca, cb] = [chain(a.p), chain(b.p)];
     const crossed = ca.filter((x) => !cb.includes(x)).length + cb.filter((x) => !ca.includes(x)).length;
-    constraints.push({ a: i - 1, b: i, d: a.half + b.half + HEAD_GAP + crossed * (BOX_PAD + 2) });
+    constraints.push({ a: i - 1, b: i, d: a.half + b.half + HEAD_GAP + crossed * (BOX_PAD + 2 + boxGap) });
   }
   columns.forEach((c, i) => {
     c.x = i === 0 ? 0 : -Infinity;
@@ -634,8 +644,8 @@ export function layoutSequence(ast: SequenceAst): Scene {
     const title = boxTitles.get(b);
     shapes.push(
       {
-        type: 'rect', x: x0, y: boxY, w: x1 - x0, h: boxEnd - boxY,
-        style: { fill: b.box.color ?? look.fill ?? BOX_FILL, stroke: look.stroke ?? STROKE, strokeWidth: 0.5 },
+        type: 'rect', x: x0, y: boxY, w: x1 - x0, h: boxEnd - boxY, ...(look.round ? { rx: look.round / 2, ry: look.round / 2 } : {}),
+        style: { fill: b.box.color ?? look.fill ?? BOX_FILL, stroke: look.stroke ?? STROKE, strokeWidth: 0.5, shadow: false },
       },
       ...recolorText(title?.drawCentered((x0 + x1) / 2, boxY + 2 + title.h / 2) ?? [], look),
     );
@@ -659,7 +669,7 @@ export function layoutSequence(ast: SequenceAst): Scene {
     };
     for (const [d0, d1] of delays) {
       segment(d0, lineStyle(solid ? undefined : lifeline.dash ?? '5,5'));
-      segment(d1, lineStyle(delay.dash ?? '1,4'));
+      segment(d1, { ...lineStyle(delay.dash ?? '1,4'), ...(delay.stroke ? { stroke: delay.stroke } : {}) });
     }
     segment(Infinity, lineStyle(solid ? undefined : lifeline.dash ?? '5,5'));
   }
@@ -703,10 +713,13 @@ export function layoutSequence(ast: SequenceAst): Scene {
 }
 
 /** Header of a frame: a tab with its lower right corner cut off. */
-function tab(x: number, y: number, w: number, h: number, style: Style): Shape {
-  return {
-    type: 'polygon', style, points: [[x, y], [x + w, y], [x + w, y + h - 10], [x + w - 10, y + h], [x, y + h]],
-  };
+/** The look of the word in the tab of a frame. */
+const headerOf = (look: SkinProps): SkinProps => ({
+  ...look, ...(look.headerText ? { text: look.headerText } : {}), ...(look.headerFamily ? { fontFamily: look.headerFamily } : {}),
+});
+
+function tab(x: number, y: number, w: number, h: number, round: number, style: Style): Shape {
+  return roundedPolygon([[x, y], [x + w, y], [x + w, y + h - 10], [x + w - 10, y + h], [x, y + h]], [[x, y]], round, { ...style, shadow: false });
 }
 
 interface BoxRun {

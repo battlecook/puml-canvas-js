@@ -37,6 +37,10 @@ export interface PlaceholderAst {
 export interface DiagramExtras {
   /** Pictures defined with `sprite`, by lower-cased name. */
   sprites?: Readonly<Record<string, import('../scene/sprite.js').Sprite>>;
+  /** What `skinparam` and `<style>` say, with the settings of a theme in front. */
+  look?: import('../parser/common/skin.js').Skin;
+  /** `!option handwritten true`. */
+  sketched?: boolean;
   /** Name given to `!theme`. */
   theme?: string;
   /** From `skinparam hyperlinkColor`, `hyperlinkUnderline`, `svgLinkTarget` and `topurl`. */

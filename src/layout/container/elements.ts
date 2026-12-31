@@ -1,16 +1,18 @@
 import type { ContainerNode } from '../../ast/container.js';
 import type { Shape, Style } from '../../scene/types.js';
 import { ARCHIMATE_LAYER_COLORS } from '../../parser/container/shared.js';
+import type { SkinProps } from '../../parser/common/skin.js';
 import { cssColor } from '../../parser/common/source.js';
 import type { ClusterFrame } from '../common/clusters.js';
 import { jsonGrid } from './json-table.js';
 import { linked } from '../common/links.js';
-import { richText, type RichText } from '../common/text.js';
+import { amount, attributeLook, fontStack, lookOf, setting, sizeOf } from '../common/looks.js';
+import { roundedPolygon } from '../common/shapes.js';
+import { recolorText, richText, type RichText } from '../common/text.js';
 import type { BoxSize, Position } from '../common/types.js';
 
 const NAME_FONT = 14;
 const STEREO_FONT = 12;
-const ROW_FONT = 14;
 const PAD_X = 12;
 const PAD_Y = 10;
 const FILL = '#F1F1F1';
@@ -49,10 +51,32 @@ function businessChord(x: number, y: number, w: number, h: number): { x1: number
   return { x1, y1, x2, y2 };
 }
 
+/** What the source does not say about an element is taken from the settings. */
+function skinned(node: ContainerNode): ContainerNode & { look: SkinProps } {
+  const look = lookOf(node.nodeKind, node.stereotype?.split(',') ?? []);
+  const rows = node.nodeKind === 'object' || node.nodeKind === 'map' ? attributeLook(look) : look;
+  const text = node.textColor && node.textColor !== look.text ? node.textColor : rows.text;
+  return {
+    ...node, look: rows,
+    ...(node.fill ?? node.color ?? look.fill ? { fill: (node.fill ?? node.color ?? look.fill)! } : {}),
+    ...(node.lineColor ?? look.stroke ? { lineColor: (node.lineColor ?? look.stroke)! } : {}),
+    ...(node.lineStyle ?? look.lineStyle ? { lineStyle: (node.lineStyle ?? look.lineStyle)! } : {}),
+    ...(node.lineWidth ?? look.lineWidth ? { lineWidth: (node.lineWidth ?? look.lineWidth)! } : {}),
+    ...(node.fontStyle ?? rows.fontStyle ? { fontStyle: (node.fontStyle ?? rows.fontStyle)! } : {}),
+    ...(node.fontFamily ?? rows.fontFamily ? { fontFamily: (node.fontFamily ?? fontStack(rows.fontFamily!)) } : {}),
+    ...(node.round === undefined && look.round !== undefined ? { round: look.round / 2 } : {}),
+    ...(node.stereoColor ?? look.stereoColor ? { stereoColor: (node.stereoColor ?? look.stereoColor)! } : {}),
+    ...(text ? { textColor: text } : {}),
+  };
+}
+
+const isBold = (node: ContainerNode): boolean => /bold/.test(node.fontStyle ?? '');
+
 /** Recolour text the author did not colour explicitly. */
 function tint(shapes: Shape[], node: ContainerNode): Shape[] {
   if (node.fontFamily) {
-    shapes = shapes.map((s) => (s.type === 'text' ? { ...s, font: { ...s.font, family: node.fontFamily! } } : s));
+    shapes = shapes.map((s) => (s.type === 'text' && (!s.font?.family || s.font.family === 'sans-serif')
+      ? { ...s, font: { ...s.font, family: node.fontFamily! } } : s));
   }
   if (!node.textColor) return shapes;
   return shapes.map((s) => {
@@ -73,11 +97,15 @@ const isPlain = (node: ContainerNode): boolean => /plain|normal/.test(node.fontS
 const italic = (shapes: Shape[]): Shape[] => shapes.map((s) =>
   (s.type === 'text' && s.font ? { ...s, font: { ...s.font, style: 'italic' as const } } : s));
 
-function stereoText(node: ContainerNode, showStereotypes: boolean): RichText {
+function stereoText(node: ContainerNode & { look: SkinProps }, showStereotypes: boolean): RichText {
   const names = node.stereotype?.split(', ') ?? [];
-  const text = richText(showStereotypes ? names.map((s) => `«${s}»`).join('\n') : '', node.stereoSize ?? STEREO_FONT);
+  const text = richText(showStereotypes ? names.map((s) => `«${s}»`).join('\n') : '', node.stereoSize ?? node.look.stereoSize ?? amount('defaultFontSize') ?? STEREO_FONT);
   // One that is transparent still takes its room.
-  return node.stereoColor === 'none' ? { ...text, w: 0, draw: () => [], drawCentered: () => [] } : text;
+  if (node.stereoColor === 'none') return { ...text, w: 0, draw: () => [], drawCentered: () => [] };
+  const own = { ...(node.stereoColor ? { text: node.stereoColor } : {}), ...(node.look.stereoFamily ? { fontFamily: node.look.stereoFamily } : {}) };
+  return {
+    ...text, draw: (...at) => recolorText(text.draw(...at), own), drawCentered: (...at) => recolorText(text.drawCentered(...at), own),
+  };
 }
 
 // --- outlines ----------------------------------------------------------------
@@ -203,7 +231,7 @@ function outline(kind: ContainerNode['nodeKind'], x: number, y: number, w: numbe
     case 'folder': case 'package': {
       const tab = Math.max(20, w * 0.4);
       return [
-        { type: 'polygon', points: [[x, y], [x + tab, y], [x + tab + 6, y + 14], [r, y + 14], [r, b], [x, b]], style },
+        folder([[x, y], [x + tab, y], [x + tab + 6, y + 14], [r, y + 14], [r, b], [x, b]], Math.min(round, tab / 4), style),
         { type: 'line', x1: x, y1: y + 14, x2: x + tab + 6, y2: y + 14, style: line },
       ];
     }
@@ -214,6 +242,10 @@ function outline(kind: ContainerNode['nodeKind'], x: number, y: number, w: numbe
     default: return [rect()];
   }
 }
+
+/** All corners but the one where the tab ends may be round. */
+const folder = (points: Array<[number, number]>, round: number, style: Style): Shape =>
+  roundedPolygon(points, points.filter((_, i) => i !== 2), round, style);
 
 const octagon = (x: number, y: number, w: number, h: number, c: number, style: Style): Shape => ({
   type: 'polygon', style,
@@ -275,9 +307,16 @@ function actorFigure(kind: 'awesome' | 'hollow', cx: number, y: number, style: S
   ];
 }
 
+/** `skinparam actorStyle`, unless the actor says it itself. */
+function withFigure<T extends Pick<ContainerNode, 'nodeKind' | 'actorStyle'>>(n: T): T {
+  const usual = setting('actorStyle');
+  return n.nodeKind === 'actor' && !n.actorStyle && (usual === 'awesome' || usual === 'hollow') ? { ...n, actorStyle: usual } : n;
+}
+
 export function symbol(
-  node: Pick<ContainerNode, 'nodeKind' | 'actorStyle' | 'business'>, cx: number, y: number, style: Style,
+  drawn: Pick<ContainerNode, 'nodeKind' | 'actorStyle' | 'business'>, cx: number, y: number, style: Style,
 ): Shape[] {
+  const node = withFigure(drawn);
   const line: Style = { ...style, fill: 'none' };
   const seg = (x1: number, y1: number, x2: number, y2: number): Shape => ({ type: 'line', x1, y1, x2, y2, style: line });
   switch (node.nodeKind) {
@@ -305,10 +344,22 @@ export function symbol(
     default: return [{ type: 'circle', cx, cy: y + 9, r: 8, style }];
   }
 }
-export const symbolHeight = (n: Pick<ContainerNode, 'nodeKind' | 'actorStyle'>): number => (n.nodeKind === 'actor'
-  ? n.actorStyle === 'awesome' ? 64 : n.actorStyle === 'hollow' ? 36 : 58 : n.nodeKind === 'interface' ? 19 : 28);
+export function symbolHeight(drawn: Pick<ContainerNode, 'nodeKind' | 'actorStyle'>): number {
+  const n = withFigure(drawn);
+  if (n.nodeKind !== 'actor') return n.nodeKind === 'interface' ? 19 : 28;
+  return n.actorStyle === 'awesome' ? 64 : n.actorStyle === 'hollow' ? 36 : 58;
+}
 
 // --- elements ----------------------------------------------------------------
+
+/** The shape an element has: `componentStyle` and `packageStyle` change it. */
+function shapeOf(node: ContainerNode, opts: ElementOptions): ContainerNode['nodeKind'] {
+  if (node.nodeKind === 'component' && opts.componentStyle === 'rectangle') return 'rectangle';
+  const usual = node.nodeKind === 'package' ? setting('packageStyle') : undefined;
+  if (usual === 'rect') return 'rectangle';
+  return usual && /^(?:rectangle|node|frame|cloud|folder|database|agent|card|storage)$/.test(usual)
+    ? usual as ContainerNode['nodeKind'] : node.nodeKind;
+}
 
 export interface Element {
   size: BoxSize;
@@ -326,12 +377,14 @@ export function buildElement(node: ContainerNode, opts: ElementOptions = {}): El
   return node.link ? { ...element, draw: (pos) => linked(element.draw(pos), node.link) } : element;
 }
 
-function build(node: ContainerNode, opts: ElementOptions): Element {
+function build(source: ContainerNode, opts: ElementOptions): Element {
+  const node = skinned(source);
+  const font = sizeOf(node.look, NAME_FONT);
   if (node.nodeKind === 'object' || node.nodeKind === 'map' || node.nodeKind === 'json') return buildTable(node, opts);
   const stereo = stereoText(node, !opts.hideStereotypes);
 
   if (isPort(node)) {
-    const name = richText(node.name, NAME_FONT - 1);
+    const name = richText(node.name, font - 1);
     const w = Math.max(PORT_SIZE, name.w);
     return {
       size: { w, h: PORT_SIZE },
@@ -343,7 +396,7 @@ function build(node: ContainerNode, opts: ElementOptions): Element {
     };
   }
 
-  const body = node.labelBlocks ? buildBlocks(node) : richText(node.name, NAME_FONT, false, opts.wrapWidth);
+  const body = node.labelBlocks ? buildBlocks(node) : richText(node.name, font, isBold(node), opts.wrapWidth);
   if (SYMBOLS.has(node.nodeKind)) {
     const top = symbolHeight(node);
     const w = Math.max(node.nodeKind === 'interface' ? 18 : 40, body.w, stereo.w);
@@ -357,7 +410,7 @@ function build(node: ContainerNode, opts: ElementOptions): Element {
     };
   }
 
-  const kind = node.nodeKind === 'component' && opts.componentStyle === 'rectangle' ? 'rectangle' : node.nodeKind;
+  const kind = shapeOf(node, opts);
   const pad = inset(kind);
   let w = Math.max(body.w, stereo.w) + pad.l + pad.r;
   let h = body.h + stereo.h + pad.t + pad.b;
@@ -394,11 +447,12 @@ interface BlockText extends RichText {
 }
 
 /** Bracket labels: text rows interleaved with separator lines. */
-function buildBlocks(node: ContainerNode): BlockText {
+function buildBlocks(node: ContainerNode & { look: SkinProps }): BlockText {
+  const size = sizeOf(node.look, NAME_FONT);
   const RULE = 8;
   const rows = node.labelBlocks!.map((b) => ({
     kind: b.kind,
-    text: 'text' in b && b.text !== undefined ? richText(b.text, NAME_FONT) : null,
+    text: 'text' in b && b.text !== undefined ? richText(b.text, size) : null,
   }));
   const h = rows.reduce((s, r) => s + (r.text ? r.text.h : RULE), 0);
   const w = Math.max(0, ...rows.map((r) => (r.text?.w ?? 0) + (r.kind === 'sep-titled' ? 24 : 0)));
@@ -437,9 +491,11 @@ function buildBlocks(node: ContainerNode): BlockText {
   return { w, h, drawIn, draw: () => [], drawCentered: () => [] };
 }
 
-function buildTable(node: ContainerNode, opts: ElementOptions): Element {
+function buildTable(source: ContainerNode, opts: ElementOptions): Element {
+  const node = skinned(source);
+  const font = sizeOf(node.look, NAME_FONT);
   const stereo = stereoText(node, !opts.hideStereotypes);
-  const name = richText(node.name, NAME_FONT);
+  const name = richText(node.name, font);
   if (node.nodeKind === 'json') {
     const grid = jsonGrid(node.mapEntries ?? []);
     const head = stereo.h + name.h + 3;
@@ -463,12 +519,12 @@ function buildTable(node: ContainerNode, opts: ElementOptions): Element {
   }
   const head = stereo.h + name.h + 10;
   const keyed = (node.mapEntries ?? []).map((e) => ({
-    key: richText(e.key, ROW_FONT), value: richText(e.value, ROW_FONT),
+    key: richText(e.key, font), value: richText(e.value, font),
   }));
-  const plain = node.nodeKind === 'object' ? node.attributes.map((a) => richText(a, ROW_FONT)) : [];
+  const plain = node.nodeKind === 'object' ? node.attributes.map((a) => richText(a, font)) : [];
   const keyW = Math.max(0, ...keyed.map((r) => r.key.w)) + 12;
   const valueW = Math.max(0, ...keyed.map((r) => r.value.w)) + 12;
-  const rowH = (r: { key: RichText; value: RichText }): number => Math.max(r.key.h, r.value.h, ROW_FONT) + 6;
+  const rowH = (r: { key: RichText; value: RichText }): number => Math.max(r.key.h, r.value.h, font) + 6;
   const w = Math.max(name.w + 20, stereo.w + 20, keyed.length > 0 ? keyW + valueW : 0, ...plain.map((r) => r.w + 16), 60);
   const bodyH = keyed.reduce((s, r) => s + rowH(r), 0) + plain.reduce((s, r) => s + r.h + 2, 0) + (keyed.length > 0 ? 0 : 8);
   const h = head + bodyH;
@@ -504,10 +560,11 @@ function buildTable(node: ContainerNode, opts: ElementOptions): Element {
 }
 
 /** Frame of an element that contains others. */
-export function elementFrame(node: ContainerNode, opts: ElementOptions = {}): ClusterFrame {
-  const kind = node.nodeKind === 'component' && opts.componentStyle === 'rectangle' ? 'rectangle' : node.nodeKind;
+export function elementFrame(source: ContainerNode, opts: ElementOptions = {}): ClusterFrame {
+  const node = skinned(source);
+  const kind = shapeOf(node, opts);
   const plain = isPlain(node);
-  const title = richText(node.name, NAME_FONT, !plain, opts.wrapWidth);
+  const title = richText(node.name, sizeOf(node.look, NAME_FONT), !plain, opts.wrapWidth);
   const stereo = stereoText(node, !opts.hideStereotypes);
   const slant = plain ? (all: Shape[]): Shape[] => all : italic;
   const tabbed = kind === 'folder' || kind === 'package';
@@ -519,14 +576,16 @@ export function elementFrame(node: ContainerNode, opts: ElementOptions = {}): Cl
     minWidth: Math.max(title.w, stereo.w) + 40,
     header,
     draw: ({ x, y }, { w, h }) => {
-      const style = styleOf(node, 'none', 1);
+      // The outline of a folder is stronger than that of other groups.
+      const strong = kind === 'package' || kind === 'folder';
+      const style = styleOf(strong && !node.lineColor ? { ...node, lineColor: '#000' } : node, 'none', strong ? 1.5 : 1);
       const line: Style = { ...style, fill: 'none' };
       const tabH = title.h + 6;
       const shapes: Shape[] = [];
       if (tabbed) {
         const tab = Math.min(w - 8, title.w + 14);
         shapes.push(
-          { type: 'polygon', points: [[x, y], [x + tab, y], [x + tab + 7, y + tabH], [x + w, y + tabH], [x + w, y + h], [x, y + h]], style },
+          folder([[x, y], [x + tab, y], [x + tab + 7, y + tabH], [x + w, y + tabH], [x + w, y + h], [x, y + h]], node.round ?? 0, style),
           { type: 'line', x1: x, y1: y + tabH, x2: x + tab + 7, y2: y + tabH, style: line },
           ...title.draw(x + 6, y + tabH / 2, 'start'),
           ...slant(stereo.drawCentered(x + w / 2, y + tabH + 3 + stereo.h / 2)));

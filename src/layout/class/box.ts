@@ -1,13 +1,17 @@
 import type { ClassDecl, ClassKind, ClassMember, Visibility } from '../../ast/class.js';
+import { cssColor } from '../../parser/common/source.js';
+import type { SkinProps } from '../../parser/common/skin.js';
 import type { Shape, Style } from '../../scene/types.js';
 import { linked } from '../common/links.js';
-import { richText, type RichText } from '../common/text.js';
+import { amount, attributeLook, lookOf, setting, sizeOf, stereotypeLook } from '../common/looks.js';
+import { recolorText, richText, type RichText } from '../common/text.js';
 import type { BoxSize, Position } from '../common/types.js';
 import { buildElement } from '../container/elements.js';
 
 const FONT = 14;
 const STEREO_FONT = 12;
 const ROW_H = 16.3;
+const SPOT_FONT = 17;
 const PAD_X = 6;
 /** Space above and below the rows of a compartment, together. */
 const SECTION_PAD = 8;
@@ -49,8 +53,13 @@ const ICONS: Partial<Record<Visibility, { char: string; stroke: string; fill: st
 
 /** Marker centred on (cx, cy): hollow for fields, filled for methods. */
 export function visibilityIcon(v: Visibility | undefined, filled: boolean, cx: number, cy: number): Shape[] {
-  const icon = v ? ICONS[v] : undefined;
-  if (!icon) return [];
+  const usual = v ? ICONS[v] : undefined;
+  if (!usual) return [];
+  const own = (part: string): string | undefined => {
+    const color = setting(`icon${v}${part}`);
+    return color && cssColor(color);
+  };
+  const icon = { stroke: own('color') ?? usual.stroke, fill: own('backgroundcolor') ?? usual.fill };
   const style: Style = { fill: filled ? icon.fill : 'none', stroke: icon.stroke, strokeWidth: 1 };
   switch (v) {
     case 'private': return [{ type: 'rect', x: cx - 3, y: cy - 3, w: 6, h: 6, style }];
@@ -63,6 +72,8 @@ export function visibilityIcon(v: Visibility | undefined, filled: boolean, cx: n
 export interface ClassBoxOptions {
   hideEmptyMembers: boolean;
   textVisibility: boolean;
+  /** Width a class has at least. */
+  minWidth?: number;
 }
 
 export interface ClassBox {
@@ -71,6 +82,12 @@ export interface ClassBox {
   /** Vertical centre of a member row, relative to the top of the box. */
   rowOf(member: string): number | undefined;
 }
+
+const SYMBOLS: ReadonlySet<ClassKind> = new Set(['point', 'diamond', 'circle', 'lollipop', 'element', 'json', 'object']);
+/** Whether a class is drawn as the usual box with compartments. */
+export const isBox = (c: ClassDecl): boolean => !SYMBOLS.has(c.classKind);
+
+const namesOf = (c: ClassDecl): string[] => c.stereotype.split(', ').filter(Boolean);
 
 export function buildClassBox(c: ClassDecl, opts: ClassBoxOptions): ClassBox {
   const box = buildBox(c, opts);
@@ -136,7 +153,8 @@ export function symbolOutline(c: ClassDecl, pos: Position, size: BoxSize): { pos
 }
 
 function boxStyle(c: ClassDecl): Style {
-  const style: Style = { fill: c.fill ?? FILL, stroke: c.borderColor ?? STROKE, strokeWidth: c.borderStyle === 'bold' ? 2 : 0.5 };
+  const width = c.borderStyle ? undefined : lookOf('class', namesOf(c)).lineWidth;
+  const style: Style = { fill: c.fill ?? FILL, stroke: c.borderColor ?? STROKE, strokeWidth: width ?? (c.borderStyle === 'bold' ? 2 : 0.5) };
   if (c.borderStyle === 'dashed') return { ...style, strokeWidth: 1, strokeDasharray: '7,7' };
   if (c.borderStyle === 'dotted') return { ...style, strokeWidth: 1, strokeDasharray: '1,3' };
   return style;
@@ -164,15 +182,17 @@ interface Section {
   h: number;
 }
 
-function buildSection(members: Array<ClassMember | string>, opts: ClassBoxOptions): Section {
+function buildSection(members: Array<ClassMember | string>, opts: ClassBoxOptions, look: SkinProps): Section {
+  const size = sizeOf(look, FONT);
+  const least = (ROW_H * size) / FONT;
   const icons = !opts.textVisibility && members.some((m) => typeof m !== 'string' && ICONS[m.visibility]);
   let y = SECTION_PAD / 2;
   const rows = members.map((m): Row => {
     const member = typeof m === 'string' ? undefined : m;
     let plain = typeof m === 'string' ? m : rowText(m);
     if (opts.textVisibility && member) plain = (ICONS[member.visibility]?.char ?? '') + plain;
-    const text = richText(plain, FONT);
-    const row: Row = { text, plain, h: Math.max(ROW_H, text.h * 0.93), y, ...(member ? { member } : {}) };
+    const text = dressed(richText(plain, size, /bold/.test(look.fontStyle ?? '')), look);
+    const row: Row = { text, plain, h: Math.max(least, text.h * 0.93), y, ...(member ? { member } : {}) };
     y += row.h;
     return row;
   });
@@ -182,21 +202,31 @@ function buildSection(members: Array<ClassMember | string>, opts: ClassBoxOption
 
 function buildCompartments(c: ClassDecl, opts: ClassBoxOptions): ClassBox {
   const hide = c.hide ?? {};
+  const set = lookOf('class', namesOf(c));
+  // A colour written at the class itself wins.
+  const own = c.textColor && c.textColor !== set.text ? c.textColor : undefined;
+  const look: SkinProps = own ? { ...set, text: own, stereoColor: own } : set;
+  const rows = attributeLook(look);
+  // What is set for the rows also holds for the name.
+  const head: SkinProps = { ...rows, ...(look.fontStyle ? { fontStyle: look.fontStyle } : {}) };
+  const small = look.stereoSize ?? amount('defaultFontSize') ?? STEREO_FONT;
+  const spotR = amount('circledCharacterRadius') ?? SPOT_R;
+  const spotW = SPOT_W + (spotR - SPOT_R) * 2;
   const typed = /^([\w$.:]+)<(.+)>$/s.exec(c.name);
-  const name = richText(typed ? typed[1]! : c.name, FONT);
+  const name = dressed(richText(typed ? typed[1]! : c.name, sizeOf(head, FONT), /bold/.test(head.fontStyle ?? '')), head);
   const generic = richText(c.generic ?? typed?.[2] ?? '', STEREO_FONT);
-  const stereo = richText(
-    hide.stereotype || !c.stereotype ? '' : c.stereotype.split(', ').map((s) => `«${s}»`).join('\n'), STEREO_FONT);
-  const spot = hide.circle ? undefined : c.spot ? [c.spot.letter, c.spot.color] as const : SPOTS[c.classKind];
+  const stereo = dressed(richText(
+    hide.stereotype || !c.stereotype ? '' : c.stereotype.split(', ').map((s) => `«${s}»`).join('\n'), small), stereotypeLook(look));
+  const spot = hide.circle || setting('style') === 'strictuml' ? undefined : c.spot ? [c.spot.letter, c.spot.color] as const : SPOTS[c.classKind];
   const scope = opts.textVisibility ? undefined : ICONS[c.visibility ?? 'none'];
   const textW = Math.max(name.w, stereo.w);
-  const headW = (spot ? SPOT_W : 0) + (scope ? 9 : 0) + textW;
-  const headH = Math.max(HEAD_H, stereo.h + name.h + (stereo.h > 0 ? 6 : 14));
+  const headW = (spot ? spotW : 0) + (scope ? 9 : 0) + textW;
+  const headH = Math.max(HEAD_H, spot ? spotR * 2 + 10 : 0, stereo.h + name.h + (stereo.h > 0 ? 6 : 14));
 
   const sections: Section[] = [];
   const add = (members: Array<ClassMember | string>, hidden: boolean | undefined): void => {
     if (hidden || (opts.hideEmptyMembers && members.length === 0)) return;
-    sections.push(buildSection(members, opts));
+    sections.push(buildSection(members, opts, rows));
   };
   const constants = c.enumConstants.map((e) => e.name);
   if (c.members.some((m) => m.separator)) add([...constants, ...c.members], hide.fields && hide.methods);
@@ -205,7 +235,7 @@ function buildCompartments(c: ClassDecl, opts: ClassBoxOptions): ClassBox {
     add(c.members.filter((m) => m.memberKind === 'method'), hide.methods);
   }
 
-  const w = Math.max(headW + PAD_X + (generic.w > 0 ? generic.w - 8 : 0), ...sections.map((s) => s.w + PAD_X * 2));
+  const w = Math.max(opts.minWidth ?? 0, headW + PAD_X + (generic.w > 0 ? generic.w - 8 : 0), ...sections.map((s) => s.w + PAD_X * 2));
   const h = headH + sections.reduce((sum, s) => sum + s.h, 0);
 
   const draw = ({ x, y }: Position): Shape[] => {
@@ -214,19 +244,23 @@ function buildCompartments(c: ClassDecl, opts: ClassBoxOptions): ClassBox {
     const round = Math.min(c.round !== undefined ? c.round / 2 : 2.5, h / 2);
     const shapes: Shape[] = [{ type: 'rect', x, y, w, h, rx: round, ry: round, style }];
     if (c.headerFill) {
-      shapes.push({ type: 'rect', x, y, w, h: headH, rx: round, ry: round, style: { ...style, fill: c.headerFill } });
+      shapes.push(
+        { type: 'rect', x, y, w, h: headH, rx: round, ry: round, style: { fill: c.headerFill, stroke: 'none' } },
+        ...(sections.length > 0 && round > 0
+          ? [{ type: 'rect', x, y: y + headH - round, w, h: round, style: { fill: c.headerFill, stroke: 'none' } } satisfies Shape] : []),
+        { type: 'rect', x, y, w, h, rx: round, ry: round, style: line });
     }
 
     let cx = x + (w - (generic.w > 0 ? generic.w - 8 : 0) - headW - PAD_X) / 2 + 4;
     const cy = y + headH / 2;
     if (spot) {
       shapes.push(
-        { type: 'circle', cx: cx + SPOT_R, cy, r: SPOT_R, style: { fill: spot[1], stroke: STROKE, strokeWidth: 1 } },
+        { type: 'circle', cx: cx + spotR, cy, r: spotR, style: { fill: spot[1], stroke: spotLine(c.classKind), strokeWidth: 1 } },
         {
-          type: 'text', x: cx + SPOT_R, y: cy, text: spot[0], anchor: 'middle', baseline: 'middle',
-          font: { family: 'monospace', size: 17, weight: 'bold', color: '#000' },
+          type: 'text', x: cx + spotR, y: cy, text: spot[0], anchor: 'middle', baseline: 'middle',
+          font: { family: 'monospace', size: amount('circledCharacterFontSize') ?? SPOT_FONT, weight: 'bold', color: '#000' },
         });
-      cx += SPOT_W;
+      cx += spotW;
     }
     if (scope) {
       shapes.push(...visibilityIcon(c.visibility, true, cx + 1, cy + 1));
@@ -270,6 +304,21 @@ function buildCompartments(c: ClassDecl, opts: ClassBoxOptions): ClassBox {
     return undefined;
   };
   return { size: { w, h }, draw, rowOf };
+}
+
+/** Colour around the letter: `skinparam stereotypeCBorderColor`. */
+function spotLine(kind: ClassKind): string {
+  const letter = ({ class: 'C', interface: 'I', enum: 'E', abstract: 'A', annotation: 'N' } as Partial<Record<ClassKind, string>>)[kind];
+  const color = letter && setting(`stereotype${letter}BorderColor`);
+  return color ? cssColor(color) : STROKE;
+}
+
+/** Text in the font of `look`. */
+function dressed(text: RichText, look: SkinProps): RichText {
+  if (!look.text && !look.fontFamily && !look.fontStyle) return text;
+  return {
+    ...text, draw: (...at) => recolorText(text.draw(...at), look), drawCentered: (...at) => recolorText(text.drawCentered(...at), look),
+  };
 }
 
 function drawRow(r: Row, s: Section, x: number, top: number, w: number, c: ClassDecl): Shape[] {

@@ -1,6 +1,8 @@
 import type { StateNode } from '../../ast/state.js';
 import type { Shape, Style } from '../../scene/types.js';
 import type { ClusterFrame } from '../common/clusters.js';
+import type { SkinProps } from '../../parser/common/skin.js';
+import { attributeLook, fontStack, lookOf, radiusOf, sizeOf } from '../common/looks.js';
 import { richText, type RichText } from '../common/text.js';
 import type { BoxSize, Position } from '../common/types.js';
 import { buildElement } from '../container/elements.js';
@@ -31,11 +33,11 @@ export function buildStateBox(node: StateNode, opts: StateBoxOptions): StateBox 
   const style = styleOf(node);
   switch (node.stateKind) {
     case 'initial':
-      return round(10, (cx, cy) => [{ type: 'circle', cx, cy, r: 10, style: { fill: DOT, stroke: DOT, strokeWidth: 1 } }]);
+      return round(10, (cx, cy) => [{ type: 'circle', cx, cy, r: 10, style: { fill: lookOf('start').fill ?? DOT, stroke: DOT, strokeWidth: 1 } }]);
     case 'final':
       return round(11, (cx, cy) => [
         { type: 'circle', cx, cy, r: 11, style: { fill: 'none', stroke: DOT, strokeWidth: 1 } },
-        { type: 'circle', cx, cy, r: 6, style: { fill: DOT, stroke: DOT, strokeWidth: 1 } },
+        { type: 'circle', cx, cy, r: 6, style: { fill: lookOf('stop').fill ?? DOT, stroke: DOT, strokeWidth: 1 } },
       ]);
     case 'history': {
       const mark = richText(node.isDeep ? 'H*' : 'H', 14);
@@ -81,7 +83,7 @@ function plainBox(node: StateNode, style: Style, opts: StateBoxOptions): StateBo
   return {
     size: { w, h }, outline: 'rect',
     draw: ({ x, y }) => tint([
-      { type: 'rect', x, y, w, h, rx: RADIUS, ry: RADIUS, style },
+      { type: 'rect', x, y, w, h, rx: radius(), ry: radius(), style },
       ...(bare ? name.draw(x + w / 2, y + h / 2, 'middle') : [
         { type: 'line' as const, x1: x, y1: y + head, x2: x + w, y2: y + head, style: { ...style, fill: 'none' } },
         ...name.draw(x + w / 2, y + head / 2, 'middle'),
@@ -98,7 +100,7 @@ function receiveBox(node: StateNode, style: Style): StateBox {
   return {
     size: { w, h }, outline: 'rect',
     draw: ({ x, y }) => tint([
-      { type: 'rect', x, y, w, h, rx: RADIUS, ry: RADIUS, style },
+      { type: 'rect', x, y, w, h, rx: radius(), ry: radius(), style },
       {
         type: 'path', d: `M ${x + w / 3} ${y} L ${x + w / 3} ${y + 5} L ${x + w / 3 - 7} ${y + 12} L ${x} ${y + 12}`,
         style: { ...style, fill: 'none' },
@@ -147,7 +149,7 @@ export function compositeFrame(node: StateNode): ClusterFrame {
     draw: ({ x, y }, { w, h }) => {
       const style = styleOf(node);
       const line: Style = { ...style, fill: 'none' };
-      const outline: Shape = { type: 'rect', x, y, w, h, rx: RADIUS, ry: RADIUS, style: { ...style, fill: node.fill ?? 'none' } };
+      const outline: Shape = { type: 'rect', x, y, w, h, rx: radius(), ry: radius(), style: { ...style, fill: node.fill ?? 'none' } };
       if (node.stateKind === 'frame') {
         const tab = name.w + 14;
         return tint([
@@ -156,7 +158,7 @@ export function compositeFrame(node: StateNode): ClusterFrame {
           ...name.draw(x + 4, y + head / 2, 'start'),
         ], node);
       }
-      const r = RADIUS;
+      const r = radius();
       const k = r * 0.45; // Bézier quarter circle
       const rule = (ry: number): Shape => ({ type: 'line', x1: x, y1: ry, x2: x + w, y2: ry, style: line });
       return tint([
@@ -175,8 +177,13 @@ export function compositeFrame(node: StateNode): ClusterFrame {
   };
 }
 
+const lookOfState = (node: StateNode): SkinProps =>
+  attributeLook(lookOf(node.stateKind === 'choice' ? 'diamond' : 'state', node.stereotype ? [node.stereotype] : []));
+const radius = (): number => radiusOf(lookOf('state'), RADIUS);
+
 function texts(node: StateNode, bold = false): { name: RichText; body: RichText } {
-  const size = node.fontSize ?? 14;
+  const look = lookOfState(node);
+  const size = node.fontSize ?? sizeOf(look, 14);
   const heavy = bold || node.fontStyle === 'bold';
   return {
     name: richText(node.name, size, heavy),
@@ -195,14 +202,16 @@ function styleOf(node: StateNode): Style {
 }
 
 /** Apply the font settings to text without a colour of its own. */
-function tint(shapes: Shape[], node: StateNode): Shape[] {
+function tint(shapes: Shape[], source: StateNode): Shape[] {
+  const look = lookOfState(source);
+  const node = { textColor: source.textColor && source.textColor !== lookOf('state').text ? source.textColor : look.text, fontFamily: look.fontFamily };
   if (!node.textColor && !node.fontFamily) return shapes;
   return shapes.map((s) => (s.type !== 'text' ? s : {
     ...s,
     font: {
       ...s.font!,
       ...(node.textColor && s.font!.color === '#000' ? { color: node.textColor } : {}),
-      ...(node.fontFamily && s.font!.family === 'sans-serif' ? { family: node.fontFamily } : {}),
+      ...(node.fontFamily && s.font!.family === 'sans-serif' ? { family: fontStack(node.fontFamily) } : {}),
     },
   }));
 }

@@ -1,4 +1,4 @@
-import type { Shape } from '../../scene/types.js';
+import type { Shape, Style } from '../../scene/types.js';
 import { withoutLinks } from './links.js';
 import { measureText } from '../sequence/measure.js';
 
@@ -129,4 +129,22 @@ export function fitCanvas(
   const dy = pad - minY;
   translateShapes(shapes, dx, dy);
   return { width: maxX + dx + pad, height: maxY + dy + pad };
+}
+
+/** A polygon with the corners in `corners` rounded. */
+export function roundedPolygon(
+  points: Array<[number, number]>, corners: Array<[number, number]>, round: number, style: Style,
+): Shape {
+  if (round <= 0) return { type: 'polygon', points, style };
+  const toward = (from: [number, number], to: [number, number]): string => {
+    const len = Math.hypot(to[0] - from[0], to[1] - from[1]) || 1;
+    const r = Math.min(round, len / 2) / len;
+    return `${from[0] + (to[0] - from[0]) * r} ${from[1] + (to[1] - from[1]) * r}`;
+  };
+  const d = points.map((p, i) => {
+    if (!corners.some((c) => c[0] === p[0] && c[1] === p[1])) return `${i === 0 ? 'M' : 'L'} ${p[0]} ${p[1]}`;
+    const before = toward(p, points[(i + points.length - 1) % points.length]!);
+    return `${i === 0 ? 'M' : 'L'} ${before} Q ${p[0]} ${p[1]} ${toward(p, points[(i + 1) % points.length]!)}`;
+  });
+  return { type: 'path', d: `${d.join(' ')} Z`, style };
 }

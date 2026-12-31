@@ -1,26 +1,28 @@
 import type { ClassRelationship } from '../../ast/class.js';
 import type { ContainerAst, ContainerNode, ContainerRelationship } from '../../ast/container.js';
 import type { DiagramNote } from '../../parser/common/source.js';
+import { cssColor } from '../../parser/common/source.js';
 import type { Scene, Shape } from '../../scene/types.js';
-import { layoutClusters, linkedFrame, packageKey, shiftLevel } from '../common/clusters.js';
+import { layoutClusters, linkedFrame, packageKey } from '../common/clusters.js';
 import { SELF_LOOP_OUT, computeLateralOffsets, drawLayeredEdge, drawLayeredSelfLoop } from '../common/edges.js';
 import { PAGE_PAD, layoutLevel } from '../common/levels.js';
 import { buildNote, noteMargins, placeNotes } from '../common/notes.js';
 import { linked } from '../common/links.js';
+import { edgeLook, setting } from '../common/looks.js';
 import { decoratePage } from '../common/page.js';
 import { snapToBorder } from '../common/ports.js';
-import { fitCanvas, translateShapes, type Rect } from '../common/shapes.js';
-import { expandTextShapes, richText } from '../common/text.js';
+import { fitCanvas, type Rect } from '../common/shapes.js';
+import { expandTextShapes } from '../common/text.js';
 import type { BoxSize, EdgeStyle, Position } from '../common/types.js';
 import { buildElement, elementFrame, isPort, type Element } from './elements.js';
 
 /** Component, deployment and object diagrams. */
 export function layoutContainer(ast: ContainerAst): Scene {
   if (ast.nodes.length === 0) return emptyScene(ast.kind);
+  const common = edgeLook(ast.arrowColor);
   const edgeStyle: EdgeStyle = {
-    color: ast.arrowColor ?? '#181818', fontFamily: 'sans-serif', labelFontSize: ast.arrowFontSize ?? 13, labelBeside: true,
+    ...common, labelFontSize: ast.arrowFontSize ?? common.labelFontSize,
     ...(ast.arrowTextColor ? { labelColor: ast.arrowTextColor } : {}), ...(ast.centered ? { labelCentered: true } : {}),
-    ...(ast.arrowColor ? { markerColor: ast.arrowColor } : {}),
   };
   const opts = { componentStyle: ast.componentStyle, hideStereotypes: ast.hideStereotypes, wrapWidth: ast.wrapWidth };
 
@@ -91,14 +93,10 @@ export function layoutContainer(ast: ContainerAst): Scene {
     layoutLevel: (ids, sizes, levelRels, hints) =>
       layoutLevel(ids, sizes, levelRels, ast.direction ?? 'TB', hints),
   });
-  const title = richText(ast.title, 14, true);
-  const top = ast.title ? title.h + 10 : 0;
-  translateShapes(level.frames, 0, top);
-  const placed = shiftLevel(level, top);
-  const { positions } = placed;
+  const { positions } = level;
   const sizes = new Map<string, BoxSize>([...level.sizes, ...[...elements].map(([id, e]) => [id, e.size] as const)]);
 
-  snapPorts(ast.nodes, positions, sizes, placed.centers!);
+  snapPorts(ast.nodes, positions, sizes, level.centers);
 
   const shapes: Shape[] = [...level.frames];
   const drawable = level.drawable;
@@ -107,7 +105,7 @@ export function layoutContainer(ast: ContainerAst): Scene {
   const solid = [...elements.keys()].map((id): [string, Rect] => [id, { ...positions.get(id)!, ...sizes.get(id)! }]);
   for (const edge of drawable) {
     shapes.push(...linked(drawLayeredEdge({
-      ...edge, positions, sizes, centers: placed.centers!, style: edgeStyle, lateralOffset: offsets.get(edge) ?? 0,
+      ...edge, positions, sizes, centers: level.centers, style: edgeStyle, lateralOffset: offsets.get(edge) ?? 0,
       curve: 'bezier', placedLabels, ellipses: usecases,
       obstacles: solid.filter(([id]) => !within(id, edge.fromId) && !within(id, edge.toId)).map(([, r]) => r), lr: ast.direction === 'LR',
     }), edge.rel.link));
@@ -121,22 +119,17 @@ export function layoutContainer(ast: ContainerAst): Scene {
 
   const boxes = new Map([...positions].map(([id, p]) => [id, { ...p, ...sizes.get(id)! }]));
   let canvas = placeNotes(
-    shapes, { width: placed.width, height: placed.height }, boxes,
+    shapes, { width: level.width, height: level.height }, boxes,
     attached, rels, PAGE_PAD);
   canvas = fitCanvas(shapes, canvas.width, canvas.height, PAGE_PAD);
 
-  const footer = ast.footer ? richText(ast.footer.replace(/\\n/g, '\n'), 12) : null;
-  const width = Math.max(canvas.width, title.w + PAGE_PAD * 2, (footer?.w ?? 0) + PAGE_PAD * 2);
-  translateShapes(shapes, (width - canvas.width) / 2, 0);
-  if (ast.title) shapes.push(...title.drawCentered(width / 2, PAGE_PAD + title.h / 2));
-  if (footer) {
-    for (const s of footer.draw(width / 2, canvas.height + footer.h / 2, 'middle')) {
-      shapes.push(s.type === 'text' ? { ...s, font: { ...s.font!, color: '#888' } } : s);
-    }
-    canvas.height += footer.h + 8;
-  }
+  const ground = setting('backgroundColor');
   return decoratePage(
-    { width, height: canvas.height, background: ast.background ?? '#fff', children: expandTextShapes(shapes) }, ast.page);
+    { ...canvas, background: ast.background ?? (ground ? cssColor(ground) : '#fff'), children: expandTextShapes(shapes) },
+    {
+      ...ast.page, ...(ast.title ? { title: { text: ast.title } } : {}),
+      ...(ast.footer ? { footer: { text: ast.footer.replace(/\\n/g, '\n') } } : {}),
+    });
 }
 
 function toNote(n: ContainerNode, rels: ContainerRelationship[], keyOf: (id: string) => string): DiagramNote {

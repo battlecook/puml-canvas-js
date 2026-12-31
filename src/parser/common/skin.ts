@@ -24,6 +24,19 @@ export interface SkinProps {
   fontStyle?: string;
   stereoColor?: string;
   stereoSize?: number;
+  stereoFamily?: string;
+  /** Font style of the rows below the name: `ClassAttributeFontStyle`. */
+  attrStyle?: string;
+  /** `SequenceGroupBodyBackgroundColor`. */
+  body?: string;
+  /** `SequenceGroupHeaderFontName` and `…FontSize`. */
+  headerFamily?: string;
+  headerSize?: number;
+  /** `ActivityStartColor`, `ActivityStopColor`, `ActivityEndColor` and `ActivityBarColor`. */
+  startColor?: string;
+  stopColor?: string;
+  endColor?: string;
+  barColor?: string;
   diagonal?: number;
 }
 
@@ -42,9 +55,12 @@ export interface Skin {
 
 const KINDS = 'actor|agent|artifact|boundary|card|circle|cloud|collections|component|control|database|entity|' +
   'file|folder|frame|hexagon|interface|label|map|node|object|package|person|port|process|action|queue|rectangle|' +
-  'sequencebox|legend|stack|storage|usecase|arrow|note|class|state|participant|lifeline|delay|reference|divider|box|group|diamond';
+  'sequencebox|legend|stack|storage|usecase|arrow|note|class|state|participant|lifeline|delay|reference|divider|box|group|diamond|' +
+  'activitydiamond|activity|partition|swimlane|title|header|footer|caption';
+/** Texts around a diagram, which `<style>` has at the top or right in the diagram. */
+const PAGE = /^(?:title|header|footer|legend|caption)$/i;
 const KIND_PREFIX = new RegExp(`^(${KINDS})(?=[A-Z]|$|<<)`, 'i');
-const PROPERTY = /^(background|headerbackground|headerfont|arrow|line|border|font|text)?(color|style|thickness)$/i;
+const PROPERTY = /^(background|headerbackground|bodybackground|headerfont|arrow|line|border|font|text)?(color|style|thickness)$/i;
 
 const color = (v: string): string | undefined =>
   (/^(?:transparent|none)$/i.test(v.replace(/^#/, '')) ? 'none' : cssColor(v.replace(/^#(?=#)/, '')) || undefined);
@@ -65,7 +81,27 @@ function property(name: string, value: string): SkinProps | null {
   if (font === 'name') return { fontFamily: v.replace(/["<>]/g, '') };
   if (font === 'size') return Number(v) > 0 ? { fontSize: Number(v) } : null;
   if (font === 'style') return { fontStyle: v.toLowerCase() };
-  const stereo = /^stereotypefont(color|size)$/i.exec(name)?.[1]?.toLowerCase();
+  const part = /^(attribute|header)font(color|name|size|style)$/i.exec(name);
+  if (part && !/^headerfontcolor$/i.test(name)) {
+    const inner = property(`Font${part[2]!}`, v);
+    if (!inner) return null;
+    const { text, fontFamily, fontSize, fontStyle } = inner;
+    if (part[1]!.toLowerCase() === 'header') {
+      return { ...(fontFamily ? { headerFamily: fontFamily } : {}), ...(fontSize ? { headerSize: fontSize } : {}) };
+    }
+    // Name and rows share everything but the style; what is set last counts.
+    return {
+      ...(text ? { text } : {}), ...(fontFamily ? { fontFamily } : {}),
+      ...(fontSize ? { fontSize } : {}), ...(fontStyle ? { attrStyle: fontStyle } : {}),
+    };
+  }
+  const dot = /^(start|stop|end|bar)color$/i.exec(name)?.[1]?.toLowerCase() as 'start' | 'stop' | 'end' | 'bar' | undefined;
+  if (dot) {
+    const c = color(v);
+    return c ? { [`${dot}Color`]: c } : null;
+  }
+  const stereo = /^stereotypefont(color|size|name)$/i.exec(name)?.[1]?.toLowerCase();
+  if (stereo === 'name') return { stereoFamily: v.replace(/["<>]/g, '') };
   if (stereo === 'color') {
     const c = color(v);
     return c ? { stereoColor: c } : null;
@@ -80,6 +116,7 @@ function property(name: string, value: string): SkinProps | null {
     if (!c) return null;
     if (what === 'background') return { fill: c };
     if (what === 'headerbackground') return { header: c };
+    if (what === 'bodybackground') return { body: c };
     if (what === 'headerfont') return { headerText: c };
     if (what === 'arrow') return { arrow: c };
     // `ArrowColor` arrives here as the `Color` of kind `arrow`.
@@ -133,21 +170,27 @@ export function readSkin(source: string): Skin {
       ?? /^(\w+)\s*(?:<<\s*([^>]+?)\s*>>)?()\s*(\S.*)$/.exec(text);
     if (!m) continue;
     // Sequence settings may carry the diagram's name: `sequenceArrowColor`.
-    let name = m[1]!.replace(/^sequence(?=[A-Z])/, '');
+    let name = m[1]!.replace(/^[sS]equence(?=[A-Z])/, '');
     let value = m[4]!;
     // `rectangle<<x>>FontColor red` puts the property after the stereotype.
     if (m[2] && m[3]) name += m[3];
     else if (m[3]) value = `${m[3]} ${value}`;
     const stereotype = m[2] ?? scope?.stereotype;
     let kind = scope?.kind;
+    const full = `${kind ?? ''}${name}`.toLowerCase();
     const prefix = kind ? null : KIND_PREFIX.exec(name);
     if (prefix && prefix[1]!.length < name.length) {
       kind = prefix[1]!;
       name = name.slice(kind.length);
     }
     const isElement = kind !== undefined || stereotype !== undefined || /^round/i.test(name);
+    // Only arrows have a thickness without saying of what.
+    if (/^thickness$/i.test(name) && kind && !/^arrow$/i.test(kind)) continue;
+    // `ArrowColor` inside an element block is about the arrows after all.
+    const arrows = scope?.kind && /^arrow(?=.)/i.test(name) ? name.slice(5) : '';
+    if (arrows) add('arrow', stereotype, property(arrows, value));
     if (isElement) add(kind, stereotype, property(name, value));
-    else skin.globals.set(name.toLowerCase(), value);
+    if (!stereotype) skin.globals.set(full, value);
   }
 
   // `<style>` blocks: the innermost selector decides what a rule applies to.
@@ -161,7 +204,12 @@ export function readSkin(source: string): Skin {
       else {
         const m = /^(\w+)\s*:?\s+(\S.*)$/.exec(text) ?? /^(\w+):(\S.*)$/.exec(text);
         const selector = path[path.length - 1];
-        if (!m || !selector || /^(?:document|title|header|footer|legend|caption|root|group)$/i.test(selector)) continue;
+        if (!m || !selector) continue;
+        if (/^document$/i.test(selector) && /^BackgroundColor$/i.test(m[1]!)) skin.globals.set('backgroundcolor', m[2]!);
+        // Lines have a `LineColor` here, not a `BorderColor`.
+        if (/^(?:document|root|group)$/i.test(selector) || /^BorderColor$/i.test(m[1]!)) continue;
+        // `header` is also a part of some elements.
+        if (PAGE.test(selector) && !path.slice(0, -1).every((p) => /^document$|diagram$/i.test(p))) continue;
         // `.warning { state { … } }` styles states with that stereotype.
         const scope = path.slice(0, -1).reverse().find((p) => p.startsWith('.'))?.slice(1);
         for (const sel of selector.split(',').map((s) => s.trim())) {
@@ -172,7 +220,7 @@ export function readSkin(source: string): Skin {
             if (props?.fill && /diagram$/i.test(sel) && !skin.globals.has('backgroundcolor')) {
               skin.globals.set('backgroundcolor', m[2]!);
             }
-          } else add(sel, scope, props);
+          } else add(/^diamond$/i.test(sel) && path.some((p) => /^activityDiagram$/i.test(p)) ? 'activitydiamond' : sel, scope, props);
         }
       }
     }

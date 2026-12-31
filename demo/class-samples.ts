@@ -1179,4 +1179,36 @@ class Bus [[https://example.org/bus{Tooltip of Bus}]] {
 Car --> Bus [[https://example.org/relation]] : uses
 @enduml`,
   },
+  {
+    title: '88. Shadows and corners',
+    source: `@startuml
+skinparam shadowing true
+skinparam roundCorner 20
+skinparam linetype ortho
+skinparam classAttributeFontColor #555555
+skinparam packageBackgroundColor #F8F8FF
+package Shop {
+  class Order {
+    +total()
+  }
+}
+class Customer
+class Product
+Order --> Customer : placed by
+Order --> Product : contains
+@enduml`,
+  },
+  {
+    title: '89. Handwritten',
+    source: `@startuml
+!option handwritten true
+class Car {
+  +wheels
+  +run()
+}
+interface Vehicle
+Vehicle <|.. Car
+note right of Car : drawn by hand
+@enduml`,
+  },
 ];

@@ -11,19 +11,12 @@ export interface PageText {
   align?: HorizontalSide;
 }
 
-/** `skinparam LegendBackgroundColor` and the like. */
-export interface LegendLook {
-  fill?: string;
-  stroke?: string;
-  text?: string;
-}
-
 export interface PageElements {
   title?: PageText;
   header?: PageText;
   footer?: PageText;
   caption?: PageText;
-  legend?: PageText & { top?: boolean; look?: LegendLook };
+  legend?: PageText & { top?: boolean };
   /** Frame around the whole diagram, with this label. */
   mainframe?: PageText;
 }
