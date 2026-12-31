@@ -58,6 +58,7 @@ function parseWords(line: string): DeclResult | null {
   let bracketed = false;
   const stereotypes: string[] = [];
   const styles: string[] = [];
+  const tags: string[] = [];
 
   const take = (re: RegExp): RegExpExecArray | null => {
     const hit = re.exec(line.slice(pos));
@@ -86,10 +87,10 @@ function parseWords(line: string): DeclResult | null {
       if (!assign(t[1]!.trim(), true)) return null;
     } else if ((t = take(/^"([^"]*)"/))) {
       if (!assign(t[1]!, true)) return null;
-    } else if ((t = take(/^#[^\s{]+/))) styles.push(t[0]);
+    } else if ((t = take(/^#(?![-.=~])[^\s{]+/))) styles.push(t[0]);
     else if (take(/^\{$/)) open = true;
     else if (name && take(/^as(?=\s)/i)) afterAs = true;
-    else if (name && !afterAs && take(/^\$\S+/)) continue;
+    else if (name && !afterAs && (t = take(/^\$\S+/))) tags.push(t[0]);
     else if ((t = take(/^\(([^()]+)\)/) ?? take(/^:([^:]+):/))) {
       if (!assign(t[1]!.trim(), true)) return null;
       if (take(/^\//)) business = true;
@@ -112,6 +113,7 @@ function parseWords(line: string): DeclResult | null {
 
   const node: ContainerNode = { id, name: unescapeLabel(text), nodeKind: kind, attributes: [], children: [] };
   if (business) node.business = true;
+  if (tags.length > 0) node.tags = tags;
   if (stereotypes.length > 0) node.stereotype = stereotypes.join(', ');
   if (bracketed) {
     const blocks = parseLabelBlocks(node.name);

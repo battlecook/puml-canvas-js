@@ -8,6 +8,7 @@ const GREEN = '#006400';
 const FILL = '#E2E2F0';
 const RECT_FILL = '#F1F1F1';
 const FONT = 12;
+const VALUE_FONT = 14;
 const BOX_H = 24;
 const POINT = 12;
 const WAVE_H = 14;
@@ -284,17 +285,18 @@ function analogTrack(track: TimingTrack, segments: Segment[], line: Style, text:
   const min = track.min ?? Math.min(0, ...values);
   let max = track.max ?? Math.max(0, ...values);
   if (max <= min) max = min + 1;
-  const height = track.height ?? 100;
+  // Half a line above and below stays free.
+  const height = (track.height ?? 100) - 16;
   const level = (v: number): number => height * (1 - (v - min) / (max - min));
   const decimal = (v: number): string => (Number.isInteger(v) ? v.toFixed(1) : String(Number(v.toFixed(4))));
   const ticks: Array<[number, RichText]> = [];
   if (track.ticks && (max - min) / track.ticks <= 200) {
     for (let k = Math.ceil(min / track.ticks); k * track.ticks <= max; k++) {
-      ticks.push([k * track.ticks, richText(decimal(k * track.ticks), FONT, true)]);
+      ticks.push([k * track.ticks, richText(decimal(k * track.ticks), VALUE_FONT)]);
     }
   } else {
-    ticks.push([max, richText(track.max === undefined ? decimal(max) : String(max), FONT, true)]);
-    ticks.push([min, richText(track.min === undefined ? decimal(min) : String(min), FONT, true)]);
+    ticks.push([max, richText(track.max === undefined ? decimal(max) : String(max), VALUE_FONT)]);
+    ticks.push([min, richText(track.min === undefined ? decimal(min) : String(min), VALUE_FONT)]);
   }
   const valueAt = (time: number): number => {
     let value = values[0] ?? min;
@@ -310,15 +312,15 @@ function analogTrack(track: TimingTrack, segments: Segment[], line: Style, text:
     return value;
   };
   return {
-    height, above: 0,
-    labelWidth: Math.max(...ticks.map(([, t]) => t.w)),
+    height, above: 1,
+    labelWidth: Math.max(...ticks.map(([, t]) => t.w)) + 3.5,
     before: segments[0]?.from === null ? 40 : 0,
     draw(y, r) {
       const shapes: Shape[] = [];
       for (const [v, label] of ticks) {
         const ty = y + level(v);
         if (track.ticks) shapes.push(seg(r.xBefore, ty, r.xEnd, ty, { stroke: INK, strokeWidth: 0.5, strokeDasharray: '3,5' }));
-        shapes.push(...ink(label.draw(r.xBefore - 3, ty, 'end'), text));
+        shapes.push(...ink(label.draw(r.xBefore - 4.5, ty, 'end'), text));
       }
       const path = points.map((p): [number, number] => [xOf(r, p.from, r.xBefore), y + level(p.item.state)]);
       if (path.length > 0) path.push([r.xEnd, path[path.length - 1]![1]]);

@@ -24,6 +24,9 @@ function lookOf(kind: 'ebnf' | 'regex', rules: StyleRule[]): RailLook {
   };
 }
 
+/** Every drawing has this much around it, titles included. */
+const MARGIN = { before: 10, after: 10 };
+
 export function layoutEbnf(ast: EbnfAst): Scene {
   if (ast.items.length === 0) return emptyTree('ebnf');
   const rules = ast.styles ?? [];
@@ -71,7 +74,7 @@ export function layoutEbnf(ast: EbnfAst): Scene {
   }
   return decoratePage({
     width: right + PAGE, height: y + PAGE - 5, background: pageColor(rules, 'ebnf', ast.background), children: shapes,
-  }, ast.page);
+  }, ast.page, MARGIN);
 }
 
 export function layoutRegex(ast: RegexAst): Scene {
@@ -84,7 +87,7 @@ export function layoutRegex(ast: RegexAst): Scene {
     return decoratePage({
       width: Math.max(...lines.map((l) => l.length)) * 8.5 + 30, height: 70, background,
       children: lines.map((text, i) => label(text, 15, 24 + i * 22, look, { family: 'monospace', color: i === 0 ? look.text : '#A00' })),
-    }, ast.page);
+    }, ast.page, MARGIN);
   }
   const { names } = ast;
   const track = buildRail(ast.expr, { ...look, ...(names ? { nameOf: (t: string) => descriptiveName(t, names) } : {}) });
@@ -92,5 +95,5 @@ export function layoutRegex(ast: RegexAst): Scene {
   return decoratePage({
     width: track.w + pad * 2, height: track.up + track.down + pad * 2, background,
     children: track.draw(pad, pad + track.up),
-  }, ast.page);
+  }, ast.page, MARGIN);
 }

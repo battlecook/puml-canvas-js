@@ -1,4 +1,5 @@
 import type { Renderer } from '../renderer.js';
+import { runWidth } from '../../layout/sequence/measure.js';
 import type {
   Baseline,
   CircleShape,
@@ -220,13 +221,18 @@ export class SvgRenderer implements Renderer<SVGSVGElement> {
   }
 
   private renderText(s: TextShape): SVGElement {
+    // Spaces at the ends and in a row would be dropped.
+    const text = s.text.replace(/\t/g, '    ').replace(/^ | $| (?= )|(?<= ) /g, '\u00a0');
+    // The layout counts on a certain width, whatever font the viewer has.
+    const width = runWidth(text, s.font?.family, s.font?.size ?? 12, s.font?.weight === 'bold');
     const el = svgEl(this.doc, 'text', {
       x: s.x, y: s.y,
+      textLength: width === undefined ? undefined : Math.round(width * 100) / 100,
       'text-anchor': anchorAttr(s.anchor),
       'dominant-baseline': baselineAttr(s.baseline),
       ...fontAttrs(s.font),
     });
-    el.textContent = s.text;
+    el.textContent = text;
     return el;
   }
 

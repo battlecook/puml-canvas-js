@@ -5,7 +5,7 @@ import {
   layoutClusters, packageKey, linkedFrame, type ClusterFrame, type ClusterInput, type LevelResult,
 } from '../common/clusters.js';
 import { SELF_LOOP_OUT, computeLateralOffsets, drawLayeredEdge, drawLayeredSelfLoop } from '../common/edges.js';
-import { PAGE_PAD, layoutLevel } from '../common/levels.js';
+import { PAGE_MARGIN, PAGE_PAD, layoutLevel } from '../common/levels.js';
 import { noteMargins, placeNotes } from '../common/notes.js';
 import { decoratePage } from '../common/page.js';
 import { linked } from '../common/links.js';
@@ -24,7 +24,9 @@ const EMPTY: Scene = {
   }],
 };
 
-const REGION_FRAME: ClusterFrame = { minWidth: 0, header: 0, draw: () => [] };
+const REGION_FRAME: ClusterFrame = { minWidth: 0, header: 0, pad: { left: 7, top: 6, right: 7, bottom: 8 }, draw: () => [] };
+/** Room between the ranks in a composite state that no line leads into. */
+const INNER_GAPS = { node: 35, rank: 36 };
 const regionId = (state: string, index: number): string => `${state}::region${index}`;
 
 export function layoutState(ast: StateAst): Scene {
@@ -41,6 +43,15 @@ export function layoutState(ast: StateAst): Scene {
   const composites: StateNode[] = [];
   const order: string[] = [];
   const regionAxis = new Map<string, 'vertical' | 'horizontal'>();
+  const closed = new Set<string>();
+  const crossed = (node: StateNode): boolean => {
+    const inside = new Set<string>();
+    const collect = (nodes: StateNode[]): void => nodes.forEach((n) => { inside.add(n.id); collect(n.children); });
+    collect(node.children);
+    const out = ast.transitions.some((t) => inside.has(t.source) !== inside.has(t.target));
+    if (!out) for (const n of node.children) closed.add(n.children.length > 0 ? packageKey(n.id) : n.id);
+    return out;
+  };
   const visit = (nodes: StateNode[], parentOf: (n: StateNode) => string | undefined): void => {
     for (const node of nodes) {
       const parentId = parentOf(node);
@@ -52,7 +63,7 @@ export function layoutState(ast: StateAst): Scene {
         continue;
       }
       composites.push(node);
-      clusters.push({ id: node.id, parentId, frame: linkedFrame(compositeFrame(node), node.link) });
+      clusters.push({ id: node.id, parentId, frame: linkedFrame(compositeFrame(node, crossed(node)), node.link) });
       const regions = node.regions ?? [];
       regions.forEach((_, i) => {
         order.push(packageKey(regionId(node.id, i)));
@@ -88,7 +99,9 @@ export function layoutState(ast: StateAst): Scene {
     pagePad: PAGE_PAD,
     layoutLevel: (ids, sizes, levelRels, hints) => {
       const axis = regionAxis.get(ids[0] ?? '');
-      return axis ? stackRegions(ids, sizes, axis) : layoutLevel(ids, sizes, levelRels, direction, { ...hints, looseInOneRow: true });
+      return axis ? stackRegions(ids, sizes, axis) : layoutLevel(ids, sizes, levelRels, direction, {
+        ...hints, looseInOneRow: true, ...(closed.has(ids[0] ?? '') ? { gaps: INNER_GAPS } : {}),
+      });
     },
   });
   const { positions, sizes, centers } = level;
@@ -131,9 +144,10 @@ export function layoutState(ast: StateAst): Scene {
   const anchors = new Map([...positions].filter(([key]) => !regionAxis.has(key)).map(([key]) => [key, rectOf(key)]));
   let canvas = placeNotes(shapes, { width: level.width, height: level.height }, anchors, notes, rels, PAGE_PAD);
   canvas = fitCanvas(shapes, canvas.width, canvas.height, PAGE_PAD);
+  canvas = { width: canvas.width + PAGE_MARGIN.after, height: canvas.height + PAGE_MARGIN.after };
   return decoratePage(
     { ...canvas, background: ast.background ?? '#fff', children: expandTextShapes(shapes) },
-    { ...ast.page, ...(ast.title ? { title: { text: ast.title } } : {}) });
+    { ...ast.page, ...(ast.title ? { title: { text: ast.title } } : {}) }, PAGE_MARGIN);
 }
 
 /** `A <-- B` runs from B to A, with B above. */

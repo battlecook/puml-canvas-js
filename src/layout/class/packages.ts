@@ -14,7 +14,7 @@ interface Title { text: RichText; look: SkinProps }
 
 function titleOf(pkg: ClassPackage): Title {
   const look = lookOf('package');
-  const text = richText(pkg.name, sizeOf(look, 13), !/plain|normal/.test(look.fontStyle ?? ''));
+  const text = richText(pkg.name, sizeOf(look, 14), !/plain|normal/.test(look.fontStyle ?? ''));
   return {
     look,
     text: {
@@ -23,13 +23,14 @@ function titleOf(pkg: ClassPackage): Title {
   };
 }
 
-const headerHeight = (title: Title): number => Math.max(16, title.text.h) + 8;
+const headerHeight = (title: Title): number => Math.max(16, title.text.h) + 6;
 
 export function packageFrame(pkg: ClassPackage): ClusterFrame {
   const title = titleOf(pkg);
   return {
-    minWidth: title.text.w + 24,
-    header: headerHeight(title),
+    minWidth: title.text.w + 16,
+    // Up to the padding every cluster has.
+    header: title.text.h + 2.7,
     draw: (pos, size) => drawFrame(pkg, title, pos, size),
   };
 }

@@ -8,14 +8,14 @@ export function snapToBorder(
 ): void {
   const { positions, sizes, centers } = at;
   const sorted = [...ids].sort((a, b) => positions.get(a)!.x - positions.get(b)!.x);
-  const total = sorted.reduce((s, id) => s + sizes.get(id)!.w, 0);
-  const gap = Math.max(8, (owner.w - total) / (sorted.length + 1));
-  let x = owner.x + gap;
+  let x = -Infinity;
   for (const id of sorted) {
     const { w, h } = sizes.get(id)!;
+    // Where the lines led it, but not on top of another one.
+    x = Math.max(x, positions.get(id)!.x);
     const cy = owner.y + (edge === 'bottom' ? owner.h : 0);
     positions.set(id, { x, y: cy - h / 2 });
     centers.set(id, { cx: x + w / 2, cy });
-    x += w + gap;
+    x += w + 8;
   }
 }

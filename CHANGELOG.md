@@ -10,8 +10,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Sizes and distances follow PlantUML's.** Text is measured with the widths
+  of the font PlantUML uses, and SVG texts carry that width as `textLength`, so
+  that they fit their boxes in any font. Paddings, gaps between ranks, clusters
+  and rows, arrow heads, page margins and the inside of activity, network,
+  state and timing diagrams were set to what PlantUML draws. All diagrams
+  change slightly in size.
+- Names without a declaration in deployment diagrams are interfaces (circles).
+- `remove $name` in component diagrams removes elements with that tag, no
+  longer one whose name it is.
+
 ### Added
 
+- Ball-and-socket marks on lines: `-0-`, `-(0-`, `-0)-`, `-(0)-`, and `--0`,
+  `--(`, `--(0` at their ends. Lines with them used to lose their elements.
+- `restore`, `remove *`, `remove @unlinked`, `remove <<stereotype>>` and
+  `$tags` in component and deployment diagrams.
+- `map` in class diagrams, packages from dotted object names, use cases next to
+  components, `skinparam componentStyle uml1`.
 - **Styling: most `skinparam`s that were ignored now work in all kinds of UML
   diagrams.** Title, header, footer, caption and legend; colours, fonts and
   borders of notes and arrows; `default` fonts; class attributes, stereotypes

@@ -170,9 +170,8 @@ describe('component parser', () => {
     expect(a.nodes[2]).toMatchObject({ id: 'dollarC2', name: '$C2', nodeKind: 'component' });
   });
 
-  it('drops components mentioned by `remove <id>`', () => {
-    // Same input as the class-diagram remove test (Task #30), now exercising
-    // the component parser. All three components disappear from the AST.
+  it('drops components by id and by tag', () => {
+    // `$C1` is the name of the first one, not a tag of it: PlantUML keeps it.
     const a = parseComponent([
       '@startuml',
       'component [$C1]',
@@ -183,8 +182,17 @@ describe('component parser', () => {
       'remove dollarC2',
       '@enduml',
     ].join('\n'));
-    expect(a.nodes).toHaveLength(0);
+    expect(a.nodes.map((n) => n.name)).toEqual(['$C1']);
     expect(a.relationships).toHaveLength(0);
+  });
+
+  it('restores what was removed, and removes what has no lines', () => {
+    const ids = (...lines: string[]) =>
+      parseComponent(['@startuml', '[A] $x', '[B] $x', '[C]', '[A] --> [B]', ...lines, '@enduml'].join('\n')).nodes.map((n) => n.id);
+    expect(ids('remove $x')).toEqual(['C']);
+    expect(ids('remove *', 'restore $x')).toEqual(['A', 'B']);
+    expect(ids('remove @unlinked')).toEqual(['A', 'B']);
+    expect(ids('hide stereotype')).toEqual(['A', 'B', 'C']);
   });
 
   it('drops relationships involving removed components', () => {

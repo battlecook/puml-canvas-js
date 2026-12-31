@@ -28,7 +28,7 @@ export type RankedLayout = (
  * into one row (a column in LR mode) that the inner layout sees as one box.
  */
 export function withRows(
-  ids: string[], sizes: Map<string, BoxSize>, rels: ClassRelationship[],
+  ids: string[], full: Map<string, BoxSize>, rels: ClassRelationship[],
   direction: 'TB' | 'LR', inner: RankedLayout, attach?: Attachments,
 ): LevelResult {
   const known = new Set(ids);
@@ -92,7 +92,7 @@ export function withRows(
     const plain = new Map(rels.filter((r) => attach?.has(r)).map((r) => [r, {
       source: within(r, 'source') ?? 0, target: within(r, 'target') ?? 0,
     }]));
-    return inner(ids, sizes, rels, plain);
+    return inner(ids, full, rels, plain);
   }
 
   const rows = [...new Set(row.values())];
@@ -116,6 +116,10 @@ export function withRows(
     return gap;
   };
 
+  const sizes = new Map(full);
+  for (const members of rows) {
+    if (members.length > 1) for (const id of members) sizes.set(id, { ...full.get(id)!, ...full.get(id)!.tight });
+  }
   const innerSizes = new Map(sizes);
   const offsets = new Map<string, Position>();
   for (const members of rows) {
@@ -167,7 +171,8 @@ export function withRows(
     const off = offsets.get(id) ?? { x: 0, y: 0 };
     const s = sizes.get(id)!;
     const pos = { x: base.x + off.x, y: base.y + off.y };
-    positions.set(id, pos);
+    const whole = full.get(id)!;
+    positions.set(id, { x: pos.x - (whole.w - s.w) / 2, y: pos.y - (whole.h - s.h) / 2 });
     centers.set(id, { cx: pos.x + s.w / 2, cy: pos.y + s.h / 2 });
   }
   const drawable: DrawableEdge[] = (res.drawable ?? []).map((e) => {

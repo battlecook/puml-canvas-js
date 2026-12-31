@@ -112,8 +112,15 @@ export type RelationKind =
   | 'composition'
   | 'aggregation';
 
+/** What a line has in its middle: `-(0)-`, `-0)-`, `-(0-`, `-0-`. */
+export type MiddleMark = 'ring' | 'socket-start' | 'socket-end' | 'sockets';
+
 export type EndMarker =
   | 'none'
+  /** `--0`, `--(` and `--(0`. */
+  | 'ring'
+  | 'socket'
+  | 'ring-socket'
   | 'arrow'
   /** A plain triangle (`->>`). */
   | 'arrow-closed'
@@ -185,6 +192,7 @@ export interface ClassRelationship {
   lineStyle?: 'solid' | 'dashed' | 'dotted' | 'bold' | 'hidden';
   /** Stroke width from `-[thickness=N]->`. */
   lineWidth?: number;
+  middle?: MiddleMark;
   /** Label colour from a trailing `#text:<color>`. */
   textColor?: string;
 }

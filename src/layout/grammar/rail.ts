@@ -157,7 +157,7 @@ export function buildRail(root: GrammarExpr, look: RailLook): Track {
     const back = body.up + 7;
     const w = Math.max(body.w + LOOP * 2, times ? widthOf(times, 12) : 0);
     const lead = (w - body.w) / 2;
-    const up = back + 5 + (times ? 15 + 12 * LINE - 5 : 0);
+    const up = back + 5 + (times ? 1 + 12 * LINE : 0);
     return {
       w, up, down: body.down,
       draw: (x, y) => {

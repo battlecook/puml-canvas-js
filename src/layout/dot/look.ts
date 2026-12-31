@@ -100,7 +100,7 @@ export function fontOf(attrs: DotAttrs, name = str(attrs, 'fontname') ?? 'Times'
 /** Widths relative to the sans-serif ones that are measured. */
 export function widthOf(text: string, font: Font): number {
   if (font.family.endsWith('monospace')) return [...text].length * font.size * 0.602;
-  return measureText(text, font.size).width * (font.family.endsWith(',serif') || font.family === 'serif' ? 0.92 : 1) * (font.bold ? 1.05 : 1);
+  return measureText(text, font.size).width * (font.family.endsWith(',serif') || font.family === 'serif' ? 0.87 : 0.94) * (font.bold ? 1.05 : 1);
 }
 
 export const lineHeight = (font: Font): number => font.size * 1.2;

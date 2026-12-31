@@ -186,7 +186,7 @@ export function layoutTiming(ast: TimingAst): Scene {
     for (const t of axis.labelled) {
       const label = richText(axis.format(t), AXIS_FONT);
       if (x(t) - label.w / 2 < free) continue;
-      free = x(t) + label.w / 2 + 3;
+      free = x(t) + label.w / 2;
       shapes.push(...paint(label.drawCentered(x(t), bottom + 13), INK));
     }
     height += 20;
@@ -201,7 +201,7 @@ export function layoutTiming(ast: TimingAst): Scene {
       scene.width = Math.max(scene.width, s.x + richText(s.text, s.font?.size ?? FONT, s.font?.weight === 'bold').w + INSET);
     }
   }
-  return decoratePage(scene, { ...ast.page, ...(ast.title ? { title: { text: ast.title } } : {}) });
+  return decoratePage(scene, { ...ast.page, ...(ast.title ? { title: { text: ast.title } } : {}) }, { before: 10, after: 10 });
 }
 
 const overlap = (a: Rect, b: Rect): number =>

@@ -35,6 +35,10 @@ import { extractSprites } from './common/sprites.js';
 import { isTheme, themeSkinparams } from '../theme/index.js';
 import type { Sprite } from '../scene/sprite.js';
 
+/** Elements of component and deployment diagrams, next to which use cases may stand. */
+const OTHER_ELEMENTS =
+  /^\s*(?:\[[^\]\n]+\]|(?:component|interface|node|boundary|control|entity|collections|artifact|agent|card|cloud|file|folder|frame|hexagon|stack|storage|person)\s+[^\s:=.-])|[-.=~>]\s+\[[^\]\n]+\]\s*(?::.*)?$/im;
+
 export function parse(source: string, options?: PreprocessOptions): DiagramAst {
   return parsePreprocessed(preprocess(source, options).source);
 }
@@ -129,8 +133,16 @@ function parseDiagram(source: string, sprites: Record<string, Sprite>, themed: s
     return parseSequence(source, styling);
   }
 
+  if (detection.kind === 'class' && /^\s*(?:\(\)\s*["\w]|label\s)/im.test(source) && !/^\s*(?:class|enum|abstract|annotation|exception|struct)\b/im.test(source)) {
+    return parseDeployment(source, styling);
+  }
+
   if (detection.kind === 'class') {
     return parseClass(source, styling);
+  }
+
+  if (detection.kind === 'usecase' && OTHER_ELEMENTS.test(extractPage(source).source.replace(/^\s*note\b.*$/gim, ''))) {
+    return parseDeployment(source, styling);
   }
 
   if (detection.kind === 'usecase') {

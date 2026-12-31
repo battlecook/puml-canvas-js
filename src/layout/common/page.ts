@@ -6,8 +6,22 @@ import { lookOf, setting } from './looks.js';
 import { translateShapes } from './shapes.js';
 import { recolorText, richText } from './text.js';
 
-const GAP = 10;
-const PAD = 10;
+/** Room above, below and beside the texts around a diagram. */
+const ROOM: Record<BandKind, { above: number; below: number; side: number }> = {
+  header: { above: 0, below: 1, side: 0 },
+  title: { above: 10, below: 11, side: 10 },
+  legend: { above: 12, below: 12, side: 12 },
+  caption: { above: 2, below: 0, side: 1 },
+  footer: { above: 2, below: 0, side: 0 },
+};
+type BandKind = 'title' | 'header' | 'footer' | 'caption' | 'legend';
+
+/** Margin of the page that is part of a scene already, around everything else. */
+export interface PageMargin {
+  before: number;
+  after: number;
+}
+const USUAL: PageMargin = { before: 5, after: 5 };
 
 /** `mainframe`: a border with the label in a tab at the top left. */
 function frame(scene: Scene, text: string): Scene {
@@ -31,14 +45,14 @@ function frame(scene: Scene, text: string): Scene {
 }
 
 /** Stack title, header, legend, caption and footer around a finished scene. */
-export function decoratePage(scene: Scene, page: PageElements | undefined): Scene {
+export function decoratePage(scene: Scene, page: PageElements | undefined, margin = USUAL): Scene {
   if (!page || Object.keys(page).length === 0) return scene;
   const ground = setting('backgroundColor');
   // A theme has a colour of its own for the legend.
   const sheet = ground && !setting('theme') ? cssColor(ground) : undefined;
-  type Band = { w: number; h: number; align: HorizontalSide; draw(cx: number, cy: number): Shape[] };
+  type Band = { kind: BandKind; w: number; h: number; align: HorizontalSide; draw(cx: number, cy: number): Shape[] };
   const band = (
-    kind: 'title' | 'header' | 'footer' | 'caption' | 'legend', usual: number, align: HorizontalSide, bold = false,
+    kind: BandKind, usual: number, align: HorizontalSide, bold = false,
   ): Band[] => {
     const item = page[kind];
     if (!item?.text) return [];
@@ -51,7 +65,7 @@ export function decoratePage(scene: Scene, page: PageElements | undefined): Scen
       ? creoleBlock(item.text, { size, ...(look.text ? { color: look.text } : {}) }) : undefined;
     const t = block ?? richText(item.text, size, bold && !/plain|normal/.test(look.fontStyle ?? ''));
     const boxed = legend || look.fill !== undefined || look.stroke !== undefined;
-    const pad = legend ? 7 : boxed ? 5 : 0;
+    const pad = legend ? 5 : boxed ? 5 : 0;
     const [w, h] = [t.w + pad * 2, t.h + pad * 2];
     const round = look.round !== undefined ? look.round / 2 : legend ? 7.5 : 0;
     const color = look.text ?? (/^(?:header|footer)$/.test(kind) ? setting('defaultFontColor') ?? '#888888' : undefined);
@@ -60,7 +74,7 @@ export function decoratePage(scene: Scene, page: PageElements | undefined): Scen
       ...(look.fontFamily ? { fontFamily: look.fontFamily } : {}), ...(look.fontStyle ? { fontStyle: look.fontStyle } : {}),
     });
     return [{
-      w, h, align: item.align ?? align,
+      kind, w, h, align: item.align ?? align,
       draw: (cx, cy) => [
         ...(boxed ? [{
           type: 'rect', x: cx - w / 2, y: cy - h / 2, w, h, ...(round ? { rx: round, ry: round } : {}),
@@ -85,21 +99,24 @@ export function decoratePage(scene: Scene, page: PageElements | undefined): Scen
     ...band('caption', 14, 'center'),
     ...band('footer', 10, 'center'),
   ];
-  const width = Math.max(scene.width, ...[...above, ...below].map((b) => b.w + PAD * 2));
+  const { before, after } = margin;
+  const inner = Math.max(scene.width - before - after, ...[...above, ...below].map((b) => b.w + ROOM[b.kind].side * 2));
+  const width = inner + before + after;
   const shapes: Shape[] = [];
-  let y = PAD;
+  let y = before;
   const stack = (bands: Band[]): void => {
     for (const b of bands) {
-      const cx = b.align === 'left' ? PAD + b.w / 2 : b.align === 'right' ? width - PAD - b.w / 2 : width / 2;
+      y += ROOM[b.kind].above;
+      const cx = b.align === 'left' ? before + b.w / 2 : b.align === 'right' ? before + inner - b.w / 2 : before + inner / 2;
       shapes.push(...b.draw(cx, y + b.h / 2));
-      y += b.h + GAP;
+      y += b.h + ROOM[b.kind].below;
     }
   };
   stack(above);
-  const top = above.length > 0 ? y - GAP : 0;
-  translateShapes(scene.children, (width - scene.width) / 2, top);
-  y = top + scene.height;
+  translateShapes(scene.children, (width - scene.width) / 2, y - before);
+  y += scene.height - before - after;
   stack(below);
-  if (page.mainframe) return frame({ ...scene, width, height: Math.max(y, top + scene.height), children: [...scene.children, ...shapes] }, page.mainframe.text);
-  return { ...scene, width, height: below.length > 0 ? y : top + scene.height, children: [...scene.children, ...shapes] };
+  y += after;
+  if (page.mainframe) return frame({ ...scene, width, height: y, children: [...scene.children, ...shapes] }, page.mainframe.text);
+  return { ...scene, width, height: y, children: [...scene.children, ...shapes] };
 }

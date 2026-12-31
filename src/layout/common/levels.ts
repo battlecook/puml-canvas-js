@@ -10,19 +10,22 @@ import {
 } from '../class/sugiyama.js';
 import { withoutLinks } from './links.js';
 import { amount } from './looks.js';
-import { measureText } from '../sequence/measure.js';
+import { LINE_HEIGHT_RATIO, measureText } from '../sequence/measure.js';
 import { alignLayers } from './coordinates.js';
 import { withRows, type Ports } from './rows.js';
 import type { LevelHints, LevelResult } from './clusters.js';
 import { anchorOffset, type BoxSize, type NodeCenter, type Position } from './types.js';
 
-export const PAGE_PAD = 16;
-const HORIZONTAL_GAP = 30;
+export const PAGE_PAD = 7;
+/** There is more room after a drawing than before it. */
+export const PAGE_MARGIN = { before: 0, after: 7 };
+const HORIZONTAL_GAP = 35;
 const VERTICAL_GAP = 60;
 const LAYER_GAP = 60;
+/** Clusters keep less room between each other than elements. */
+const CLUSTER_GAP = 24;
 const GAPS = { node: HORIZONTAL_GAP, rank: LAYER_GAP };
 const DUMMY_GAP = 12;
-const MIN_LABEL_GAP = 18;
 const MARKUP = /\*\*|\/\/|""|__|<[^<>]+>/g;
 
 /** Lay out one level of boxes, `PAGE_PAD` included on every side. */
@@ -43,10 +46,16 @@ export function layoutLevel(
       (r.length === 0 ? layoutGrid(i, s, direction) : layoutLayered(i, s, r, direction, ports, gaps)), attach));
   if (outer.length > 0) parts.push(layoutGrid(outer, sizes, direction, outer.length));
   // Boxes without relationships form a block of their own after the graphs.
-  if (loose.length > 0 || parts.length === 0) {
-    parts.push(layoutGrid(loose, sizes, direction, looseInOneRow ? Math.max(1, loose.length) : undefined));
+  // Clusters are not put into rows with them.
+  const [frames, single] = [loose.filter((id) => sizes.get(id)!.inset), loose.filter((id) => !sizes.get(id)!.inset)];
+  const alone = frames.map((id) => layoutGrid([id], sizes, direction));
+  if (!hints.inside) parts.push(...alone);
+  if (single.length > 0 || parts.length + frames.length === 0) {
+    parts.push(layoutGrid(single, sizes, direction, looseInOneRow ? Math.max(1, single.length) : undefined));
   }
-  return sideBySide(parts, direction, gaps.node);
+  if (hints.inside) parts.push(...alone);
+  const framed = parts.map((p) => [...p.positions.keys()].every((id) => sizes.get(id)?.inset));
+  return sideBySide(parts, direction, (i) => (framed[i] && framed[i + 1] ? CLUSTER_GAP : gaps.node));
 }
 
 /** Connected groups, in order of first appearance. */
@@ -65,7 +74,7 @@ function components(ids: string[], rels: ClassRelationship[]): string[][] {
 }
 
 /** Place independent drawings next to each other (below each other in LR mode). */
-function sideBySide(parts: LevelResult[], direction: 'TB' | 'LR', gap: number): LevelResult {
+function sideBySide(parts: LevelResult[], direction: 'TB' | 'LR', gapAfter: (i: number) => number): LevelResult {
   if (parts.length === 1) return parts[0]!;
   const lr = direction === 'LR';
   const positions = new Map<string, Position>();
@@ -80,42 +89,39 @@ function sideBySide(parts: LevelResult[], direction: 'TB' | 'LR', gap: number): 
     for (const e of part.drawable ?? []) drawable.push({ ...e, waypoints: e.waypoints.map(name), ...(e.labelPoint ? { labelPoint: name(e.labelPoint) } : {}) });
     width = Math.max(width, dx + part.width);
     height = Math.max(height, dy + part.height);
-    if (lr) dy += part.height - PAGE_PAD * 2 + gap;
-    else dx += part.width - PAGE_PAD * 2 + gap;
+    if (lr) dy += part.height - PAGE_PAD * 2 + gapAfter(i);
+    else dx += part.width - PAGE_PAD * 2 + gapAfter(i);
   });
   return { positions, centers, drawable, width, height };
 }
 
-/** Near-square grid, filled row by row (column by column in LR mode). */
+/**
+ * Rows of about as many boxes as there are rows (columns in LR mode). The first
+ * boxes stand below each other, the others follow them closely.
+ */
 function layoutGrid(
   ids: string[], sizes: Map<string, BoxSize>, direction: 'TB' | 'LR', per = Math.ceil(Math.sqrt(ids.length)),
 ): LevelResult {
   const lr = direction === 'LR';
-  const cells = ids.map((id, i) => {
-    const [line, at] = [Math.floor(i / per), i % per];
-    return { id, size: sizes.get(id)!, col: lr ? line : at, row: lr ? at : line };
+  const [along, across] = lr ? ['h', 'w'] as const : ['w', 'h'] as const;
+  const lines: string[][] = [];
+  ids.forEach((id, i) => (i % per === 0 ? lines.push([id]) : lines[lines.length - 1]!.push(id)));
+  const lead = Math.max(0, ...lines.map((l) => sizes.get(l[0]!)![along] / 2));
+  const positions = new Map<string, Position>();
+  let [depth, end] = [PAGE_PAD, PAGE_PAD];
+  lines.forEach((line, i) => {
+    const thick = Math.max(...line.map((id) => sizes.get(id)![across]));
+    let at = PAGE_PAD + lead - sizes.get(line[0]!)![along] / 2;
+    for (const id of line) {
+      const size = sizes.get(id)!;
+      const off = depth + (thick - size[across]) / 2;
+      positions.set(id, lr ? { x: off, y: at } : { x: at, y: off });
+      end = Math.max(end, at + size[along]);
+      at += size[along] + HORIZONTAL_GAP;
+    }
+    depth += thick + (i < lines.length - 1 ? VERTICAL_GAP : 0);
   });
-  const starts = (key: 'col' | 'row', dim: 'w' | 'h', gap: number): { at: number[]; size: number[]; end: number } => {
-    const size: number[] = [];
-    for (const c of cells) size[c[key]] = Math.max(size[c[key]] ?? 0, c.size[dim]);
-    let pos = PAGE_PAD;
-    const at = size.map((s) => {
-      const start = pos;
-      pos += s + gap;
-      return start;
-    });
-    return { at, size, end: size.length > 0 ? pos - gap + PAGE_PAD : PAGE_PAD * 2 };
-  };
-  const cols = starts('col', 'w', HORIZONTAL_GAP);
-  const rows = starts('row', 'h', VERTICAL_GAP);
-  return {
-    positions: new Map(cells.map((c) => [c.id, {
-      x: cols.at[c.col]! + (cols.size[c.col]! - c.size.w) / 2,
-      y: rows.at[c.row]! + (rows.size[c.row]! - c.size.h) / 2,
-    }])),
-    width: cols.end,
-    height: rows.end,
-  };
+  return { positions, width: (lr ? depth : end) + PAGE_PAD, height: (lr ? end : depth) + PAGE_PAD };
 }
 
 /** Ranks an arrow spans: one less than its dashes, so `--->` is one longer than `-->`. */
@@ -148,7 +154,7 @@ function layoutLayered(
     e.labelPoint = e.waypoints[middle - middle % 2]!;
     const lines = withoutLinks(e.rel.label).split(/\\n|\n/);
     labels.set(e.labelPoint, {
-      w: Math.max(...lines.map((t) => measureText(t.replace(MARKUP, ''), 13).width)) + 12, h: lines.length * 16,
+      w: Math.max(...lines.map((t) => measureText(t.replace(MARKUP, ''), 13).width)) + 4, h: lines.length * 13 * LINE_HEIGHT_RATIO + 2,
     });
   }
   const sizeOf = (id: string): { w: number; h: number } =>
@@ -163,7 +169,8 @@ function layoutLayered(
     layers: ordered,
     segments: dummy.segments,
     extent: across,
-    gap: (a, b) => (dummy.dummyIds.has(a) || dummy.dummyIds.has(b) ? DUMMY_GAP : gaps.node),
+    gap: (a, b) => (dummy.dummyIds.has(a) || dummy.dummyIds.has(b) ? DUMMY_GAP
+      : sizes.get(a)!.inset && sizes.get(b)!.inset ? Math.min(CLUSTER_GAP, gaps.node) : gaps.node),
     port: (id, seg) => {
       if (dummy.dummyIds.has(id)) return linePort(id);
       const rel = dummy.drawable[seg.parentEdgeIdx]!.rel;
@@ -178,9 +185,17 @@ function layoutLayered(
   const centers = new Map<string, NodeCenter>();
   let rank = PAGE_PAD;
   const extents = ordered.map((layer) => Math.max(...layer.map(along)));
-  // A rank of labels takes its height out of the gap around it.
-  const gapAfter = (l: number): number => (steps === 1 ? gaps.rank
-    : Math.max(MIN_LABEL_GAP, (gaps.rank - extents[l % 2 === 1 ? l : l + 1]!) / 2));
+  // Ranks are apart by what lies between the elements, wherever the borders of
+  // the clusters around them are.
+  const slack = (l: number, side: 'before' | 'after'): number => Math.min(...(ordered[l] ?? []).map((id) => {
+    const inset = dummy.dummyIds.has(id) ? undefined : sizes.get(id)!.inset;
+    const edge = !inset ? 0 : side === 'before' ? (lr ? inset.left : inset.top) : (lr ? inset.right : inset.bottom);
+    return edge + (dummy.dummyIds.has(id) && !labels.has(id) ? Infinity : (extents[l]! - along(id)) / 2);
+  }));
+  const gapAfter = (l: number): number => {
+    const room = [slack(l, 'after'), slack(l + 1, 'before')].reduce((s, v) => s + (Number.isFinite(v) ? v : 0), 0);
+    return Math.max(CLUSTER_GAP / steps, gaps.rank / steps - room);
+  };
   ordered.forEach((layer, l) => {
     const extent = extents[l]!;
     for (const id of layer) {

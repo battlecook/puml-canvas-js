@@ -1,5 +1,5 @@
 import type { PageElements } from '../parser/common/page.js';
-import type { EndMarker, RelationDirection } from './class.js';
+import type { EndMarker, RelationDirection, MiddleMark } from './class.js';
 import type { LabelBlock, NoteSide } from './usecase.js';
 
 export type ContainerNodeKind =
@@ -119,6 +119,10 @@ export interface ContainerNode {
   /** Font of the name, e.g. from `skinparam ActorFontName`. */
   fontFamily?: string;
   lineWidth?: number;
+  /** `$tags` used by `remove` and `restore`. */
+  tags?: string[];
+  /** Written with braces, even if there is nothing between them. */
+  group?: boolean;
   /** From `StereotypeFontColor` and `StereotypeFontSize`; `none` hides it. */
   stereoColor?: string;
   stereoSize?: number;
@@ -146,6 +150,7 @@ export interface ContainerRelationship {
   lineColor?: string;
   lineStyle?: ContainerLineStyle | 'hidden';
   lineWidth?: number;
+  middle?: MiddleMark;
   textColor?: string;
   stereotype?: string;
 }

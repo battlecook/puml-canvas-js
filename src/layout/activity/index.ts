@@ -19,7 +19,7 @@ import { cssColor } from '../../parser/common/source.js';
 import type { Scene, Shape, Style } from '../../scene/types.js';
 import { buildNote } from '../common/notes.js';
 import { decoratePage } from '../common/page.js';
-import { fitCanvas } from '../common/shapes.js';
+import { fitCanvas, shapeBounds, translateShapes } from '../common/shapes.js';
 import { lookOf, radiusOf, setting, sizeOf } from '../common/looks.js';
 import { recolorText, richText, type RichText } from '../common/text.js';
 import { actionShape } from './shapes.js';
@@ -37,17 +37,26 @@ import { actionShape } from './shapes.js';
  * `out` lane. Composites shift their children off-axis with per-lane offsets.
  */
 
-const PAGE_PAD = 16;
+const PAGE_PAD = 15;
+const PAGE_MARGIN = { before: 10, after: 10 };
 const FONT = 12;
 const LABEL_FONT = 11;
-const GAP = 26;
-const BRANCH_GAP = 24;
-const LOOP_GAP = 22;
-const JOIN_ROW = 14;
-const MERGE_R = 11;
-const HEAD = 7;
-const LANE_PAD = 14;
+const GAP = 20;
+/** Between steps that stand beside the steps of another branch, not next to its arrows. */
+const WIDE_GAP = 35;
+const BRANCH_GAP = 20;
+const FORK_GAP = 28;
+const LOOP_GAP = 10;
+/** Conditions keep a little more distance than actions do. */
+const HEX_ROOM = 2;
+const JOIN_ROW = 10;
+const MERGE_R = 12;
+const HEAD = 10;
+const LANE_PAD = 6;
 const NOTE_GAP = 20;
+const HEAD_W = 8;
+/** From a condition to the step beside it that ends the flow. */
+const SIDE_GAP = 46.6;
 
 const LINE = '#181818';
 const FILL = '#F1F1F1';
@@ -79,6 +88,8 @@ interface Box {
   noHead?: boolean;
   /** Exactly one child box; may be drawn beside a condition. */
   single?: boolean;
+  /** How much closer than others it stands to the step before. */
+  near?: number;
   draw(ax: Axes, y: number): Shape[];
 }
 
@@ -89,6 +100,8 @@ interface Point {
 
 class Builder {
   private lane = 0;
+  /** Distance between the steps of the sequence that is built next. */
+  private gap = GAP;
   /** Number of `break`s found in each enclosing loop, innermost last. */
   private loops: number[] = [];
   /** Positions recorded while drawing. */
@@ -109,6 +122,8 @@ class Builder {
     let pendingNotes: ActivityNoteNode[] = [];
     let pendingLabels: string[] = [];
     const entryLane = this.lane;
+    const gap = this.gap;
+    this.gap = GAP;
 
     for (let i = 0; i < nodes.length; i++) {
       const node = nodes[i]!;
@@ -171,7 +186,7 @@ class Builder {
         const prev = items[i - 1]!;
         const style = mergeArrows(prev.outArrow, before[i], box.inArrow);
         // Entry/exit insets (note padding, frame headers) already add space.
-        h += connectorHeight(style);
+        h += prev.out === null && !style?.label ? 10 : style?.label ? connectorHeight(style) : gap - (box.near ?? 0);
         const w = labelWidth(style);
         if (w > 0) grow(ext, box.in, 0, w);
       }
@@ -368,13 +383,13 @@ class Builder {
   }
 
   private partition(node: PartitionNode): Box {
-    const PAD = 14;
+    const PAD = 10;
     const body = this.seq(node.body);
     const look = lookOf('partition');
-    const title = inFont(node.name, look, FONT, true);
+    const title = inFont(node.name, look, 14);
     const line = { stroke: look.stroke ?? '#000', strokeWidth: look.lineWidth ?? 1.5 };
     const round = radiusOf(look, node.frame === 'card' ? 6 : 0);
-    const header = node.name ? title.h + 14 : PAD;
+    const header = node.name ? title.h + 20 : PAD;
     const ext: Extents = new Map(body.ext);
     const [first, last] = laneRange(ext);
     const fe = ext.get(first)!;
@@ -388,7 +403,7 @@ class Builder {
     }
     const h = header + body.h + PAD;
     return {
-      ...body, ext, h, single: false, empty: false,
+      ...body, ext, h, single: false, empty: false, near: 10,
       top: body.empty ? 0 : header + body.top,
       bot: body.empty ? h : header + body.bot,
       draw: (ax, y) => {
@@ -404,13 +419,13 @@ class Builder {
             shapes.push(...title.draw((x1 + x2) / 2, y + header / 2 - 2, 'middle'));
           } else {
             const tabR = x1 + title.w + 14;
-            const tabB = y + title.h + 6;
+            const tabB = y + title.h + 3;
             shapes.push({
               type: 'polyline',
               points: [[x1, tabB], [tabR - 8, tabB], [tabR, tabB - 8], [tabR, y]],
               style: { fill: 'none', ...line },
             });
-            shapes.push(...title.draw(x1 + 5, y + title.h / 2 + 3, 'start'));
+            shapes.push(...title.draw(x1 + 3, y + title.h / 2 + 1, 'start'));
           }
         }
         shapes.push(...body.draw(ax, y + header));
@@ -432,6 +447,7 @@ class Builder {
     const thenLabel = label(thenB.label);
     const elseLabel = label(elseB.label);
 
+    if (a.empty && !b.empty) return this.oneArmed(hex, b, a, lane, elseLabel, thenLabel);
     if (b.empty) {
       return a.single && a.out === null && sameLane(a, lane)
         ? this.sideExit(hex, a, lane, thenLabel, elseLabel)
@@ -440,10 +456,12 @@ class Builder {
 
     const [ea, eb] = [a, b].map((x) => x.ext.get(lane));
     const spread = ea && eb ? (ea.r + eb.l + BRANCH_GAP) / 2 : 0;
-    const reach = (label: RichText): number => hex.w / 2 + Math.max(12, label.w + 6);
+    const reach = hex.w / 2 + 10;
+    // A branch alone in its lane stays clear of the diamond at the end.
+    const clear = (e: Ext | undefined, side: 'l' | 'r', other: Ext | undefined): number => (e && !other ? e[side] + MERGE_R + 5 : 0);
     const offsets = [
-      new Map([[lane, -Math.max(spread, reach(thenLabel))]]),
-      new Map([[lane, Math.max(spread, reach(elseLabel))]]),
+      new Map([[lane, -Math.max(spread, reach, clear(ea, 'r', eb))]]),
+      new Map([[lane, Math.max(spread, reach, clear(eb, 'l', ea))]]),
     ];
     return this.fan(hex, [a, b], offsets, [thenLabel, elseLabel], lane, true);
   }
@@ -456,7 +474,7 @@ class Builder {
     if (boxes.length === 0) return this.leaf(hex.w, hex.h, hex.draw);
     const padded = boxes.map((box, i) => {
       const e: Extents = new Map(box.ext);
-      grow(e, box.in, 4, labels[i]!.w + 8);
+      grow(e, box.in, 0, labels[i]!.w);
       return e;
     });
     return this.fan(hex, boxes, pack(padded, lane), labels, lane, false, padded);
@@ -471,10 +489,12 @@ class Builder {
     lane: number, labelsOnTop: boolean, exts: Extents[] = boxes.map((b) => b.ext),
   ): Box {
     const labelH = labelsOnTop ? 0 : Math.max(0, ...labels.map((l) => l.h));
-    const bodyY = hex.h + Math.max(GAP - 6, labelH + 16, ...boxes.map((b) => connectorHeight(b.inArrow)));
+    const lanes = new Set(boxes.map((b) => b.in)).size > 1;
+    const enter = labelsOnTop ? (lanes ? 20 : 10) : labelH > 0 ? labelH + 22.8 : 20;
+    const bodyY = hex.h + Math.max(enter, ...boxes.map((b) => (b.inArrow?.label ? connectorHeight(b.inArrow) : 0)));
     const bodyH = Math.max(...boxes.map((b) => b.h + connectorHeight(b.outArrow) - GAP));
     const live = boxes.filter((b) => b.out !== null).length;
-    const mergeY = bodyY + bodyH + 16;
+    const mergeY = bodyY + bodyH + (labelsOnTop ? (lanes ? 10 : 6) : 20);
     const ext: Extents = new Map([[lane, { l: hex.w / 2, r: hex.w / 2 }]]);
     exts.forEach((e, i) => {
       for (const [l, v] of e) {
@@ -498,7 +518,7 @@ class Builder {
           const label = labels[i]!;
           const inside = Math.abs(x - cx) <= hex.w / 2;
           const dir = x < cx ? -1 : 1;
-          const mid = y + bodyY - 8;
+          const mid = y + Math.max(hex.h, bodyY - (labelsOnTop ? 5 : 23.7));
           const path: Array<[number, number]> = inside
             ? [[cx, y + hex.h], [cx, mid], [x, mid], [x, top]]
             : [[cx + (dir * hex.w) / 2, midY], [x, midY], [x, top]];
@@ -510,9 +530,9 @@ class Builder {
           }
           if (label.w > 0) {
             if (labelsOnTop && !inside) {
-              shapes.push(...label.draw(cx + dir * (hex.w / 2 + 3), midY - label.h / 2 - 2, dir < 0 ? 'end' : 'start'));
+              shapes.push(...label.draw(cx + (dir * hex.w) / 2, midY - label.h / 2, dir < 0 ? 'end' : 'start'));
             } else {
-              shapes.push(...label.draw(x + 5, y + bodyY - 10 - label.h / 2, 'start'));
+              shapes.push(...label.draw(x + (labelsOnTop ? 4 : 0), y + bodyY - 17.4 - label.h / 2, 'start'));
             }
           }
           if (box.inArrow?.label) shapes.push(...arrowLabel(x, (midY + top) / 2, box.inArrow));
@@ -533,24 +553,25 @@ class Builder {
   /** `if` whose single action ends the flow: drawn to the right. */
   private sideExit(hex: Hex, a: Box, lane: number, thenLabel: RichText, elseLabel: RichText): Box {
     const e = a.ext.get(lane)!;
-    const dx = hex.w / 2 + Math.max(24, thenLabel.w + 16) + e.l;
+    const dx = hex.w / 2 + SIDE_GAP + thenLabel.w + e.l;
     const h = Math.max(hex.h, a.h);
     const hexY = (h - hex.h) / 2;
     const aY = (h - a.h) / 2;
     const elseH = elseLabel.w > 0 ? elseLabel.h : 0;
     return {
-      h: h + elseH, ext: new Map([[lane, { l: hex.w / 2, r: dx + e.r }]]), in: lane, out: lane,
-      top: hexY, bot: hexY + hex.h,
-      draw: (ax, y) => {
+      h: h - hexY + elseH, ext: new Map([[lane, { l: hex.w / 2, r: dx + e.r }]]), in: lane, out: lane,
+      top: 0, bot: hex.h,
+      draw: (ax, top) => {
+        const y = top - hexY;
         const cx = ax(lane);
         const mid = y + h / 2;
         const shapes = [
           ...hex.draw(cx, y + hexY),
           ...polyline([[cx + hex.w / 2, mid], [cx + dx - e.l, mid]], a.inArrow, !a.noHead),
           ...a.draw((l) => ax(l) + dx, y + aY),
-          ...thenLabel.draw(cx + hex.w / 2 + 4, mid - thenLabel.h / 2 - 2, 'start'),
+          ...thenLabel.draw(cx + hex.w / 2, mid - thenLabel.h / 2, 'start'),
         ];
-        if (elseH > 0) shapes.push(...elseLabel.draw(cx + 5, y + hexY + hex.h + elseLabel.h / 2 + 2, 'start'));
+        if (elseH > 0) shapes.push(...elseLabel.draw(cx + 4, y + hexY + hex.h + elseLabel.h / 2, 'start'));
         return shapes;
       },
     };
@@ -560,15 +581,15 @@ class Builder {
   private oneArmed(
     hex: Hex, a: Box, b: Box, lane: number, thenLabel: RichText, elseLabel: RichText,
   ): Box {
-    const bodyY = hex.h + Math.max(connectorHeight(a.inArrow), thenLabel.h + 12);
-    const joinY = bodyY + a.h + 18;
+    const bodyY = hex.h + Math.max(connectorHeight(a.inArrow), thenLabel.w > 0 ? thenLabel.h + 11.6 : 0);
     const both = a.out !== null;
+    const joinY = bodyY + a.h + (both ? connectorHeight(a.outArrow) : 22);
     const h = both ? joinY + MERGE_R * 2 : joinY;
     const ext: Extents = new Map(a.ext);
-    grow(ext, lane, hex.w / 2, hex.w / 2 + elseLabel.w);
-    grow(ext, a.in, 0, thenLabel.w + 6);
+    grow(ext, lane, hex.w / 2, hex.w / 2 + Math.max(HEX_ROOM, elseLabel.w - LOOP_GAP));
+    grow(ext, a.in, 0, thenLabel.w + 4);
     const last = laneRange(ext)[1];
-    const edge = ext.get(last)!.r + 14;
+    const edge = ext.get(last)!.r + LOOP_GAP;
     grow(ext, last, 0, edge);
     return {
       h, ext, in: lane, out: lane, top: 0, bot: h, outArrow: undefined,
@@ -580,13 +601,14 @@ class Builder {
           ...hex.draw(cx, y),
           ...connector({ x: cx, y: y + hex.h }, { x: ax(a.in), y: y + bodyY + a.top }, a.inArrow, !a.noHead && !a.empty),
           ...a.draw(ax, y + bodyY),
-          ...thenLabel.draw(ax(a.in) + 5, y + hex.h + thenLabel.h / 2 + 3, 'start'),
-          ...elseLabel.draw(cx + hex.w / 2 + 4, midY - elseLabel.h / 2 - 2, 'start'),
+          ...thenLabel.draw(ax(a.in) + 4, y + hex.h + thenLabel.h / 2, 'start'),
+          ...elseLabel.draw(cx + hex.w / 2, midY - elseLabel.h / 2, 'start'),
         ];
         const endY = both ? y + joinY + MERGE_R : y + joinY;
         shapes.push(...polyline(
           [[cx + hex.w / 2, midY], [side, midY], [side, endY], [both ? cx + MERGE_R : cx, endY]],
           b.inArrow, both));
+        shapes.push(...marker(side, midY, endY, b.inArrow));
         if (both) {
           shapes.push(...connector(
             { x: ax(a.out!), y: y + bodyY + a.bot }, { x: cx, y: y + joinY }, a.outArrow, true));
@@ -607,18 +629,19 @@ class Builder {
     const elseIdx = branches.length - 1;
     const columns = boxes.map((box, i) => {
       const e: Extents = new Map(box.ext);
-      const hw = i === elseIdx ? 6 : hexes[i]!.w / 2;
-      grow(e, lane, hw + (i === elseIdx ? labels[i]!.w : 0), hw);
-      if (i !== elseIdx) grow(e, box.in, 0, labels[i]!.w + 8);
+      const hw = i === elseIdx ? 15 : hexes[i]!.w / 2;
+      grow(e, lane, Math.max(hw, i === elseIdx ? labels[i]!.w - 5 : 0), hw);
+      if (i !== elseIdx) grow(e, box.in, 0, labels[i]!.w + 4);
       return e;
     });
     const offsets = pack(columns, lane);
-    const rowY = 16;
+    // The line in turns on its way from the step before.
+    const rowY = 0;
     const hexH = Math.max(...hexes.map((x) => x.h));
-    const bodyY = rowY + hexH + Math.max(GAP, 16 + Math.max(...labels.map((l) => l.h)));
+    const bodyY = rowY + hexH + Math.max(GAP, ...labels.map((l) => (l.w > 0 ? l.h + 20 : 0)));
     const bodyH = Math.max(...boxes.map((b) => b.h));
     const live = boxes.filter((b) => b.out !== null).length;
-    const busY = bodyY + bodyH + 18;
+    const busY = bodyY + bodyH + 20;
     const ext: Extents = new Map();
     columns.forEach((e, i) => {
       for (const [l, v] of e) {
@@ -628,14 +651,14 @@ class Builder {
     });
     const h = live > 0 ? busY : bodyY + bodyH;
     return {
-      h, ext, in: lane, out: live > 0 ? lane : null, top: 0, bot: h, noHead: true,
+      h, ext, in: lane, out: live > 0 ? lane : null, top: -15, bot: h, noHead: true,
       draw: (ax, y) => {
         const shapes: Shape[] = [];
         const cx = ax(lane);
         const cols = offsets.map((o) => cx + (o.get(lane) ?? 0));
         const midY = y + rowY + hexH / 2;
         const hexTop = (i: number): number => midY - hexes[i]!.h / 2;
-        shapes.push(...polyline([[cx, y], [cols[0]!, y], [cols[0]!, hexTop(0)]], undefined, true));
+        shapes.push(...polyline([[cx, y - 15], [cols[0]!, y - 15], [cols[0]!, hexTop(0)]], undefined, true));
         const drops: number[] = [];
         boxes.forEach((box, i) => {
           const at: Axes = (l) => ax(l) + (offsets[i]!.get(l) ?? 0);
@@ -645,7 +668,7 @@ class Builder {
           if (i === elseIdx) {
             const prev = cols[i - 1]! + hexes[i - 1]!.w / 2;
             shapes.push(...polyline([[prev, midY], [x, midY], [to.x, to.y]], box.inArrow, head));
-            shapes.push(...labels[i]!.draw(prev + 4, midY - labels[i]!.h / 2 - 2, 'start'));
+            shapes.push(...labels[i]!.draw(prev, midY - labels[i]!.h / 2, 'start'));
           } else {
             const hex = hexes[i]!;
             if (i > 0) {
@@ -654,7 +677,7 @@ class Builder {
             }
             shapes.push(...hex.draw(cols[i]!, hexTop(i)));
             shapes.push(...connector({ x: cols[i]!, y: hexTop(i) + hex.h }, to, box.inArrow, head));
-            shapes.push(...labels[i]!.draw(cols[i]! + 5, hexTop(i) + hex.h + labels[i]!.h / 2 + 3, 'start'));
+            shapes.push(...labels[i]!.draw(cols[i]! + 4, hexTop(i) + hex.h + labels[i]!.h / 2, 'start'));
           }
           shapes.push(...box.draw(at, y + bodyY));
           if (box.out !== null) {
@@ -677,21 +700,28 @@ class Builder {
   private fork(node: ForkNode | SplitNode): Box {
     const lane = this.lane;
     const isFork = node.type === 'fork';
-    const boxes = node.branches.map((b) => this.seq(b));
+    const steps = node.branches.map((b) => b.filter((n) => !/^(?:arrow|note|label|swimlane|detach|kill)$/.test(n.type)).length);
+    const boxes = node.branches.map((b) => {
+      if (new Set(steps).size > 1) this.gap = WIDE_GAP;
+      const box = this.seq(b);
+      this.gap = GAP;
+      return box;
+    });
     const caption = label(isFork ? node.label ?? '' : '');
     const columns = boxes.map((b) => {
       const e: Extents = new Map(b.ext);
       grow(e, b.in, 10, Math.max(10, labelWidth(b.inArrow)));
+      if (isFork) for (const v of e.values()) [v.l, v.r] = [v.l + FORK_GAP - 16, v.r + FORK_GAP - 16];
       return e;
     });
-    const offsets = pack(columns, lane);
+    const offsets = pack(columns, lane, isFork ? 4 : BRANCH_GAP);
     const barH = isFork ? 6 : 1.5;
-    const bodyY = barH + Math.max(...boxes.map((b) => connectorHeight(b.inArrow)));
+    const bodyY = (isFork ? barH : 0) + Math.max(...boxes.map((b) => connectorHeight(b.inArrow)));
     const bodyH = Math.max(...boxes.map((b) => b.h));
     const live = boxes.filter((b) => b.out !== null).length;
     const toDiamond = isFork && node.merge;
-    const endY = bodyY + bodyH + Math.max(...boxes.map((b) => connectorHeight(b.outArrow))) - 4;
-    const h = live === 0 ? bodyY + bodyH : endY + (toDiamond ? MERGE_R * 2 : barH);
+    const endY = bodyY + bodyH + Math.max(...boxes.map((b) => connectorHeight(b.outArrow))) - (toDiamond ? 10 : 0);
+    const h = live === 0 ? bodyY + bodyH : endY + (toDiamond ? MERGE_R * 2 : isFork ? barH : 0);
     const ext: Extents = new Map();
     columns.forEach((e, i) => {
       for (const [l, v] of e) {
@@ -766,14 +796,15 @@ class Builder {
     const { box, back } = this.loopBody(node.body, node.backward);
     const yes = label(node.yesLabel);
     const no = label(node.noLabel);
-    const bodyY = hex.h + Math.max(connectorHeight(box.inArrow), yes.h + 14);
-    const bodyH = Math.max(box.h, back ? back.h + 12 : 0, box.empty ? 10 : 0);
+    const bodyY = hex.h + Math.max(connectorHeight(box.inArrow), yes.w > 0 ? yes.h + 18.9 : 0) + (back ? 5 : 0);
+    const bodyH = Math.max(box.h, back ? back.h - 10 : 0, box.empty ? 10 : 0);
     const backY = bodyY + bodyH + JOIN_ROW;
-    const h = backY + JOIN_ROW;
+    const h = backY + 12;
     const ext: Extents = new Map(box.ext);
-    grow(ext, lane, hex.w / 2 + no.w, hex.w / 2);
-    grow(ext, box.in, 0, yes.w + 6);
+    grow(ext, lane, hex.w / 2 + HEX_ROOM, hex.w / 2 + HEX_ROOM);
+    grow(ext, box.in, 0, yes.w + 4);
     const sides = loopSides(ext, back);
+    grow(sides.ext, lane, hex.w / 2 + no.w, 0);
 
     return {
       h, ext: sides.ext, in: lane, out: lane, top: 0, bot: h,
@@ -788,8 +819,8 @@ class Builder {
             { x: cx, y: y + hex.h }, { x: ax(box.in), y: y + bodyY + box.top }, box.inArrow,
             !box.noHead && !box.empty),
           ...box.draw(ax, y + bodyY),
-          ...yes.draw(ax(box.in) + 5, y + hex.h + yes.h / 2 + 3, 'start'),
-          ...no.draw(cx - hex.w / 2 - 4, midY - no.h / 2 - 2, 'end'),
+          ...yes.draw(ax(box.in) + 4, y + hex.h + yes.h / 2, 'start'),
+          ...no.draw(cx - hex.w / 2, midY - no.h / 2, 'end'),
         ];
         const breaks = this.breaks.pop()!;
         if (box.out !== null) {
@@ -798,6 +829,7 @@ class Builder {
             { x: cx + hex.w / 2, y: midY }, back, box.outArrow));
         }
         shapes.push(...polyline([[cx - hex.w / 2, midY], [leftX, midY], [leftX, y + h], [cx, y + h]], undefined, false));
+        shapes.push(...marker(leftX, midY, y + h));
         for (const b of breaks) shapes.push(...polyline([[b.x, b.y], [leftX, b.y]], undefined, true));
         return shapes;
       },
@@ -809,7 +841,11 @@ class Builder {
     const entry = node.entry
       ? this.action(node.entry)
       : this.leaf(MERGE_R * 2, MERGE_R * 2, (cx, y) => [diamond(cx, y)]);
+    // An arrow head halfway up the line back takes the place between two halves.
+    const steps = node.body.filter((n) => n.type === 'action').length;
+    if (!node.backward && steps === node.body.length && steps % 2 === 0) this.gap = 27.5;
     const { box, back, breaks: breakCount } = this.loopBody(node.body, node.backward);
+    this.gap = GAP;
     const condLane = this.lane;
     const hex = hexagon(node.condition);
     const yes = label(node.yesLabel);
@@ -817,12 +853,12 @@ class Builder {
     const bodyY = entry.h + connectorHeight(box.inArrow);
     const bodyH = Math.max(box.h, back ? back.h - 10 : 0);
     const hexY = bodyY + bodyH + (box.empty ? 0 : connectorHeight(box.outArrow));
-    const exitH = Math.max(no.w > 0 ? no.h + 4 : 0, breakCount > 0 ? JOIN_ROW + 4 : 0);
+    const exitH = Math.max(no.w > 0 ? no.h - 1.1 : 0, breakCount > 0 ? 12 : 0);
     const h = hexY + hex.h + exitH;
     const ext: Extents = new Map(box.ext);
     union(ext, entry.ext);
-    grow(ext, condLane, hex.w / 2, hex.w / 2 + yes.w);
-    grow(ext, condLane, 0, no.w + 6);
+    grow(ext, condLane, hex.w / 2, hex.w / 2 + Math.max(HEX_ROOM, back ? 0 : yes.w - LOOP_GAP));
+    grow(ext, condLane, 0, no.w + 4);
     const sides = loopSides(ext, back, breakCount > 0);
 
     return {
@@ -838,8 +874,8 @@ class Builder {
             !box.noHead && !box.empty),
           ...box.draw(ax, y + bodyY),
           ...hex.draw(cx, y + hexY),
-          ...yes.draw(cx + hex.w / 2 + 4, midY - yes.h / 2 - 2, 'start'),
-          ...no.draw(cx + 5, y + hexY + hex.h + no.h / 2 + 3, 'start'),
+          ...yes.draw(cx + hex.w / 2, midY - yes.h / 2, 'start'),
+          ...no.draw(cx + 4, y + hexY + hex.h + no.h / 2, 'start'),
         ];
         const breaks = this.breaks.pop()!;
         if (box.out !== null) {
@@ -886,7 +922,7 @@ function sameLane(box: Box, lane: number): boolean {
  * Arrange columns side by side within each lane they use. Columns are centred
  * on the axis; a lone column in a lane other than `home` stays on-axis.
  */
-function pack(columns: Extents[], home: number): Array<Map<number, number>> {
+function pack(columns: Extents[], home: number, gap = BRANCH_GAP): Array<Map<number, number>> {
   const offsets = columns.map(() => new Map<number, number>());
   const lanes = new Set(columns.flatMap((c) => [...c.keys()]));
   lanes.add(home);
@@ -897,7 +933,7 @@ function pack(columns: Extents[], home: number): Array<Map<number, number>> {
     columns.forEach((c, i) => {
       const e = c.get(lane);
       if (!e) return;
-      if (members.length > 0) x += BRANCH_GAP;
+      if (members.length > 0) x += gap;
       centers.push(x + e.l);
       members.push(i);
       x += e.l + e.r;
@@ -918,8 +954,8 @@ function loopSides(ext: Extents, back: Box | null, exitLeft = true): {
   const left = ext.get(first)!.l + LOOP_GAP;
   const right = ext.get(last)!.r + LOOP_GAP + b.l;
   const out: Extents = new Map(ext);
-  grow(out, last, 0, right + b.r + 4);
-  if (exitLeft) grow(out, first, left + 4, 0);
+  grow(out, last, 0, right + b.r + (back ? 0 : HEAD_W / 2));
+  if (exitLeft) grow(out, first, left + HEAD_W / 2, 0);
   return { ext: out, first, last, left, right };
 }
 
@@ -990,15 +1026,15 @@ function mergeArrows(...arrows: Array<ArrowNode | undefined>): ArrowNode | undef
 }
 
 function connectorHeight(arrow: ArrowNode | undefined): number {
-  return arrow?.label ? Math.max(GAP, label(arrow.label).h + 18) : GAP;
+  return arrow?.label ? label(arrow.label).h + 28.6 : GAP;
 }
 
 function labelWidth(arrow: ArrowNode | undefined): number {
-  return arrow?.label ? label(arrow.label).w + 8 : 0;
+  return arrow?.label ? label(arrow.label).w + 4 : 0;
 }
 
 function arrowLabel(x: number, cy: number, arrow: ArrowNode): Shape[] {
-  return label(arrow.label).draw(x + 5, cy, 'start');
+  return label(arrow.label).draw(x + 4, cy, 'start');
 }
 
 /** Text in the font of `look`. */
@@ -1016,14 +1052,14 @@ const label = (text: string): RichText => inFont(text, lookOf('arrow'), LABEL_FO
 /** Vertical connector with an elbow when the two ends are not aligned. */
 function connector(from: Point, to: Point, arrow: ArrowNode | undefined, head: boolean): Shape[] {
   const aligned = Math.abs(from.x - to.x) < 0.5;
-  const elbow = Math.max(from.y, to.y - Math.max(14, (to.y - from.y) / 2));
+  const elbow = Math.max(from.y, to.y - 15);
   const shapes = polyline(
     aligned
       ? [[from.x, from.y], [to.x, to.y]]
       : [[from.x, from.y], [from.x, elbow], [to.x, elbow], [to.x, to.y]],
     arrow, head);
   if (arrow?.label && arrow.style !== 'hidden') {
-    shapes.push(...arrowLabel(to.x, (from.y + to.y) / 2 - 2, arrow));
+    shapes.push(...arrowLabel(to.x, (from.y + to.y) / 2 - 3, arrow));
   }
   return shapes;
 }
@@ -1052,11 +1088,17 @@ function polyline(
       [tx - ux * along - uy * side, ty - uy * along + ux * side];
     shapes.push({
       type: 'polygon',
-      points: [[tx, ty], back(HEAD, HEAD / 2), back(HEAD * 0.6, 0), back(HEAD, -HEAD / 2)],
+      points: [[tx, ty], back(HEAD, HEAD_W / 2), back(HEAD * 0.6, 0), back(HEAD, -HEAD_W / 2)],
       style: { fill: color, stroke: color, strokeWidth: 1 },
     });
   }
   return shapes;
+}
+
+/** Arrow head halfway along the vertical line at `x`. */
+function marker(x: number, from: number, to: number, arrow?: ArrowNode): Shape[] {
+  const half = (from + to) / 2;
+  return polyline([[x, half - Math.sign(to - from) * HEAD * 0.6], [x, half]], arrow, true);
 }
 
 /** Bring branch ends together at `(cx, y)`: a diamond when several are live. */
@@ -1098,8 +1140,7 @@ function backPath(
   if (!back) {
     const shapes = polyline([[from.x, from.y], [from.x, rowY], [x, rowY], [x, to.y], [to.x, to.y]], arrow, true);
     // Mid-way direction marker on the long vertical run.
-    const half = (rowY + to.y) / 2;
-    shapes.push(...polyline([[x, half + 6], [x, half]], arrow, true));
+    shapes.push(...marker(x, rowY, to.y, arrow));
     return shapes;
   }
   const top = (rowY + to.y - back.h) / 2;
@@ -1108,6 +1149,33 @@ function backPath(
     ...back.draw(() => x, top),
     ...polyline([[x, top + back.top], [x, to.y], [to.x, to.y]], undefined, true),
   ];
+}
+
+/**
+ * Moves everything to the margins of the page. Boxes with slanted sides ask
+ * for more room to their left and right than others.
+ */
+function trimmed(shapes: Shape[]): { width: number; height: number } {
+  const all = { l: Infinity, t: Infinity, r: -Infinity, b: -Infinity };
+  const add = (l: number, t: number, r: number, b: number): void => {
+    all.l = Math.min(all.l, l);
+    all.t = Math.min(all.t, t);
+    all.r = Math.max(all.r, r);
+    all.b = Math.max(all.b, b);
+  };
+  const walk = (list: Shape[]): void => list.forEach((s) => {
+    if (s.type === 'group') return walk(s.children);
+    const box = shapeBounds(s);
+    if (!box) return;
+    if (s.type === 'rect') add(box.x - 1, box.y - 1, box.x + box.w - 1, box.y + box.h - 1);
+    else if (s.type === 'polygon') add(box.x - 10, box.y, box.x + box.w + 10, box.y + box.h);
+    else if (s.type === 'circle') add(box.x, box.y, box.x + box.w - 1, box.y + box.h - 1);
+    else add(box.x, box.y, box.x + box.w, box.y + box.h);
+  });
+  walk(shapes);
+  if (!Number.isFinite(all.l)) return { width: 40, height: 40 };
+  translateShapes(shapes, PAGE_PAD - all.l, PAGE_PAD - all.t);
+  return { width: Math.ceil(all.r - all.l + PAGE_PAD + 20), height: Math.ceil(all.b - all.t + PAGE_PAD + 20) };
 }
 
 // --- entry point -------------------------------------------------------------
@@ -1120,25 +1188,25 @@ export function layoutActivity(ast: ActivityAst): Scene {
   const body = builder.seq(ast.body);
 
   const laneLook = lookOf('swimlane');
-  const headers = lanes.map((l) => inFont(l.name, laneLook, 14));
-  const headerH = lanes.length > 0 ? Math.max(...headers.map((x) => x.h)) + 12 : 0;
+  const headers = lanes.map((l) => inFont(l.name, laneLook, 18));
+  const headerH = lanes.length > 0 ? Math.max(...headers.map((x) => x.h)) + 5 : 0;
   const count = Math.max(1, lanes.length);
 
   const axes: number[] = [];
-  const edges: number[] = [PAGE_PAD];
+  const edges: number[] = [PAGE_PAD + (lanes.length > 0 ? 5 : 0)];
   for (let i = 0; i < count; i++) {
     const e = body.ext.get(i) ?? { l: 0, r: 0 };
     const pad = lanes.length > 0 ? LANE_PAD : 0;
     const natural = e.l + e.r + pad * 2;
-    const w = Math.max(natural, headers[i] ? headers[i]!.w + 12 : 0);
+    const w = Math.max(natural, headers[i] ? headers[i]!.w + 10 : 0);
     axes.push(edges[i]! + pad + e.l + (w - natural) / 2);
     edges.push(edges[i]! + w);
   }
   const contentRight = edges[count]!;
   const width = contentRight + PAGE_PAD;
-  const top = PAGE_PAD;
+  const top = PAGE_PAD + (lanes.length > 0 ? 2.7 : 0);
   const bodyY = top + headerH;
-  const bottom = bodyY + body.h + (lanes.length > 0 ? 12 : 0);
+  const bottom = bodyY + body.h;
 
   const shapes: Shape[] = [];
   lanes.forEach((lane, i) => {
@@ -1156,14 +1224,16 @@ export function layoutActivity(ast: ActivityAst): Scene {
       });
     }
     headers.forEach((text, i) => {
-      shapes.push(...text.draw((edges[i]! + edges[i + 1]!) / 2, top + headerH / 2 - 2, 'middle'));
+      shapes.push(...text.draw((edges[i]! + edges[i + 1]!) / 2, top + (headerH - 5) / 2, 'middle'));
     });
   }
   shapes.push(...body.draw((l) => axes[l]!, bodyY));
   shapes.push(...builder.gotoLines());
 
-  const size = fitCanvas(shapes, width, bottom + PAGE_PAD, PAGE_PAD);
+  const size = lanes.length > 0
+    ? fitCanvas(shapes, width + 13, bottom + 20, PAGE_PAD)
+    : trimmed(shapes);
   const ground = setting('backgroundColor');
   return decoratePage({ ...size, background: ground ? cssColor(ground) : '#fff', children: shapes },
-    { ...ast.page, ...(ast.title ? { title: { text: ast.title } } : {}) });
+    { ...ast.page, ...(ast.title ? { title: { text: ast.title } } : {}) }, PAGE_MARGIN);
 }

@@ -7,13 +7,13 @@ import type { ClusterFrame } from '../common/clusters.js';
 import { jsonGrid } from './json-table.js';
 import { linked } from '../common/links.js';
 import { amount, attributeLook, fontStack, lookOf, setting, sizeOf } from '../common/looks.js';
-import { roundedPolygon } from '../common/shapes.js';
+import { roundedPolygon, type Rect } from '../common/shapes.js';
 import { recolorText, richText, type RichText } from '../common/text.js';
 import type { BoxSize, Position } from '../common/types.js';
 
 const NAME_FONT = 14;
-const STEREO_FONT = 12;
-const PAD_X = 12;
+const STEREO_FONT = 14;
+const PAD_X = 10;
 const PAD_Y = 10;
 const FILL = '#F1F1F1';
 const STROKE = '#181818';
@@ -21,6 +21,10 @@ const STROKE = '#181818';
 const SYMBOLS = new Set(['interface', 'actor', 'boundary', 'control', 'entity']);
 const PORTS = new Set(['port', 'portin', 'portout']);
 export const PORT_SIZE = 12;
+/** Diameter of an interface. */
+const SPOT = 16;
+/** Diameter of the head above a body of this size. */
+const HEAD = 0.42;
 
 export const isPort = (n: ContainerNode): boolean => PORTS.has(n.nodeKind);
 
@@ -121,22 +125,19 @@ interface Inset {
 function inset(kind: ContainerNode['nodeKind']): Inset {
   const i = { l: PAD_X, t: PAD_Y, r: PAD_X, b: PAD_Y };
   switch (kind) {
-    case 'component': return { ...i, t: 18, r: 24, l: 16 };
-    case 'artifact': return { ...i, t: 16, r: 24 };
-    case 'node': return { ...i, t: 18, r: 20 };
-    case 'folder': case 'package': return { ...i, t: 24 };
-    case 'frame': return { ...i, t: 18 };
-    case 'database': return { ...i, t: 26 };
-    case 'cloud': return { l: 20, t: 18, r: 20, b: 18 };
-    case 'queue': return { ...i, r: 22 };
-    case 'hexagon': return { ...i, l: 22, r: 22 };
-    case 'stack': return { ...i, l: 24, r: 24 };
-    case 'collections': return { ...i, r: 16, t: 14 };
-    case 'action': return { ...i, r: 24 };
-    case 'process': return { ...i, l: 24, r: 24 };
-    case 'person': return { ...i, t: 42 };
-    case 'usecase': return { l: 18, t: 10, r: 18, b: 10 };
-    case 'label': return { l: 4, t: 4, r: 4, b: 4 };
+    case 'component': return setting('componentStyle') === 'uml1' ? i : { l: 15, t: 20, r: 25, b: 10 };
+    case 'node': case 'frame': return { l: 15, t: 20, r: 25, b: 10 };
+    case 'artifact': return { ...i, t: 13, r: 20 };
+    case 'folder': case 'package': return { ...i, t: 28, r: 20 };
+    case 'database': return { ...i, t: 24, b: 5 };
+    case 'cloud': return { l: 15, t: 15, r: 15, b: 15 };
+    case 'queue': return { l: 5, t: 5, r: 15, b: 5 };
+    case 'card': return { ...i, t: 3, b: 3 };
+    case 'hexagon': return { ...i, t: 5, b: 5 };
+    case 'stack': return { ...i, l: 25, r: 25 };
+    case 'collections': return { l: 8, t: 8, r: 12, b: 12 };
+    case 'action': return { ...i, r: 20 };
+    case 'process': return { ...i, l: 20, r: 20 };
     default: return i;
   }
 }
@@ -147,7 +148,9 @@ function outline(kind: ContainerNode['nodeKind'], x: number, y: number, w: numbe
   const b = y + h;
   const rect = (rx = round): Shape => ({ type: 'rect', x, y, w, h, ...(rx ? { rx, ry: rx } : {}), style });
   switch (kind) {
-    case 'component': return [rect(), ...componentIcon(r - 20, y + 5, style)];
+    case 'component': return setting('componentStyle') === 'uml1'
+      ? [rect(), { type: 'rect', x: x - 5, y: y + 5, w: 10, h: 5, style }, { type: 'rect', x: x - 5, y: b - 10, w: 10, h: 5, style }]
+      : [rect(), ...componentIcon(r - 20, y + 5, style)];
     case 'artifact': {
       const ix = r - 17;
       const iy = y + 5;
@@ -185,7 +188,7 @@ function outline(kind: ContainerNode['nodeKind'], x: number, y: number, w: numbe
       ];
     }
     case 'queue': {
-      const e = 6;
+      const e = 5;
       const m = y + h / 2;
       return [
         {
@@ -203,41 +206,45 @@ function outline(kind: ContainerNode['nodeKind'], x: number, y: number, w: numbe
     }
     case 'cloud': return [{ type: 'path', d: cloudPath(x, y, w, h), style }];
     case 'hexagon': return [{
-      type: 'polygon', points: [[x, y + h / 2], [x + 12, y], [r - 12, y], [r, y + h / 2], [r - 12, b], [x + 12, b]], style,
+      type: 'polygon', points: [[x, y + h / 2], [x + w / 4, y], [r - w / 4, y], [r, y + h / 2], [r - w / 4, b], [x + w / 4, b]], style,
     }];
     case 'stack': {
-      const e = 12;
+      const e = 15;
       return [
         { type: 'rect', x: x + e, y, w: w - e * 2, h, style: { ...style, stroke: 'none' } },
         { type: 'polyline', points: [[x, y], [x + e, y], [x + e, b], [r - e, b], [r - e, y], [r, y]], style: line },
       ];
     }
     case 'collections': return [
-      { type: 'rect', x: x + 4, y, w: w - 4, h: h - 4, style },
-      { type: 'rect', x, y: y + 4, w: w - 4, h: h - 4, style },
+      { type: 'rect', x: x + 4, y: y + 4, w: w - 4, h: h - 4, style },
+      { type: 'rect', x, y, w: w - 4, h: h - 4, style },
     ];
-    case 'action': return [{ type: 'polygon', points: [[x, y], [r - 12, y], [r, y + h / 2], [r - 12, b], [x, b]], style }];
+    case 'action': return [{ type: 'polygon', points: [[x, y], [r - 10, y], [r, y + h / 2], [r - 10, b], [x, b]], style }];
     case 'process': return [{
-      type: 'polygon', points: [[x, y], [r - 12, y], [r, y + h / 2], [r - 12, b], [x, b], [x + 12, y + h / 2]], style,
+      type: 'polygon', points: [[x, y], [r - 10, y], [r, y + h / 2], [r - 10, b], [x, b], [x + 10, y + h / 2]], style,
     }];
-    case 'person': return [
-      { type: 'rect', x, y: y + 26, w, h: h - 26, rx: 12, ry: 12, style },
-      { type: 'circle', cx: x + w / 2, cy: y + 16, r: 16, style },
-    ];
+    case 'person': {
+      const head = personHead(w, h);
+      return [
+        { type: 'rect', x, y: y + head, w, h: h - head, rx: 12, ry: 12, style },
+        { type: 'circle', cx: x + w / 2, cy: y + head / 2, r: head / 2, style },
+      ];
+    }
     case 'usecase': return [{ type: 'ellipse', cx: x + w / 2, cy: y + h / 2, rx: w / 2, ry: h / 2, style }];
     case 'storage': return [rect(35)];
     case 'card': return [rect(round || 3)];
     case 'label': return [];
     case 'folder': case 'package': {
-      const tab = Math.max(20, w * 0.4);
+      const [tab, th] = [46, 21];
       return [
-        folder([[x, y], [x + tab, y], [x + tab + 6, y + 14], [r, y + 14], [r, b], [x, b]], Math.min(round, tab / 4), style),
-        { type: 'line', x1: x, y1: y + 14, x2: x + tab + 6, y2: y + 14, style: line },
+        folder([[x, y], [x + tab, y], [x + tab + 7, y + th], [r, y + th], [r, b], [x, b]], Math.min(round, tab / 4), style),
+        { type: 'line', x1: x, y1: y + th, x2: x + tab + 7, y2: y + th, style: line },
       ];
     }
     case 'frame': {
-      const tab = Math.max(20, w * 0.4);
-      return [rect(), { type: 'polyline', points: [[x, y + 10], [x + tab - 6, y + 10], [x + tab, y + 4], [x + tab, y]], style: line }];
+      const tab = w / 3;
+      const cut = Math.min(10, tab / 2);
+      return [rect(), { type: 'polyline', points: [[x, y + 12], [x + tab - cut, y + 12], [x + tab, y + 12 - cut], [x + tab, y]], style: line }];
     }
     default: return [rect()];
   }
@@ -261,9 +268,9 @@ function componentIcon(x: number, y: number, style: Style): Shape[] {
 }
 
 function cloudPath(x: number, y: number, w: number, h: number): string {
-  const d = 8; // depth of the bumps, kept inside the box
+  const d = 5; // depth of the bumps, kept inside the box
   const pts: Array<[number, number]> = [];
-  const steps = (len: number): number => Math.max(2, Math.round(len / 32));
+  const steps = (len: number): number => Math.max(2, Math.round(len / 11));
   const nx = steps(w - 2 * d);
   const ny = steps(h - 2 * d);
   const [l, t, r, b] = [x + d, y + d, x + w - d, y + h - d];
@@ -331,23 +338,33 @@ export function symbol(
       return shapes;
     }
     case 'boundary': return [
-      { type: 'circle', cx: cx + 8, cy: y + 13, r: 12, style },
-      seg(cx - 20, y + 1, cx - 20, y + 25), seg(cx - 20, y + 13, cx - 4, y + 13),
+      { type: 'circle', cx: cx + 8.5, cy: y + 16, r: 12, style },
+      seg(cx - 20.5, y + 4, cx - 20.5, y + 28), seg(cx - 20.5, y + 16, cx - 3.5, y + 16),
     ];
     case 'control': return [
-      { type: 'circle', cx, cy: y + 14, r: 12, style },
-      { type: 'polygon', points: [[cx - 4, y + 2], [cx + 3, y - 2], [cx + 1, y + 2], [cx + 3, y + 6]], style: { ...style, fill: STROKE } },
+      { type: 'circle', cx, cy: y + 16, r: 12, style },
+      { type: 'polygon', points: [[cx - 4, y + 4], [cx + 2, y - 1], [cx, y + 4], [cx + 2, y + 9]], style: { ...style, fill: STROKE } },
     ];
     case 'entity': return [
-      { type: 'circle', cx, cy: y + 13, r: 12, style }, seg(cx - 12, y + 26, cx + 12, y + 26),
+      { type: 'circle', cx, cy: y + 16, r: 12, style }, seg(cx - 12, y + 30, cx + 12, y + 30),
     ];
-    default: return [{ type: 'circle', cx, cy: y + 9, r: 8, style }];
+    default: return [{ type: 'circle', cx, cy: y + 8, r: 8, style }];
   }
 }
 export function symbolHeight(drawn: Pick<ContainerNode, 'nodeKind' | 'actorStyle'>): number {
   const n = withFigure(drawn);
-  if (n.nodeKind !== 'actor') return n.nodeKind === 'interface' ? 19 : 28;
-  return n.actorStyle === 'awesome' ? 64 : n.actorStyle === 'hollow' ? 36 : 58;
+  if (n.nodeKind !== 'actor') return n.nodeKind === 'interface' ? SPOT + 9 : 32;
+  return n.actorStyle === 'awesome' ? 64 : n.actorStyle === 'hollow' ? 36 : 59.5;
+}
+
+/** Height of a port with the room above and below it. */
+export const PORT_ROOM = 36;
+
+/** The head of a person `w` × `h` large as a whole: in proportion to the body. */
+function personHead(w: number, h: number): number {
+  // head = HEAD · √(w · (h - head))
+  const k = HEAD * HEAD * w;
+  return (-k + Math.sqrt(k * k + 4 * k * h)) / 2;
 }
 
 // --- elements ----------------------------------------------------------------
@@ -363,6 +380,8 @@ function shapeOf(node: ContainerNode, opts: ElementOptions): ContainerNode['node
 
 export interface Element {
   size: BoxSize;
+  /** Part of the box that edges end on, when it is not all of it. */
+  core?: Rect;
   draw(pos: Position): Shape[];
 }
 
@@ -384,14 +403,16 @@ function build(source: ContainerNode, opts: ElementOptions): Element {
   const stereo = stereoText(node, !opts.hideStereotypes);
 
   if (isPort(node)) {
-    const name = richText(node.name, font - 1);
-    const w = Math.max(PORT_SIZE, name.w);
+    const name = richText(node.name, font);
+    // The same room to every side as around an interface.
+    const lead = name.h + 4.7;
+    const w = Math.max(PORT_SIZE + lead * 2, name.w);
     return {
-      size: { w, h: PORT_SIZE },
+      size: { w, h: PORT_ROOM },
+      core: { x: (w - PORT_SIZE) / 2, y: (PORT_ROOM - PORT_SIZE) / 2, w: PORT_SIZE, h: PORT_SIZE },
       draw: ({ x, y }) => tint([
-        { type: 'rect', x: x + (w - PORT_SIZE) / 2, y, w: PORT_SIZE, h: PORT_SIZE, style: styleOf(node, FILL, 1.5) },
-        // Beside the port, clear of the edge that ends on it.
-        ...name.draw(x + w / 2 + 8, node.nodeKind === 'portout' ? y + PORT_SIZE + 8 : y - 7, 'start'),
+        { type: 'rect', x: x + (w - PORT_SIZE) / 2, y: y + (PORT_ROOM - PORT_SIZE) / 2, w: PORT_SIZE, h: PORT_SIZE, style: styleOf(node, FILL, 1.5) },
+        ...name.draw(x + w / 2, node.nodeKind === 'portout' ? y + PORT_ROOM + name.h / 2 : y - name.h / 2, 'middle'),
       ], node),
     };
   }
@@ -399,13 +420,18 @@ function build(source: ContainerNode, opts: ElementOptions): Element {
   const body = node.labelBlocks ? buildBlocks(node) : richText(node.name, font, isBold(node), opts.wrapWidth);
   if (SYMBOLS.has(node.nodeKind)) {
     const top = symbolHeight(node);
-    const w = Math.max(node.nodeKind === 'interface' ? 18 : 40, body.w, stereo.w);
+    const spot = node.nodeKind === 'interface';
+    const w = Math.max(spot ? SPOT : node.nodeKind === 'actor' ? 26 : 41, body.w, stereo.w);
+    // The middle of an interface is that of the circle, where edges end.
+    const under = body.h + 4.7;
+    const lead = spot ? Math.max(stereo.h, under) : stereo.h;
     return {
-      size: { w, h: stereo.h + top + body.h },
+      size: spot ? { w, h: lead * 2 + SPOT, tight: { w: SPOT, h: SPOT } } : { w, h: stereo.h + top + body.h },
+      ...(spot ? { core: { x: w / 2 - SPOT / 2, y: lead, w: SPOT, h: SPOT } } : {}),
       draw: ({ x, y }) => tint([
-        ...italic(stereo.drawCentered(x + w / 2, y + stereo.h / 2)),
-        ...symbol(node, x + w / 2, y + stereo.h, styleOf(node, FILL, 0.5)),
-        ...body.drawCentered(x + w / 2, y + stereo.h + top + body.h / 2),
+        ...italic(stereo.drawCentered(x + w / 2, y + lead - stereo.h / 2)),
+        ...symbol(node, x + w / 2, y + lead, styleOf(node, FILL, 0.5)),
+        ...body.draw(x + w / 2, y + lead + top + body.h / 2, 'middle'),
       ], node),
     };
   }
@@ -414,17 +440,16 @@ function build(source: ContainerNode, opts: ElementOptions): Element {
   const pad = inset(kind);
   let w = Math.max(body.w, stereo.w) + pad.l + pad.r;
   let h = body.h + stereo.h + pad.t + pad.b;
-  if (kind === 'usecase') {
-    // An ellipse around a rectangle needs √2 of its size.
-    w = Math.max(body.w, stereo.w) * 1.3 + 12;
-    h = (body.h + stereo.h) * 1.3 + 9;
-  }
-  if (kind !== 'label' && kind !== 'usecase') w = Math.max(w, 48);
+  const around = kind === 'usecase' ? ellipseAround(stereo, body) : undefined;
+  if (around) [w, h] = [around.w, around.h];
+  if (kind === 'hexagon') w = Math.max(body.w, stereo.w) * 2;
+  if (kind === 'folder' || kind === 'package') w = Math.max(w, 70);
+  if (kind === 'person') h += HEAD * Math.sqrt(w * h);
   return {
     size: { w, h },
     draw: ({ x, y }) => {
-      const cx = kind === 'usecase' ? x + w / 2 : x + pad.l + (w - pad.l - pad.r) / 2;
-      const top = kind === 'usecase' ? y + (h - body.h - stereo.h) / 2 : y + pad.t;
+      const cx = kind === 'usecase' || kind === 'hexagon' ? x + w / 2 : x + pad.l + (w - pad.l - pad.r) / 2;
+      const top = around ? y + around.top : y + pad.t + (kind === 'person' ? personHead(w, h) : 0);
       const cut = Math.min(node.diagonal ?? 0, w / 2, h / 2);
       const shapes = cut > 0 && kind === 'rectangle' ? [octagon(x, y, w, h, cut, styleOf(node, FILL, 0.5))]
         : outline(kind, x, y, w, h, styleOf(node, FILL, 0.5), node.round ?? (kind === 'component' || kind === 'rectangle' ? 2.5 : 0));
@@ -436,10 +461,38 @@ function build(source: ContainerNode, opts: ElementOptions): Element {
         ...(isPlain(node) ? (all: Shape[]): Shape[] => all : italic)(stereo.drawCentered(cx, top + stereo.h / 2)),
         ...(node.labelBlocks
           ? (body as BlockText).drawIn(x, w, pad, top + stereo.h)
-          : ink(body.drawCentered(cx, top + stereo.h + body.h / 2), node)),
+          : ink(kind === 'usecase' ? body.drawCentered(cx, top + stereo.h + body.h / 2) : body.draw(cx, top + stereo.h + body.h / 2, 'middle'), node)),
       ], node);
     },
   };
+}
+
+/**
+ * Ellipse around the lines of a use case: the smallest circle around them once
+ * they are stretched upwards, as an ellipse is as flat as its text.
+ */
+function ellipseAround(...blocks: RichText[]): { w: number; h: number; top: number } {
+  const [tw, th] = [Math.max(...blocks.map((b) => b.w)), blocks.reduce((s, b) => s + b.h, 0)];
+  const flat = Math.min(0.8, Math.max(0.2, th / Math.max(tw, 1)));
+  const corners: Array<[half: number, y: number]> = [];
+  let y = 0;
+  for (const b of blocks) {
+    const lines = b.lines ?? [{ w: b.w, h: b.h }];
+    for (const l of lines) {
+      corners.push([l.w / 2, y / flat], [l.w / 2, (y + l.h) / flat]);
+      y += l.h;
+    }
+  }
+  const radius = (c: number): number => Math.max(...corners.map(([half, at]) => Math.hypot(half, at - c)));
+  let [lo, hi] = [0, th / flat];
+  for (let i = 0; i < 60; i++) {
+    const [a, b] = [lo + (hi - lo) / 3, hi - (hi - lo) / 3];
+    if (radius(a) < radius(b)) hi = b;
+    else lo = a;
+  }
+  const [c, r] = [(lo + hi) / 2, radius((lo + hi) / 2)];
+  const h = r * 2 * flat + 6;
+  return { w: r * 2 + 6, h, top: h / 2 - c * flat };
 }
 
 interface BlockText extends RichText {
@@ -517,16 +570,16 @@ function buildTable(source: ContainerNode, opts: ElementOptions): Element {
       },
     };
   }
-  const head = stereo.h + name.h + 10;
+  const head = stereo.h + name.h + 4;
   const keyed = (node.mapEntries ?? []).map((e) => ({
     key: richText(e.key, font), value: richText(e.value, font),
   }));
   const plain = node.nodeKind === 'object' ? node.attributes.map((a) => richText(a, font)) : [];
-  const keyW = Math.max(0, ...keyed.map((r) => r.key.w)) + 12;
-  const valueW = Math.max(0, ...keyed.map((r) => r.value.w)) + 12;
-  const rowH = (r: { key: RichText; value: RichText }): number => Math.max(r.key.h, r.value.h, font) + 6;
-  const w = Math.max(name.w + 20, stereo.w + 20, keyed.length > 0 ? keyW + valueW : 0, ...plain.map((r) => r.w + 16), 60);
-  const bodyH = keyed.reduce((s, r) => s + rowH(r), 0) + plain.reduce((s, r) => s + r.h + 2, 0) + (keyed.length > 0 ? 0 : 8);
+  const keyW = Math.max(0, ...keyed.map((r) => r.key.w)) + 10;
+  const valueW = Math.max(0, ...keyed.map((r) => r.value.w)) + 10;
+  const rowH = (r: { key: RichText; value: RichText }): number => Math.max(r.key.h, r.value.h, font) + 4;
+  const w = Math.max(name.w + 10, stereo.w + 10, keyed.length > 0 ? keyW + valueW : 0, ...plain.map((r) => r.w + 12));
+  const bodyH = keyed.reduce((s, r) => s + rowH(r), 0) + plain.reduce((s, r) => s + r.h, 0) + (keyed.length > 0 ? 0 : 8);
   const h = head + bodyH;
   return {
     size: { w, h },
@@ -536,8 +589,8 @@ function buildTable(source: ContainerNode, opts: ElementOptions): Element {
       const shapes: Shape[] = [
         { type: 'rect', x, y, w, h, rx: node.round ?? 2.5, ry: node.round ?? 2.5, style },
         { type: 'line', x1: x, y1: y + head, x2: x + w, y2: y + head, style: line },
-        ...italic(stereo.drawCentered(x + w / 2, y + 5 + stereo.h / 2)),
-        ...name.drawCentered(x + w / 2, y + 5 + stereo.h + name.h / 2),
+        ...italic(stereo.drawCentered(x + w / 2, y + 2 + stereo.h / 2)),
+        ...name.drawCentered(x + w / 2, y + 2 + stereo.h + name.h / 2),
       ];
       let cy = y + head;
       // Spare width goes to the value column.
@@ -546,13 +599,13 @@ function buildTable(source: ContainerNode, opts: ElementOptions): Element {
         const rh = rowH(r);
         if (i > 0) shapes.push({ type: 'line', x1: x, y1: cy, x2: x + w, y2: cy, style: line });
         shapes.push({ type: 'line', x1: split, y1: cy, x2: split, y2: cy + rh, style: line });
-        shapes.push(...r.key.draw(x + 6, cy + rh / 2, 'start'), ...r.value.draw(split + 6, cy + rh / 2, 'start'));
+        shapes.push(...r.key.draw(x + keyW / 2, cy + rh / 2, 'middle'), ...r.value.draw(split + 5, cy + rh / 2, 'start'));
         cy += rh;
       });
       cy += 4;
       for (const r of plain) {
-        shapes.push(...r.draw(x + 8, cy + r.h / 2, 'start'));
-        cy += r.h + 2;
+        shapes.push(...r.draw(x + 6, cy + r.h / 2, 'start'));
+        cy += r.h;
       }
       return tint(shapes, node);
     },
@@ -568,12 +621,15 @@ export function elementFrame(source: ContainerNode, opts: ElementOptions = {}): 
   const stereo = stereoText(node, !opts.hideStereotypes);
   const slant = plain ? (all: Shape[]): Shape[] => all : italic;
   const tabbed = kind === 'folder' || kind === 'package';
-  const lead = kind === 'database' ? 22 : kind === 'node' ? 12 : kind === 'cloud' ? 10 : kind === 'person' ? 34 : 4;
+  const deep = kind === 'cloud' || kind === 'node' || kind === 'stack';
+  const lead = kind === 'database' ? 22 : deep ? 13 : kind === 'person' ? 34 : 2;
   // Ports sit on the top border; keep the title clear of them.
   const ports = node.children.some((c) => c.nodeKind === 'port' || c.nodeKind === 'portin') ? 8 : 0;
-  const header = lead + ports + title.h + stereo.h + 6;
+  // Up to the padding every cluster has.
+  const header = title.h + 2.7 + ports + (stereo.h > 0 ? stereo.h + 8 : 0)
+    + (kind === 'node' ? 5 : kind === 'database' ? 15 : kind === 'person' ? 30 : 0);
   return {
-    minWidth: Math.max(title.w, stereo.w) + 40,
+    minWidth: Math.max(title.w, stereo.w) + 16,
     header,
     draw: ({ x, y }, { w, h }) => {
       // The outline of a folder is stronger than that of other groups.
@@ -583,23 +639,24 @@ export function elementFrame(source: ContainerNode, opts: ElementOptions = {}): 
       const tabH = title.h + 6;
       const shapes: Shape[] = [];
       if (tabbed) {
-        const tab = Math.min(w - 8, title.w + 14);
+        const tab = Math.min(w - 8, title.w + 7);
         shapes.push(
           folder([[x, y], [x + tab, y], [x + tab + 7, y + tabH], [x + w, y + tabH], [x + w, y + h], [x, y + h]], node.round ?? 0, style),
           { type: 'line', x1: x, y1: y + tabH, x2: x + tab + 7, y2: y + tabH, style: line },
-          ...title.draw(x + 6, y + tabH / 2, 'start'),
+          ...title.draw(x + 4, y + 2 + title.h / 2, 'start'),
           ...slant(stereo.drawCentered(x + w / 2, y + tabH + 3 + stereo.h / 2)));
       } else if (kind === 'frame') {
-        const tab = title.w + 14;
+        const [tab, th] = [title.w + 10, title.h + 3];
         shapes.push(...outline('rectangle', x, y, w, h, style, node.round ?? 0),
-          { type: 'polyline', points: [[x, y + tabH], [x + tab - 8, y + tabH], [x + tab, y + tabH - 8], [x + tab, y]], style: line },
-          ...title.draw(x + 6, y + tabH / 2, 'start'),
+          { type: 'polyline', points: [[x, y + th], [x + tab - 10, y + th], [x + tab, y + th - 10], [x + tab, y]], style: line },
+          ...title.draw(x + 3, y + 1 + title.h / 2, 'start'),
           ...slant(stereo.drawCentered(x + w / 2, y + tabH + 3 + stereo.h / 2)));
       } else {
         const cx = x + (kind === 'node' ? w - 10 : w) / 2;
         shapes.push(...outline(kind === 'usecase' ? 'rectangle' : kind, x, y, w, h, style, node.round ?? 0),
           ...slant(stereo.drawCentered(cx, y + lead + ports + stereo.h / 2)),
           ...ink(title.drawCentered(cx, y + lead + ports + stereo.h + title.h / 2), node));
+        if (kind === 'card') shapes.push({ type: 'line', x1: x, y1: y + title.h + stereo.h + 4, x2: x + w, y2: y + title.h + stereo.h + 4, style: line });
       }
       return tint(shapes, node);
     },

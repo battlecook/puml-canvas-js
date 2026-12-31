@@ -423,9 +423,7 @@ function spanWidth(sp: LabelSpan, fontSize: number): number {
   if (sp.imgUrl) return IMG_DEFAULT_W;
   if (sp.art) return sp.art(sp.size ?? fontSize)?.w ?? 0;
   const size = sp.size ?? fontSize;
-  const width = measureText(sp.text, size).width;
-  // Every glyph of a fixed-width face is about 0.6 em wide.
-  return sp.mono || /mono|courier/i.test(sp.family ?? '') ? Math.max(width, [...sp.text].length * size * 0.61) : width;
+  return measureText(sp.text, size, { bold: sp.bold, mono: sp.mono || /mono|courier/i.test(sp.family ?? '') }).width;
 }
 
 /** Width of a multi-span line as it would render. */

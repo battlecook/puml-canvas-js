@@ -20,7 +20,7 @@ export const BLOCK_CLOSE = /^\}\s*$/;
 // Mirrors the class-diagram form added in Task #30 so component / deployment /
 // object diagrams support the same statement. Silently ignored when the id
 // was never declared.
-export const REMOVE_STMT = /^remove\s+(\S+)\s*$/i;
+export const REMOVE_STMT = /^(hide|show|remove|restore)\s+(<<[^>]+>>|\[[^\]]+\]|\S+)\s*$/i;
 
 // Free-standing inline note with an id: `note "Display" as N : body`.
 // Rarely used in practice but accepted for parity with PlantUML. The id is
@@ -263,6 +263,29 @@ function extractBodies(source: string): { lines: string[]; bodies: string[][] } 
   return { lines, bodies };
 }
 
+/** `object shop.Cart` stands in a package `shop`, like a class would. */
+function packed(nodes: ContainerNode[]): ContainerNode[] {
+  const out: ContainerNode[] = [];
+  const packages = new Map<string, ContainerNode>();
+  for (const node of nodes) {
+    const path = (node.nodeKind === 'object' || node.nodeKind === 'map') && /^[\w$]+(?:\.[\w$]+)+$/.test(node.id) ? node.id.split('.') : [];
+    let into = out;
+    for (let i = 1; i < path.length; i++) {
+      const id = `package ${path.slice(0, i).join('.')}`;
+      let pkg = packages.get(id);
+      if (!pkg) {
+        pkg = { id, name: path[i - 1]!, nodeKind: 'package', attributes: [], children: [] };
+        packages.set(id, pkg);
+        into.push(pkg);
+      }
+      into = pkg.children;
+    }
+    if (path.length > 0 && node.nodeKind === 'object' && node.name === node.id) node.name = path[path.length - 1]!;
+    into.push(node);
+  }
+  return out;
+}
+
 const MAP_LINK = /^(.+?)\s+(\*-+>)\s*(\S+)\s*$/;
 
 /** `styling` is where skinparams are read from, when `source` had them removed. */
@@ -272,7 +295,7 @@ export function runContainerParser(source: string, opts: ContainerParserOptions,
   const parentOf = new Map<string, ContainerNode | undefined>();
   /** Open containers; `undefined` marks a `together` group at root level. */
   const parentStack: Array<ContainerNode | undefined> = [];
-  const removed = new Set<string>();
+  const removals: Array<{ on: boolean; target: string }> = [];
   /** Nodes created by a bare relationship end and not declared so far. */
   const implicit = new Set<string>();
   const skin = readSkin(styling);
@@ -370,6 +393,7 @@ export function runContainerParser(source: string, opts: ContainerParserOptions,
     if (rel.textColor) out.textColor = rel.textColor;
     if (rel.lineWidth) out.lineWidth = rel.lineWidth;
     if (rel.lineStyle) out.lineStyle = rel.lineStyle;
+    if (rel.middle) out.middle = rel.middle;
     if (tagged) out.stereotype = tagged[2]!;
     ast.relationships.push(out);
     return true;
@@ -427,8 +451,12 @@ export function runContainerParser(source: string, opts: ContainerParserOptions,
 
     let m: RegExpExecArray | null;
     if ((m = REMOVE_STMT.exec(text))) {
-      removed.add(m[1]!);
-      continue;
+      const target = m[2]!.replace(/^\[(.*)\]$/, '$1');
+      // `hide stereotype` and the like name a part, not an element.
+      if (!/^(?:hide|show)$/i.test(m[1]!) || /^(?:\*|[$@]\S+|<<.*>>)$/.test(target)) {
+        removals.push({ on: /^(?:show|restore)$/i.test(m[1]!), target });
+        continue;
+      }
     }
     if (/^left to right direction$/i.test(text)) ast.direction = 'LR';
     if (/^hide\s+stereotypes?$/i.test(text)) ast.hideStereotypes = true;
@@ -446,7 +474,10 @@ export function runContainerParser(source: string, opts: ContainerParserOptions,
       const node = declare(decl.node);
       last = node.id;
       if (marker) fillBody(node, bodies[Number(marker[1])]!);
-      if (decl.hasOpenBrace) parentStack.push(node);
+      if (decl.hasOpenBrace) {
+        node.group = true;
+        parentStack.push(node);
+      }
       continue;
     }
 
@@ -462,19 +493,40 @@ export function runContainerParser(source: string, opts: ContainerParserOptions,
   }
 
   if (opts.autoInterfaceFromBare) {
+    // Next to actors and use cases a name of its own is an actor.
+    const people = [...byId.values()].some((n) => !implicit.has(n.id) && (n.nodeKind === 'actor' || n.nodeKind === 'usecase'));
     for (const id of implicit) {
       const node = byId.get(id)!;
-      if (node.nodeKind === opts.defaultNodeKind) node.nodeKind = 'interface';
+      if (node.nodeKind === opts.defaultNodeKind) node.nodeKind = people ? 'actor' : 'interface';
     }
   }
+  if (opts.diagramKind === 'object') ast.nodes = packed(ast.nodes);
 
-  if (removed.size > 0) {
-    const keep = (nodes: ContainerNode[]): ContainerNode[] => nodes.filter((n) => {
+  if (removals.length > 0) {
+    const linked = new Set(ast.relationships.flatMap((r) => [r.source, r.target]));
+    const matches = (n: ContainerNode, target: string): boolean => {
+      if (target === '*') return true;
+      if (target === '@unlinked') return !linked.has(n.id) && !n.children.some((c) => matches(c, target) === false);
+      if (target.startsWith('$')) return n.tags?.includes(target) ?? false;
+      if (target.startsWith('<<')) return (n.stereotype ?? '').split(', ').includes(target.slice(2, -2).trim());
+      return n.id === target;
+    };
+    const removed = new Set<string>();
+    const all = (nodes: ContainerNode[]): ContainerNode[] => nodes.flatMap((n) => [n, ...all(n.children)]);
+    for (const { on, target } of removals) {
+      for (const n of all(ast.nodes)) {
+        if (!matches(n, target)) continue;
+        if (on) removed.delete(n.id);
+        else for (const inner of all([n])) removed.add(inner.id);
+      }
+    }
+    const keep = (nodes: ContainerNode[]): ContainerNode[] => nodes.flatMap((n) => {
       n.children = keep(n.children);
-      return !removed.has(n.id);
+      return removed.has(n.id) && n.children.length === 0 ? [] : [n];
     });
     ast.nodes = keep(ast.nodes);
-    ast.relationships = ast.relationships.filter((r) => !removed.has(r.source) && !removed.has(r.target));
+    const left = new Set(all(ast.nodes).map((n) => n.id));
+    ast.relationships = ast.relationships.filter((r) => ![r.source, r.target].some((id) => removed.has(id) && !left.has(id)));
   }
 
   applySkin(ast, skin);

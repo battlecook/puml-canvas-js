@@ -6,7 +6,7 @@ import { withoutLinks } from './links.js';
 import { setting } from './looks.js';
 import { richText } from './text.js';
 import { measureText } from '../sequence/measure.js';
-import { drawMarker, markerLength, shortenPolyline, type Vec } from '../class/markers.js';
+import { drawMarker, drawMiddle, markerLength, shortenPolyline, type Vec } from '../class/markers.js';
 import type {
   BoxSize,
   EdgeAttrs,
@@ -157,19 +157,28 @@ export function drawLayeredEdge(
   // tweaks can change the marker orientation in lock-step. The bezier-style
   // tangents are computed against `original` (pre-shortening) so the marker
   // stays parallel to the actual curve — shortening preserves direction.
+  const thick = rel.lineWidth ? { ...style, lineWidth: rel.lineWidth } : style;
   const startTangentRef = useBezier
     ? bezierTangentAtStart(original)
     : { x: original[1]!.x, y: original[1]!.y };
   const endTangentRef = useBezier
     ? bezierTangentAtEnd(original)
     : { x: original[original.length - 2]!.x, y: original[original.length - 2]!.y };
-  const startMarkerShape = marker(startMarker, original[0]!, startTangentRef, markerColor, style);
+  const startMarkerShape = marker(startMarker, original[0]!, startTangentRef, markerColor, thick);
   if (startMarkerShape) shapes.push(startMarkerShape);
-  const endMarkerShape = marker(endMarker, original[original.length - 1]!, endTangentRef, markerColor, style);
+  const endMarkerShape = marker(endMarker, original[original.length - 1]!, endTangentRef, markerColor, thick);
   if (endMarkerShape) shapes.push(endMarkerShape);
 
   const pointsArr: Array<[number, number]> = original.map((v) => [v.x, v.y]);
   const mid = midpoint(pointsArr);
+
+  if (rel.middle) {
+    const next = pointsArr.find((_, i) => i > 0 && dist(pointsArr[0]!, pointsArr[i]!) > dist(pointsArr[0]!, [mid.x, mid.y])) ?? pointsArr[pointsArr.length - 1]!;
+    // Marks are drawn from the first element to the second.
+    const flip = fromId !== rel.source && rel.middle !== 'ring' && rel.middle !== 'sockets';
+    const kind = !flip ? rel.middle : rel.middle === 'socket-start' ? 'socket-end' : 'socket-start';
+    shapes.push(...drawMiddle(kind, { ...mid }, { x: next[0], y: next[1] }, markerColor));
+  }
 
   if (rel.label) {
     const labelPlacement = computeLabelPlacement(
@@ -195,7 +204,7 @@ export function drawLayeredEdge(
       }
       const point = params.labelPoint ? centers.get(params.labelPoint) : undefined;
       if (point) Object.assign(mid, { x: point.cx, y: point.cy });
-      labelPlacement.x = flat ? mid.x : mid.x + 7;
+      labelPlacement.x = flat ? mid.x : mid.x + 1;
       labelPlacement.y = flat ? mid.y - (lines.length * style.labelFontSize * 1.2) / 2 - 3 : mid.y;
       labelPlacement.anchor = flat ? 'middle' : 'start';
     }
@@ -414,6 +423,8 @@ function baseLineStyle(rel: EdgeAttrs, stroke: string): Style {
       return { stroke, strokeWidth: 1, fill: 'none' };
   }
 }
+
+const dist = (a: [number, number], b: [number, number]): number => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
 const LABEL_PERP_GAP = 8;
 

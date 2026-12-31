@@ -1,20 +1,21 @@
 import type { Margin } from './types.js';
 import type { Shape } from '../../scene/types.js';
 import type { DiagramNote, NoteSide } from '../../parser/common/source.js';
+import { LINE_HEIGHT_RATIO } from '../sequence/measure.js';
 import { drawLabelSpans, measureSpansWidth, parseLabelMarkup, type LabelSpan } from '../sequence/markup.js';
 import { amount, lookOf, radiusOf, setting, sizeOf } from './looks.js';
 import { recolorText } from './text.js';
 import { fitCanvas, roundedPolygon, pathPoints, shapeBounds, type Rect } from './shapes.js';
 
 const USUAL_FONT = 13;
-const USUAL_LINE_H = 16;
+const USUAL_LINE_H = USUAL_FONT * LINE_HEIGHT_RATIO;
 const RULE_H = 8;
 const PAD_X = 6;
 const PAD_Y = 5;
 const FOLD = 10;
 const FILL = '#FEFFDD';
 const STROKE = '#181818';
-const GAP = 20;
+const GAP = 35;
 const CLEARANCE = 6;
 /** Beyond this distance a dashed line reads better than a long spike. */
 const MAX_SPIKE = 70;
@@ -52,7 +53,7 @@ export function buildNote(text: string, color?: string, look: NoteLook = {}): No
     if (/^\s*={4,}\s*$/.test(line)) return { rule: 2 };
     const spans = parseLabelMarkup(line.replace(/^\s*\*+\s+/, '• '));
     const size = spans.reduce((mx, s) => Math.max(mx, s.size ?? FONT), FONT);
-    return { spans, height: Math.max(LINE_H, size * 1.3, ...spans.map((s) => s.art?.(s.size ?? FONT)?.h ?? 0), spans.some((s) => s.imgUrl) ? 44 : 0) };
+    return { spans, height: Math.max(LINE_H, size * LINE_HEIGHT_RATIO, ...spans.map((s) => s.art?.(s.size ?? FONT)?.h ?? 0), spans.some((s) => s.imgUrl) ? 44 : 0) };
   });
   let w = padX * 2 + fold;
   let h = padY * 2;
@@ -209,6 +210,12 @@ export function placeNotes(
     return !placed.some((p) => overlaps(r, p, CLEARANCE)) && !ink.some((p) => overlaps(r, p, 2));
   };
 
+  /** Right end of the first row, beside which a note without a place stands. */
+  const corner = (): Rect => {
+    const first = [...all].sort((a, b) => a.y - b.y)[0];
+    return first ? { ...first, x: canvas.width - pad, w: 0 } : { x: pad - GAP, y: pad, w: 0, h: 0 };
+  };
+
   for (const note of notes) {
     const box = buildNote(note.text, note.color);
     const linkEnds = note.link !== undefined ? links[note.link] : undefined;
@@ -239,7 +246,7 @@ export function placeNotes(
       ? (sides.length > 1 ? ends : [anchor])
         .flatMap((a) => sides.map((side) => slide(a, box, side, linkEnds ? 8 : GAP, (r) => free(r, a))))
         .reduce((best, r) => (cost(r) < cost(best) ? r : best))
-      : slide({ x: canvas.width - pad, y: pad, w: 0, h: box.h }, box, 'right', 0, (r) => free(r));
+      : slide(corner(), box, 'right', GAP, (r) => free(r));
 
     let spot = first;
     if (note.target && anchor && distance(first, anchor) > MAX_SPIKE) {

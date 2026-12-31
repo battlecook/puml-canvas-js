@@ -2,9 +2,11 @@ import { linked } from './links.js';
 import type { ClassRelationship } from '../../ast/class.js';
 import type { Shape } from '../../scene/types.js';
 import { buildLayoutEdges, type DrawableEdge } from '../class/sugiyama.js';
-import { anchorOffset, type BoxSize, type Margin, type NodeCenter, type Position } from './types.js';
+import { anchorOffset, type BoxSize, type Insets, type Margin, type NodeCenter, type Position } from './types.js';
 
-const PAD = 14;
+const PAD: Insets = { left: 16, top: 16, right: 16, bottom: 16 };
+/** What a cluster keeps free around itself inside another one. */
+const AROUND = 8;
 const EMPTY = { w: 60, h: 30 };
 
 /** Id under which a cluster takes part in layout and relationships. */
@@ -25,6 +27,8 @@ export interface LevelHints {
   /** Boxes connected to something on another level. */
   outward?: ReadonlySet<string>;
   attach?: Attachments;
+  /** The level is that of a cluster and not of the page. */
+  inside?: boolean;
   /** Put boxes without relationships next to each other instead of in a grid. */
   looseInOneRow?: boolean;
   /** Room between boxes of one rank and between ranks. */
@@ -44,6 +48,8 @@ export interface ClusterFrame {
   minWidth: number;
   /** Height reserved above the contents. */
   header: number;
+  /** Room around the contents of a cluster that no edge enters or leaves. */
+  pad?: Insets;
   draw(pos: Position, size: BoxSize): Shape[];
 }
 
@@ -157,20 +163,35 @@ export function layoutClusters(input: ClusterInput): ClusterLayout {
     const s = natural.get(key)!;
     const m = input.margins?.get(key);
     sizes.set(key, m
-      ? { w: s.w + m.left + m.right, h: Math.max(s.h, m.height), anchorX: m.left + s.w / 2 } : s);
+      ? { ...s, w: s.w + m.left + m.right, h: Math.max(s.h, m.height), anchorX: m.left + s.w / 2 } : s);
   };
   for (const key of natural.keys()) reserve(key);
   const results = new Map<string | undefined, LevelResult>();
   const byKey = new Map(input.clusters.map((p) => [packageKey(p.id), p]));
 
+  /** Room around the contents of a cluster; clusters inside need a little more. */
+  const padOf = (key: string): Insets => {
+    const own = byKey.get(key)!.frame.pad;
+    if (own) return own;
+    // Room for the label of a line from an element to the frame around it.
+    const labelled = nested.some((r) => r.label && (r.source === key || r.target === key)) ? 20 : 0;
+    const more = children.get(key)!.some((id) => byKey.has(id) && !byKey.get(id)!.frame.pad) ? AROUND : 0;
+    return { left: PAD.left + more, top: PAD.top + more + labelled, right: PAD.right + more, bottom: PAD.bottom + more + labelled };
+  };
+  /** Where the page padding of the level in a cluster starts, from its corner. */
+  const origin = (key: string, width: number): Position => {
+    const [pad, innerW] = [padOf(key), (results.get(key)?.width ?? 0) - pagePad * 2];
+    return { x: pad.left + (width - pad.left - pad.right - innerW) / 2 - pagePad, y: byKey.get(key)!.frame.header + pad.top - pagePad };
+  };
+
   /** Position of a child relative to the cluster around it. */
   const within = (owner: string, child: string): Position => {
     const res = results.get(owner)!;
     const p = res.positions.get(child)!;
-    const innerW = res.width - pagePad * 2;
+    const at = origin(owner, natural.get(owner)!.w);
     return {
-      x: (natural.get(owner)!.w - innerW) / 2 - pagePad + p.x + (input.margins?.get(child)?.left ?? 0),
-      y: byKey.get(owner)!.frame.header + PAD - pagePad + p.y + (sizes.get(child)!.h - natural.get(child)!.h) / 2,
+      x: at.x + p.x + (input.margins?.get(child)?.left ?? 0),
+      y: at.y + p.y + (sizes.get(child)!.h - natural.get(child)!.h) / 2,
     };
   };
   const offsetInside = (outer: string, id: string): Position | undefined => {
@@ -197,14 +218,18 @@ export function layoutClusters(input: ClusterInput): ClusterLayout {
     }
     let inner = { ...EMPTY };
     if (ids.length > 0) {
-      const res = layoutLevel(ids, sizes, levelRels.get(key) ?? [], { outward, attach });
+      const res = layoutLevel(ids, sizes, levelRels.get(key) ?? [], { outward, attach, inside: key !== undefined });
       results.set(key, res);
       inner = { w: res.width - pagePad * 2, h: res.height - pagePad * 2 };
     }
     if (key !== undefined) {
       const pkg = byKey.get(key)!;
-      const w = Math.max(inner.w, pkg.frame.minWidth) + PAD * 2;
-      natural.set(key, { w, h: inner.h + pkg.frame.header + PAD * 2 });
+      const pad = padOf(key);
+      const w = Math.max(inner.w + pad.left + pad.right, pkg.frame.minWidth);
+      natural.set(key, {
+        w, h: inner.h + pkg.frame.header + pad.top + pad.bottom,
+        ...(pkg.frame.pad ? {} : { inset: { ...pad, top: pkg.frame.header + pad.top } }),
+      });
       reserve(key);
     }
   };
@@ -242,8 +267,8 @@ export function layoutClusters(input: ClusterInput): ClusterLayout {
       const pkg = byKey.get(id);
       if (!pkg) continue;
       frames.push(...pkg.frame.draw(pos, size));
-      const innerW = (results.get(id)?.width ?? 0) - pagePad * 2;
-      place(id, pos.x + (size.w - innerW) / 2 - pagePad, pos.y + pkg.frame.header + PAD - pagePad);
+      const at = origin(id, size.w);
+      place(id, pos.x + at.x, pos.y + at.y);
     }
   };
   place(undefined, 0, 0);

@@ -1,4 +1,4 @@
-import type { EndMarker, LabelDirection } from '../../ast/class.js';
+import type { EndMarker, LabelDirection, MiddleMark } from '../../ast/class.js';
 
 export interface Position {
   x: number;
@@ -15,6 +15,17 @@ export interface BoxSize {
   h: number;
   /** Where edges aim, from the left; the middle when absent. */
   anchorX?: number;
+  /** Of a cluster: how far inside its border the elements are that edges lead to. */
+  inset?: Insets;
+  /** Size without the name around it, which is all that counts between neighbours in a row. */
+  tight?: { w: number; h: number };
+}
+
+export interface Insets {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
 }
 
 /** Room kept free around a box, e.g. for its notes. */
@@ -63,6 +74,7 @@ export interface EdgeAttrs {
   lineStyle?: 'solid' | 'dashed' | 'dotted' | 'bold' | 'hidden';
   /** Stroke width from `-[thickness=N]->`. */
   lineWidth?: number;
+  middle?: MiddleMark;
   /**
    * Per-edge text colour override for the label, mapped from the
    * `text:<colorName>` token of an inline `#<styleBlock>`.

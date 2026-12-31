@@ -6,11 +6,11 @@ import { linked } from '../common/links.js';
 import { amount, attributeLook, lookOf, setting, sizeOf, stereotypeLook } from '../common/looks.js';
 import { recolorText, richText, type RichText } from '../common/text.js';
 import type { BoxSize, Position } from '../common/types.js';
+import { LINE_HEIGHT_RATIO } from '../sequence/measure.js';
 import { buildElement } from '../container/elements.js';
 
 const FONT = 14;
 const STEREO_FONT = 12;
-const ROW_H = 16.3;
 const SPOT_FONT = 17;
 const PAD_X = 6;
 /** Space above and below the rows of a compartment, together. */
@@ -127,7 +127,7 @@ function buildBox(c: ClassDecl, opts: ClassBoxOptions): ClassBox {
     case 'json':
     case 'object': {
       const table = buildElement({
-        id: c.id, name: c.name, nodeKind: c.classKind, children: [], attributes: c.members.map(rowText),
+        id: c.id, name: c.name, nodeKind: c.classKind === 'object' && c.entries ? 'map' : c.classKind, children: [], attributes: c.members.map(rowText),
         ...(c.entries ? { mapEntries: c.entries } : {}),
         ...(c.stereotype ? { stereotype: c.stereotype } : {}),
         ...(c.fill ? { fill: c.fill } : {}),
@@ -184,7 +184,7 @@ interface Section {
 
 function buildSection(members: Array<ClassMember | string>, opts: ClassBoxOptions, look: SkinProps): Section {
   const size = sizeOf(look, FONT);
-  const least = (ROW_H * size) / FONT;
+  const least = size * LINE_HEIGHT_RATIO;
   const icons = !opts.textVisibility && members.some((m) => typeof m !== 'string' && ICONS[m.visibility]);
   let y = SECTION_PAD / 2;
   const rows = members.map((m): Row => {
@@ -192,7 +192,7 @@ function buildSection(members: Array<ClassMember | string>, opts: ClassBoxOption
     let plain = typeof m === 'string' ? m : rowText(m);
     if (opts.textVisibility && member) plain = (ICONS[member.visibility]?.char ?? '') + plain;
     const text = dressed(richText(plain, size, /bold/.test(look.fontStyle ?? '')), look);
-    const row: Row = { text, plain, h: Math.max(least, text.h * 0.93), y, ...(member ? { member } : {}) };
+    const row: Row = { text, plain, h: member?.separator && !text.w ? SECTION_PAD : Math.max(least, text.h), y, ...(member ? { member } : {}) };
     y += row.h;
     return row;
   });
@@ -221,7 +221,7 @@ function buildCompartments(c: ClassDecl, opts: ClassBoxOptions): ClassBox {
   const scope = opts.textVisibility ? undefined : ICONS[c.visibility ?? 'none'];
   const textW = Math.max(name.w, stereo.w);
   const headW = (spot ? spotW : 0) + (scope ? 9 : 0) + textW;
-  const headH = Math.max(HEAD_H, spot ? spotR * 2 + 10 : 0, stereo.h + name.h + (stereo.h > 0 ? 6 : 14));
+  const headH = Math.max(HEAD_H, spot ? spotR * 2 + 10 : 0, stereo.h + name.h + (stereo.h > 0 ? 10 : 14));
 
   const sections: Section[] = [];
   const add = (members: Array<ClassMember | string>, hidden: boolean | undefined): void => {

@@ -139,13 +139,15 @@ function borderPoint(node: StateNode): StateBox {
 }
 
 /** Frame of a composite state: a tinted title strip above an open body. */
-export function compositeFrame(node: StateNode): ClusterFrame {
+export function compositeFrame(node: StateNode, crossed: boolean): ClusterFrame {
   const { name, body } = texts(node, node.stateKind === 'frame');
-  const head = name.h + 10;
+  // One that no line leads into is a drawing of its own.
+  const head = name.h + (crossed ? 5 : 10);
   const strip = head + (body.h > 0 ? body.h + 6 : 0);
   return {
     minWidth: Math.max(name.w, body.w) + 20,
-    header: strip,
+    header: crossed ? strip - 2.3 : strip,
+    ...(crossed ? {} : { pad: (node.regions ?? []).length > 0 ? { left: 5, top: 5, right: 17, bottom: 5 } : { left: 12, top: 11, right: 24, bottom: 13 } }),
     draw: ({ x, y }, { w, h }) => {
       const style = styleOf(node);
       const line: Style = { ...style, fill: 'none' };

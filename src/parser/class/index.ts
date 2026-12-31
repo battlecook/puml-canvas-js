@@ -18,6 +18,7 @@ import {
   DIRECTION_TB,
   ENUM_CONSTANT,
   JSON_OPEN,
+  MAP_OPEN,
   LEADING_TAG,
   MEMBER_FIELD,
   MEMBER_LINE,
@@ -319,6 +320,29 @@ export function parseClass(source: string, styling = source): ClassAst {
         id: pm[4] ?? name, name, classKind: pm[1] === '()' ? 'circle' : 'diamond',
         stereotype: '', members: [], enumConstants: [],
       });
+      continue;
+    }
+
+    if ((pm = MAP_OPEN.exec(text))) {
+      const name = pm[1] ?? pm[2]!;
+      const id = pm[3] ?? name;
+      const entries: Array<{ key: string; value: string }> = [];
+      const links: ClassRelationship[] = [];
+      while (!pm[5] && i + 1 < lines.length && !BODY_CLOSE.test(lines[++i]!.trim())) {
+        const row = lines[i]!.trim();
+        const link = /^(.+?)\s+(\*-+>)\s*(\S+)$/.exec(row);
+        const cut = row.indexOf('=>');
+        if (link) {
+          entries.push({ key: link[1]!, value: '' });
+          const rel = parseRelationship(`"${id}" ${link[2]} ${link[3]}`);
+          if (rel) links.push(rel);
+        } else if (cut > 0) entries.push({ key: row.slice(0, cut).trim(), value: row.slice(cut + 2).trim() });
+      }
+      declare({
+        id, name, classKind: 'object', stereotype: '', enumConstants: [], members: [], entries,
+        ...(pm[4] ? { fill: cssColor(pm[4]) } : {}),
+      });
+      ast.relationships.push(...links);
       continue;
     }
 

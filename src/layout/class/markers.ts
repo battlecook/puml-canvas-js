@@ -1,4 +1,4 @@
-import type { EndMarker } from '../../ast/class.js';
+import type { EndMarker, MiddleMark } from '../../ast/class.js';
 import type { Shape } from '../../scene/types.js';
 
 const TRI_LEN = 18;
@@ -15,6 +15,7 @@ const SQUARE = 10;
 const CROW = 8;
 const PLUS_R = 8;
 const RING = 4;
+const JOINT_R = 6;
 
 const COLOR = '#181818';
 const FILL_WHITE = '#FFF';
@@ -36,6 +37,9 @@ export function markerLength(m: EndMarker): number {
     case 'arrow-closed':   return CLOSED[0];
     case 'arrow-circle':   return ARROW_NOTCH + RING * 2;
     case 'circle-cross':   return PLUS_R;
+    case 'ring':           return JOINT_R * 2;
+    case 'socket':         return 10;
+    case 'ring-socket':    return 10;
     case 'cross':          return 0;
     case 'none':           return 0;
   }
@@ -48,7 +52,20 @@ export function drawMarker(m: EndMarker, end: Vec, prev: Vec, colorOverride?: st
   const p = { x: -dir.y, y: dir.x };
   const color = colorOverride ?? COLOR;
 
+  const joint = { stroke: color, strokeWidth: 1.5 };
   switch (m) {
+    case 'ring': {
+      const c = sub(end, scale(dir, JOINT_R));
+      return { type: 'circle', cx: c.x, cy: c.y, r: JOINT_R, style: { ...joint, fill: FILL_WHITE } };
+    }
+    case 'socket': return { type: 'path', d: arc(end, scale(dir, -1), 9, 70), style: { ...joint, fill: 'none' } };
+    case 'ring-socket': return {
+      type: 'group',
+      children: [
+        { type: 'circle', cx: end.x, cy: end.y, r: JOINT_R, style: { ...joint, fill: FILL_WHITE } },
+        { type: 'path', d: arc(end, scale(dir, -1), 10, 45), style: { ...joint, fill: 'none' } },
+      ],
+    };
     case 'arrow': {
       const back = sub(end, scale(dir, ARROW_LEN));
       const notch = sub(end, scale(dir, ARROW_NOTCH));
@@ -173,6 +190,32 @@ export function drawMarker(m: EndMarker, end: Vec, prev: Vec, colorOverride?: st
       };
     }
   }
+}
+
+/** Part of a circle around `c`, `half` degrees to both sides of the direction `u`. */
+function arc(c: Vec, u: Vec, r: number, half: number): string {
+  const a = (half * Math.PI) / 180;
+  const n = { x: -u.y, y: u.x };
+  const at = (t: number, k: number): string => {
+    // On the circle, and `k` further along its tangent.
+    const [x, y] = [Math.cos(t) - k * Math.sin(t), Math.sin(t) + k * Math.cos(t)];
+    return `${c.x + r * (u.x * x + n.x * y)} ${c.y + r * (u.y * x + n.y * y)}`;
+  };
+  const k = (4 / 3) * Math.tan(a / 2);
+  return `M ${at(-a, 0)} C ${at(-a, k)} ${at(a, -k)} ${at(a, 0)}`;
+}
+
+/** Ball and sockets in the middle of a line that runs in the direction of `next`. */
+export function drawMiddle(kind: MiddleMark, at: Vec, next: Vec, color = COLOR): Shape[] {
+  const u = unitFrom(at, next);
+  const joint = { stroke: color, strokeWidth: 1.5 };
+  const socket = (dir: Vec): Shape => ({ type: 'path', d: arc(at, dir, 10, 45), style: { ...joint, fill: 'none' } });
+  return [
+    ...(kind === 'sockets' ? [{ type: 'circle', cx: at.x, cy: at.y, r: 10, style: { fill: FILL_WHITE, stroke: 'none' } } satisfies Shape] : []),
+    ...(kind === 'socket-start' || kind === 'sockets' ? [socket(scale(u, -1))] : []),
+    ...(kind === 'socket-end' || kind === 'sockets' ? [socket(u)] : []),
+    { type: 'circle', cx: at.x, cy: at.y, r: JOINT_R, style: { ...joint, fill: FILL_WHITE } },
+  ];
 }
 
 export function shortenPolyline(points: Vec[], frontShorten: number, backShorten: number): Vec[] {

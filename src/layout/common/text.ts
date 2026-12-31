@@ -1,11 +1,14 @@
 import type { Shape } from '../../scene/types.js';
 import { amount, fontStack } from './looks.js';
 import { TABLE, creoleBlock, wrap, type CreoleBlock } from './block.js';
+import { LINE_HEIGHT_RATIO } from '../sequence/measure.js';
 import { drawLabelSpans, measureSpansWidth, parseLabelMarkup, type LabelSpan } from '../sequence/markup.js';
 
 export interface RichText {
   w: number;
   h: number;
+  /** Size of every line. */
+  lines?: Array<{ w: number; h: number }>;
   /** Draw vertically centred on `cy`. */
   draw(x: number, cy: number, anchor: 'start' | 'middle' | 'end'): Shape[];
   /** Every line centred on `cx`. */
@@ -57,7 +60,7 @@ function measured(text: string, size: number, bold: boolean, maxWidth: number): 
         const max = part.length > 0 && part.every((s) => s.size !== undefined)
           ? Math.max(...part.map((s) => s.size!)) : part.reduce((m, s) => Math.max(m, s.size ?? size), size);
         const art = Math.max(0, ...part.map((s) => s.art?.(s.size ?? size)?.h ?? 0));
-        const h = Math.max(max * 1.25, art && art + 2, part.some((s) => s.imgUrl) ? IMAGE_LINE : 0);
+        const h = Math.max(max * LINE_HEIGHT_RATIO, art && art + 2, part.some((s) => s.imgUrl) ? IMAGE_LINE : 0);
         return { spans: part, h, w: measureSpansWidth(part, size) };
       });
     });
@@ -65,7 +68,7 @@ function measured(text: string, size: number, bold: boolean, maxWidth: number): 
   const multi = lines.length > 1;
   const w = Math.max(...lines.map((l) => l.w));
   return {
-    w, h,
+    w, h, lines,
     drawCentered(cx, cy) {
       let y = cy - h / 2;
       return lines.flatMap((l) => {
@@ -122,7 +125,7 @@ export function expandTextShapes(shapes: Shape[]): Shape[] {
     const size = s.font?.size ?? 12;
     const rich = richText(s.text, size, s.font?.weight === 'bold');
     // `alphabetic` anchors the first baseline; `rich` wants the block centre.
-    const cy = s.baseline === 'middle' ? s.y : s.y - size * 0.35 + (rich.h - size * 1.25) / 2;
+    const cy = s.baseline === 'middle' ? s.y : s.y - size * 0.35 + (rich.h - size * LINE_HEIGHT_RATIO) / 2;
     const drawn = rich.draw(s.x, cy, s.anchor ?? 'start').map((d) => (s.link && !d.link ? { ...d, link: s.link } : d));
     for (const d of drawn) {
       if (d.type !== 'text' || !s.font) continue;

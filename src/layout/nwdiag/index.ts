@@ -7,14 +7,14 @@ import { decoratePage } from '../common/page.js';
 import { expandTextShapes, richText, type RichText } from '../common/text.js';
 import { buildElement, type Element } from '../container/elements.js';
 
-const PAD = 10;
+const PAD = 5;
 const BAR = 5;
 const FONT = 12;
 const ADDRESS_FONT = 11;
 const DROP = 24;
 const COLUMN_PAD = 10;
 const GROUP_PAD = 10;
-const LABEL_GAP = 16;
+const LABEL_GAP = 5;
 const LINE = '#181818';
 const BAR_FILL = '#E2E2F0';
 const GROUP_FILL = '#E7E7E7';
@@ -74,7 +74,7 @@ export function layoutNwdiag(ast: NwdiagAst): Scene {
     const c = columns.get(p.id)!;
     const half = elements.get(p.id)!.size.w / 2 + COLUMN_PAD;
     left[c] = Math.max(left[c]!, half);
-    right[c] = Math.max(right[c]!, half, ...p.nets.map((k) => addressOf.get(`${k}:${p.id}`)!.w * (arrow.fontFamily === 'monospace' ? 1.25 : 1) + 12));
+    right[c] = Math.max(right[c]!, half, ...p.nets.map((k) => addressOf.get(`${k}:${p.id}`)!.w).filter((w) => w > 0).map((w) => w * (arrow.fontFamily === 'monospace' ? 1.25 : 1) + 22));
   }
   const span = (ids: string[]): [number, number] => {
     const cs = ids.map((id) => columns.get(id)!);
@@ -98,6 +98,8 @@ export function layoutNwdiag(ast: NwdiagAst): Scene {
   for (let c = 0; c < columnCount; c++) edges.push(edges[c]! + left[c]! + right[c]!);
   const centre = (id: string): number => edges[columns.get(id)!]! + left[columns.get(id)!]!;
 
+  const leadOf = (i: number): number => GROUP_PAD + Math.max(0, groupText[i]!.h - 2);
+
   // --- vertical positions ---
   const barY: number[] = [];
   const rowY: number[] = [];
@@ -106,13 +108,13 @@ export function layoutNwdiag(ast: NwdiagAst): Scene {
   for (let row = -1; row < nets.length; row++) {
     const here = placed.filter((p) => p.row === row);
     if (row >= 0) {
-      barY.push(y + Math.max(0, labels[row]!.h / 2 - BAR / 2 - (row > 0 ? DROP : 0)));
+      barY.push(y + (row > 0 ? 0 : 5.8));
       y = barY[row]! + (nets[row]!.network === undefined ? 0 : BAR);
-      const lead = groups.map((g, i) => (g.rows[0] === row ? groupText[i]!.h + GROUP_PAD : 0));
+      const lead = groups.map((g, i) => (g.rows[0] === row ? leadOf(i) : 0));
       const address = here.map((p) => (p.nets.includes(row) ? addressOf.get(`${row}:${p.id}`)!.h : 0));
-      if (here.length > 0) y += Math.max(DROP, ...address.map((h) => h + 10)) + Math.max(0, ...lead);
+      if (here.length > 0) y += Math.max(DROP, ...address.map((h) => h + 4)) + Math.max(0, ...lead);
     } else if (here.length > 0) {
-      y += Math.max(0, ...groups.map((g, i) => (g.rows[0] === row ? groupText[i]!.h + GROUP_PAD : 0)));
+      y += Math.max(0, ...groups.map((g, i) => (g.rows[0] === row ? leadOf(i) : 0)));
     }
     rowY[row + 1] = y;
     rowH[row + 1] = Math.max(0, ...here.map((p) => elements.get(p.id)!.size.h));
@@ -121,11 +123,11 @@ export function layoutNwdiag(ast: NwdiagAst): Scene {
       const next = row + 1;
       const address = placed.filter((p) => p.row < next && p.nets.includes(next)).map((p) => addressOf.get(`${next}:${p.id}`)!.h);
       const tail = groups.some((g) => g.rows[1] === row) ? GROUP_PAD : 0;
-      y += Math.max(DROP, ...address.map((h) => h + 10)) + tail;
+      y += Math.max(DROP, ...address.map((h) => h + 4)) + tail;
     }
   }
   const lastGroup = groups.some((g) => g.rows[1] === nets.length - 1) ? GROUP_PAD : 0;
-  const lastLabel = nets.length > 0 ? barY[nets.length - 1]! + BAR / 2 + labels[nets.length - 1]!.h / 2 : 0;
+  const lastLabel = nets.length > 0 ? barY[nets.length - 1]! + BAR / 2 + labels[nets.length - 1]!.h - labels[nets.length - 1]!.first / 2 : 0;
   const height = Math.max(y + lastGroup, lastLabel) + PAD;
 
   // --- drawing, back to front ---
@@ -133,11 +135,11 @@ export function layoutNwdiag(ast: NwdiagAst): Scene {
   groups.forEach((g, i) => {
     const members = placed.filter((p) => p.group === g.index);
     const [a, b] = span(members.map((p) => p.id));
-    const top = rowY[g.rows[0] + 1]! - GROUP_PAD - groupText[i]!.h;
+    const top = rowY[g.rows[0] + 1]! - leadOf(i);
     const bottom = rowY[g.rows[1] + 1]! + rowH[g.rows[1] + 1]! + GROUP_PAD;
     const style = styles['group'] ?? {};
     shapes.push({
-      type: 'rect', x: edges[a]! + 2, y: top, w: edges[b + 1]! - edges[a]! - 4, h: bottom - top,
+      type: 'rect', x: edges[a]!, y: top, w: edges[b + 1]! - edges[a]!, h: bottom - top,
       style: { fill: g.color ? cssColor(g.color) : style.fill ?? GROUP_FILL, stroke: style.stroke ?? GROUP_FILL, strokeWidth: style.strokeWidth ?? 1 },
     });
   });
@@ -154,8 +156,8 @@ export function layoutNwdiag(ast: NwdiagAst): Scene {
     if (below.length > 0) shapes.push({ type: 'line', x1: x, y1: bottom, x2: x, y2: barY[below[below.length - 1]!]!, style: wire });
     for (const k of p.nets) {
       const t = addressOf.get(`${k}:${p.id}`)!;
-      const cy = k === p.row ? barY[k]! + BAR + 4 + t.h / 2 : barY[k]! - 3 - t.h / 2;
-      texts.push(...restyle(t.draw(x + 5, cy, 'start'), arrow));
+      const cy = k === p.row ? barY[k]! + BAR + 2 + t.h / 2 : barY[k]! - 2 - t.h / 2;
+      texts.push(...restyle(t.draw(x + 4, cy, 'start'), arrow));
     }
   }
   nets.forEach((net, k) => {
@@ -182,7 +184,7 @@ export function layoutNwdiag(ast: NwdiagAst): Scene {
   groups.forEach((g, i) => {
     const [a, b] = span(placed.filter((p) => p.group === g.index).map((p) => p.id));
     texts.push(...restyle(
-      groupText[i]!.draw((edges[a]! + edges[b + 1]!) / 2, rowY[g.rows[0] + 1]! - GROUP_PAD / 2 - groupText[i]!.h / 2, 'middle'),
+      groupText[i]!.draw((edges[a]! + edges[b + 1]!) / 2, rowY[g.rows[0] + 1]! - leadOf(i) + 4 + groupText[i]!.h / 2, 'middle'),
       styles['group'] ?? {}));
   });
   shapes.push(...texts);
@@ -192,13 +194,15 @@ export function layoutNwdiag(ast: NwdiagAst): Scene {
 }
 
 /** Every line ends at `x`. */
-function rightAligned(text: string, size: number, bold?: boolean): Pick<RichText, 'w' | 'h' | 'draw'> {
+function rightAligned(text: string, size: number, bold?: boolean): Pick<RichText, 'w' | 'h' | 'draw'> & { first: number } {
   const lines = text ? text.split('\n').map((l) => richText(l, size, bold)) : [];
   const h = lines.reduce((s, l) => s + l.h, 0);
   return {
     w: Math.max(0, ...lines.map((l) => l.w)), h,
+    first: lines[0]?.h ?? 0,
+    // The first line is level with the bar.
     draw(x, cy) {
-      let y = cy - h / 2;
+      let y = cy - (lines[0]?.h ?? 0) / 2;
       return lines.flatMap((l) => {
         y += l.h;
         return l.draw(x, y - l.h / 2, 'end');
@@ -218,9 +222,10 @@ function nodeElement(id: string, ast: NwdiagAst): Element {
   const own = ast.nodeStyles?.[id] ?? {};
   const server = ast.styles?.['server'] ?? {};
   const text = own.description ?? id;
+  const size = server.fontSize ?? FONT;
   const node: ContainerNode = {
     id, attributes: [], children: [], round: 0,
-    name: server.fontSize ? text.split('\n').map((l) => `<size:${server.fontSize}>${l}</size>`).join('\n') : text,
+    name: text.split('\n').map((l) => `<size:${size}>${l}</size>`).join('\n'),
     nodeKind: own.shape && SHAPES.has(own.shape) ? own.shape as ContainerNodeKind : 'rectangle',
   };
   const fill = own.color ?? server.fill;

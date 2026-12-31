@@ -4,8 +4,8 @@ import { linked } from '../common/links.js';
 import { lookOf, radiusOf, setting, sizeOf } from '../common/looks.js';
 import { recolorText, richText } from '../common/text.js';
 
-const PAD_X = 11;
-const PAD_Y = 9;
+const PAD_X = 10;
+const PAD_Y = 10;
 const NOTCH = 10;
 
 /** Outline variants selected by `<<stereotype>>`. */
@@ -39,8 +39,6 @@ function build(node: ActionNode, minW: number, fill: string, line: string): Acti
     case 'input': case 'trigger': case 'output': case 'sendsignal': right = NOTCH; break;
     case 'acceptevent': left = NOTCH; break;
     case 'objectsignal': left = right = NOTCH; break;
-    case 'load': case 'save': case 'continuous': left = right = NOTCH; break;
-    case 'procedure': left = right = 6; break;
   }
 
   if (kind === 'icon') {
@@ -110,7 +108,7 @@ function build(node: ActionNode, minW: number, fill: string, line: string): Acti
           break;
         case 'procedure':
           shapes.push({ type: 'rect', x: l, y, w, h, style });
-          for (const x of [l + 6, r - 6]) {
+          for (const x of [l + 5, r - 5]) {
             shapes.push({ type: 'line', x1: x, y1: y, x2: x, y2: b, style: { stroke: line, strokeWidth } });
           }
           break;

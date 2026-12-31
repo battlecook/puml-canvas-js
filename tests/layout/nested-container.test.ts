@@ -82,19 +82,11 @@ describe('nested container edge routing', () => {
         '@enduml',
       ].join('\n'),
     );
-    const lines = findShape(scene, isLine).filter(
-      (l) => l.x1 !== l.x2 || l.y1 !== l.y2,
-    );
-    const sorted = [...lines].sort(
-      (a, b) =>
-        Math.hypot(b.x2 - b.x1, b.y2 - b.y1) - Math.hypot(a.x2 - a.x1, a.y2 - a.y1),
-    );
-    expect(sorted.length).toBeGreaterThanOrEqual(2);
-    const e1 = sorted[0]!;
-    const e2 = sorted[1]!;
-    const mid1x = (e1.x1 + e1.x2) / 2;
-    const mid2x = (e2.x1 + e2.x2) / 2;
-    expect(Math.abs(mid1x - mid2x)).toBeGreaterThan(1);
+    const curves = scene.children.flatMap((s) => (s.type === 'path' && s.d.includes('C') ? [s.d] : []));
+    expect(curves).toHaveLength(2);
+    // Where the first curve bends into the second.
+    const middle = curves.map((d) => Number(/C [^C]* (\S+) \S+ C/.exec(d)![1]));
+    expect(Math.abs(middle[0]! - middle[1]!)).toBeGreaterThan(10);
   });
 });
 
@@ -385,10 +377,10 @@ describe('component layout — remove', () => {
     // and the empty-diagram fallback emits no body shapes.
     const scene = compile([
       '@startuml',
-      'component [$C1]',
+      'component [A]',
       'component [$C2] $C2',
       'component [$C2] as dollarC2',
-      'remove $C1',
+      'remove A',
       'remove $C2',
       'remove dollarC2',
       '@enduml',

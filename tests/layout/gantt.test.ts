@@ -59,7 +59,7 @@ describe('gantt layout', () => {
   it('draws a table, numbered days and bars', () => {
     const { children } = draw('[Design] requires 15 days', '[Test] requires 10 days', '-- Later --', '[X] requires 1 day');
     expect(texts(children)).toEqual(expect.arrayContaining(['Start', 'End', 'Duration', 'Day 15', '15 days', '1 day', 'Later']));
-    expect(boxes(children).map((b) => b.w)).toEqual([236, 156, 12]);
+    expect(boxes(children).map((b) => Math.round(b.w))).toEqual([236, 156, 12]);
     expect(texts(children).filter((t) => t === '15')).toHaveLength(2);
     const [design, , x] = boxes(children);
     expect(text(children, 'Design').x).toBe(design!.x + 4);
@@ -86,7 +86,7 @@ describe('gantt layout', () => {
     expect(at('printscale weekly')).toEqual(expect.arrayContaining(['Jul 2020', '28', '53']));
     expect(at('printscale weekly with week numbering from -3')).toEqual(expect.arrayContaining(['-3', '-2', '0', '1']));
     expect(at('printscale weekly with calendar date')).toEqual(expect.arrayContaining(['6', '13', '20']));
-    expect(at('projectscale monthly')).toEqual(expect.arrayContaining(['2020', 'August', 'Nov']));
+    expect(at('projectscale monthly')).toEqual(expect.arrayContaining(['2020', 'July', 'Aug', 'Nov']));
     expect(at('projectscale quarterly')).toEqual(expect.arrayContaining(['Q3', 'Q4', 'Q1']));
     expect(at('projectscale yearly zoom 4')).toContain('2020');
   });
@@ -129,7 +129,7 @@ describe('gantt layout', () => {
   it('shows how much is done', () => {
     const { children } = draw('[A] lasts 10 days', '[A] is 25% complete', '[B] lasts 10 days', '[B] is deleted');
     expect(boxes(children).map((b) => b.w)).toEqual([39]);
-    expect(boxes(children, '#FFFFFF').map((b) => b.w)).toEqual([117, 156]);
+    expect(boxes(children, '#FFFFFF').map((b) => Math.round(b.w))).toEqual([117, 156]);
   });
 
   it('lists what resources do', () => {

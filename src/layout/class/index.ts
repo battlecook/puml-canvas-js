@@ -10,7 +10,7 @@ import { fitCanvas, type Rect } from '../common/shapes.js';
 import { buildNote, noteMargins, placeNotes } from '../common/notes.js';
 import { expandTextShapes } from '../common/text.js';
 import { layoutClusters, linkedFrame } from '../common/clusters.js';
-import { PAGE_PAD, layoutLevel } from '../common/levels.js';
+import { PAGE_MARGIN, PAGE_PAD, layoutLevel } from '../common/levels.js';
 import { plainLink } from '../../parser/class/relationships.js';
 import { buildClassBox, isBox, symbolOutline, visibilityIcon } from './box.js';
 import { packageFrame } from './packages.js';
@@ -98,7 +98,8 @@ export function layoutClass(ast: ClassAst): Scene {
   for (const edge of drawable) {
     const drawn = drawLayeredEdge({
       ...edge, positions, sizes, centers: level.centers, style, lateralOffset: offsets.get(edge) ?? 0, curve: 'bezier',
-      placedLabels,
+      placedLabels, lr: direction === 'LR',
+      obstacles: ast.classes.filter((c) => c.id !== edge.fromId && c.id !== edge.toId).map((c) => rectOf(c.id)),
     });
     if (edge.rel.labelVisibility) {
       const label = drawn.find((s) => s.type === 'text' && s.text === edge.rel.label);
@@ -131,8 +132,9 @@ export function layoutClass(ast: ClassAst): Scene {
   let canvas = placeNotes(
     shapes, { width: level.width, height: level.height }, anchors, notes, ast.relationships, PAGE_PAD);
   canvas = fitCanvas(shapes, canvas.width, canvas.height, PAGE_PAD);
+  canvas = { width: canvas.width + PAGE_MARGIN.after, height: canvas.height + PAGE_MARGIN.after };
 
   return decoratePage(
     { ...canvas, background: ast.background ?? '#fff', children: expandTextShapes(shapes) },
-    { ...ast.page, ...(ast.title ? { title: { text: ast.title } } : {}) });
+    { ...ast.page, ...(ast.title ? { title: { text: ast.title } } : {}) }, PAGE_MARGIN);
 }

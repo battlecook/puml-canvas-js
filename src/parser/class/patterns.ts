@@ -92,6 +92,7 @@ export const SYMBOL_DECL = /^(\(\)|<>)\s+(?:"([^"]+)"|([\w$.]+))(?:\s+as\s+(\S+)
 /** `Foo : member` outside of a class body. */
 export const MEMBER_LINE = /^(?:"([^"]+)"|([\w$.]+))\s*:(?!:)\s*(.+)$/;
 export const JSON_OPEN = /^json\s+(?:"([^"]+)"|(\S+?))(?:\s+as\s+(\S+))?\s*\{\s*$/i;
+export const MAP_OPEN = /^map\s+(?:"([^"]+)"|(\S+?))(?:\s+as\s+(\S+))?\s*(#[^\s{]+)?\s*\{\s*(\})?\s*$/i;
 export const MEMBER_SEPARATOR = /^(--|\.\.|==|__)(?:(.*?)\1)?\s*$/;
 
 export function extractName(quoted: string | undefined, bare: string | undefined): string {

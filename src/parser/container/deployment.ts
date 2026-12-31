@@ -6,6 +6,7 @@ export function parseDeployment(source: string, styling?: string): ContainerAst 
   return runContainerParser(source, {
     diagramKind: 'deployment',
     defaultNodeKind: 'node',
+    autoInterfaceFromBare: true,
     tryDecl: parseElement,
     normalizeEndpoint: parseEndpoint,
   }, styling);
