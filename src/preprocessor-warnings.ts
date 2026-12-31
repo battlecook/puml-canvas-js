@@ -1,3 +1,4 @@
+import { translateShapes } from './layout/common/shapes.js';
 import type { Scene, Shape } from './scene/types.js';
 
 const DIRECTIVE_PATTERNS: Array<[RegExp, string]> = [
@@ -94,9 +95,14 @@ export function applyPreprocessorWarningBanner(scene: Scene, directives: string[
     },
   ];
 
+  // Move the diagram below the banner instead of covering its top edge.
+  const dy = bannerH + MARGIN;
+  const children = structuredClone(scene.children);
+  translateShapes(children, 0, dy);
   return {
     ...scene,
     width: newWidth,
-    children: [...scene.children, ...banner],
+    height: scene.height + dy,
+    children: [...children, ...banner],
   };
 }

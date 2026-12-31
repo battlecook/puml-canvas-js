@@ -1,57 +1,62 @@
-/**
- * Network diagram AST. The PlantUML wrapper is `@startnwdiag` and the
- * minimal grammar this parser supports is:
- *
- *   nwdiag { ... }              // optional outer block; stripped
- *   network NAME { ... }        // declares a horizontal network bar
- *     address = "..."           // optional property assigned to the network
- *     NODE                      // identifier on its own line attaches a node
- *     NODE [address = "..."]    // node with inline properties
- *
- * Only the bits required for the failing demo input are implemented:
- *   - an empty network body must close cleanly on `}`
- *   - the outer `nwdiag { ... }` wrapper is optional
- *   - properties may be followed by, but do not require, a trailing newline
- */
+import type { PageElements } from '../parser/common/page.js';
+import type { BlockStyle } from '../parser/common/style-block.js';
+
+/** Network diagram (`@startnwdiag`). */
 export interface NwdiagNode {
-  /** Stable identifier as written in the source (e.g. `web01`). */
+  /** Identifier as written in the source (e.g. `web01`). */
   id: string;
-  /** Optional `address = "..."` property attached to the node within a
-   * network membership. */
+  /** Address of the node in this network; several are comma-separated. */
   address?: string;
 }
 
 export interface NwdiagNetwork {
-  /** Stable identifier as written in the source (e.g. `dmz`). */
   id: string;
-  /** Display name; same as `id` unless a future grammar adds an alias. */
+  /** Display name; empty for `network { ... }`. */
   name: string;
-  /** Optional CIDR or address string from `address = "..."`. */
   address?: string;
-  /** Member node identifiers, in source order. */
+  color?: string;
+  /** `width = full`: the bar spans the whole diagram. */
+  full?: boolean;
+  /** Member nodes, in source order. */
   nodes: NwdiagNode[];
 }
 
-/** A top-level node declared outside any `network { ... }` block.
- *  Optional `shape` attribute (e.g. `cloud`, `rect`) governs how it renders. */
+/** A node declared outside any `network { ... }` block. */
 export interface NwdiagTopNode {
-  /** Stable identifier (e.g. `inet`). */
   id: string;
-  /** Shape keyword from `[shape = X]`. Undefined defaults to a plain box. */
   shape?: string;
+  address?: string;
 }
 
-/** Undirected link between two nodes declared at the top level via `A -- B`. */
+/** Undirected link between two nodes: `A -- B`. */
 export interface NwdiagLink {
   from: string;
   to: string;
 }
 
+export interface NwdiagGroup {
+  name: string;
+  description?: string;
+  color?: string;
+  nodes: string[];
+}
+
+/** How a node looks, collected from everywhere it is mentioned. */
+export interface NwdiagNodeStyle {
+  shape?: string;
+  description?: string;
+  color?: string;
+}
+
 export interface NwdiagAst {
   kind: 'nwdiag';
   networks: NwdiagNetwork[];
-  /** Top-level node declarations (outside any network block). */
   nodes?: NwdiagTopNode[];
-  /** Top-level inter-node links. */
   links?: NwdiagLink[];
+  groups?: NwdiagGroup[];
+  nodeStyles?: Record<string, NwdiagNodeStyle>;
+  /** Networks and links in source order, as indexes into their lists. */
+  order?: Array<{ network: number } | { link: number }>;
+  styles?: Record<string, BlockStyle>;
+  page?: PageElements;
 }

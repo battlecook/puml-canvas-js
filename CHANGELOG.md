@@ -35,6 +35,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   class, component, deployment and object diagrams.
 - Arrow spellings `==`, `~~`, `>>`, `^`, `#`, `x`, `+`, `}` and upper-case or
   abbreviated direction words.
+- **Network diagrams: rewritten.** Groups, node shapes, descriptions, colours,
+  `width = full`, several addresses, links between nodes, `<style>`. A node on
+  several networks is drawn once with a wire to each of them.
+- **Timing diagrams: rewritten.** Messages, highlights, notes, state comments,
+  initial and undetermined states, `has`, clock `pulse`/`offset`, decimal and
+  `clk*N` times, compact mode, analog ticks and height, colours, `<style>`.
+- Title, header, footer, caption and legend in network and timing diagrams.
+- Scaled icons: `<&cog*4>`.
 - **State diagrams:** notes (`note left of`, `on link`, floating), self
   transitions inside and on composite states, dotted nested ids (`state A.X`).
 - **Class diagrams:** notes, `package`/`namespace`/`together` blocks, body
@@ -54,12 +62,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   longer print the element kind (`«component»`) above each name. Edges run from
   element to element instead of stopping at the outermost container. `file` is
   its own node kind in the AST (was `artifact`).
+- Network and timing diagrams follow current PlantUML output. In timing
+  diagrams, tracks declared without a quoted name have no name tag, state names
+  are never shortened, and constraint labels keep their braces (also in the AST).
 - Classes in the same package share one frame instead of one frame each.
 - `{static}`/`{abstract}` members render underlined/italic; badges show the
   class kind rather than the stereotype's first letter.
 
 ### Fixed
 
+- The preprocessor warning banner no longer covers the top of the diagram.
 - Class names no longer sit on the divider line below them.
 - `-[hidden]->` edges are no longer drawn in class and state diagrams.
 - Diagram detection: keywords used as element names (`Object <|-- X`) and

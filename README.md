@@ -6,7 +6,7 @@ PlantUML text and render to SVG directly.
 
 - **14 diagram types** supported (Sequence, Class, Activity, Use case, State,
   Component, Deployment, Object, Mindmap, WBS, Gantt, JSON, EBNF, Regex).
-- **Zero runtime dependencies**. About 138 KB gzipped.
+- **Zero runtime dependencies**. About 146 KB gzipped.
 - **MIT licensed**. Independent re-implementation — does not embed or derive
   from the upstream PlantUML project (GPL-3.0-licensed).
 - Works in any DOM-capable environment (browser, jsdom).

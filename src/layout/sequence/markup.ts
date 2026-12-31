@@ -92,6 +92,8 @@ const OPEN_ICONIC: Record<string, string> = {
   bell: '\u{1F514}',
   bolt: '⚡',
   clock: '\u{1F552}',
+  spreadsheet: '\u{1F4CA}',
+  print: '\u{1F5A8}\uFE0F',
 };
 
 const OPEN_ICONIC_FALLBACK = '⚙️';
@@ -233,10 +235,20 @@ export function parseLabelMarkup(s: string): LabelSpan[] {
       }
 
       // OpenIconic: `<&name>` → glyph from the small fallback table.
-      const om = /^<&([A-Za-z0-9_-]+)>/.exec(rest);
+      const om = /^<&([A-Za-z0-9_-]+)(?:\*(\d+(?:\.\d+)?))?>/.exec(rest);
       if (om) {
         const key = om[1]!.toLowerCase();
-        buf += OPEN_ICONIC[key] ?? OPEN_ICONIC_FALLBACK;
+        const glyph = OPEN_ICONIC[key] ?? OPEN_ICONIC_FALLBACK;
+        const scale = Number(om[2] ?? 1);
+        if (scale > 0 && scale !== 1) {
+          // `<&cog*4>`: icons are 8px at scale 1.
+          flush();
+          const outer = size;
+          size = Math.min(200, Math.max(6, Math.round(scale * 8)));
+          buf = glyph;
+          flush();
+          size = outer;
+        } else buf += glyph;
         i += om[0].length;
         continue;
       }

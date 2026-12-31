@@ -1,603 +1,204 @@
-import type {
-  TimingAst,
-  TimingEvent,
-  TimingTrack,
-  TimingMeasurement,
-} from '../../ast/timing.js';
-import type { Scene, Shape } from '../../scene/types.js';
-import { measureText } from '../sequence/measure.js';
+import type { TimingAst, TimingMeasurement, TimingTrack } from '../../ast/timing.js';
+import type { Scene, Shape, Style } from '../../scene/types.js';
+import { buildNote, type NoteBox } from '../common/notes.js';
+import { decoratePage } from '../common/page.js';
+import { expandTextShapes, richText, type RichText } from '../common/text.js';
+import { buildAxis } from './axis.js';
+import { INK, buildTrack, type Range, type TrackBody } from './tracks.js';
 
-const PAGE_PAD = 16;
-const TITLE_FONT = 16;
-const TITLE_GAP = 10;
-const LABEL_FONT = 12;
-const STATE_FONT = 11;
-const AXIS_FONT = 10;
-const NOTE_FONT = 10;
-const LABEL_PAD_X = 10;
-const TRACK_GAP = 12;
-const ROBUST_H = 36;
-const CONCISE_H = 28;
-const BINARY_H = 36;
-const ANALOG_H = 56;
-const AXIS_H = 24;
-const MIN_SEGMENT_PX = 60;
-const MEASUREMENT_BAND_H = 18;
-const FONT_FAMILY = 'sans-serif';
+const PAD = 20;
+const INSET = 5;
+const NAME_FONT = 14;
+const FONT = 12;
+const AXIS_FONT = 11;
+const ARROW_FONT = 13;
+const THIN: Style = { stroke: INK, strokeWidth: 0.5 };
+const DASHED: Style = { ...THIN, strokeDasharray: '3,5' };
+const MESSAGE = '#00008B';
+const CONSTRAINT = '#8B0000';
+const HIGHLIGHT = '#EEEEEE';
 
-const COLOR_BG = '#fff';
-const COLOR_LINE = '#333';
-const COLOR_AXIS = '#888';
-const COLOR_STATE_FILL = '#fff8dc';
-const COLOR_CONCISE_FILL = '#e8f0ff';
-const COLOR_BINARY = '#1f6feb';
-const COLOR_LABEL = '#000';
-const COLOR_TICK_LABEL = '#444';
-const COLOR_NOTE = '#555';
-const COLOR_MEASURE = '#555';
-const COLOR_ANALOG = '#1f6feb';
+interface Lane {
+  track: TimingTrack;
+  body: TrackBody;
+  name: RichText;
+  headerH: number;
+  y: number;
+  bodyY: number;
+  h: number;
+  top: Array<{ x: number; box: NoteBox }>;
+  bottom: Array<{ x: number; box: NoteBox }>;
+}
+
+const paint = (shapes: Shape[], color: string, family?: string): Shape[] => shapes.map((s) =>
+  (s.type === 'text' ? { ...s, font: { ...s.font, color, ...(family ? { family } : {}) } } : s));
 
 export function layoutTiming(ast: TimingAst): Scene {
-  if (ast.parseError) return errorScene(ast.parseError);
-  if (ast.tracks.length === 0) {
-    return emptyScene('(empty timing diagram)');
+  if (ast.tracks.length === 0 || ast.events.length === 0) {
+    return errorScene(ast.parseError || '(no timing events)');
   }
+  const axis = buildAxis(ast);
+  const bodies = ast.tracks.map((t) => buildTrack(ast, t));
 
-  const timeSet = new Set<number>();
-  for (const e of ast.events) timeSet.add(e.time);
-  if (ast.measurements) {
-    for (const m of ast.measurements) {
-      timeSet.add(m.time1);
-      timeSet.add(m.time2);
-    }
-  }
-  if (timeSet.size === 0) {
-    return emptyScene('(no @time events)');
-  }
-  const times = [...timeSet].sort((a, b) => a - b);
-  const minT = times[0]!;
-  const maxT = times[times.length - 1]!;
+  // --- horizontal ---
+  const labelW = Math.max(...bodies.map((b) => b.labelWidth));
+  const xBefore = PAD + INSET + (labelW > 0 ? labelW + 4 : 8);
+  const x0 = xBefore + Math.max(0, ...bodies.map((b) => b.before));
+  const x = (t: number): number => x0 + (t - axis.start) * axis.pxPerUnit;
+  const xEnd = x(axis.end);
+  const range: Range = { start: axis.start, end: axis.end, xBefore, xEnd, x };
+  const trackOf = (c: TimingMeasurement): string => c.track1 ?? c.track2 ?? ast.tracks[ast.tracks.length - 1]!.id;
 
-  const labelW = computeLabelColumnWidth(ast.tracks);
-  const titleH = ast.title ? TITLE_FONT + TITLE_GAP : 0;
-
-  const tracksH = ast.tracks.reduce((sum, t) => sum + laneHeight(t) + TRACK_GAP, 0);
-  const totalLaneH = tracksH - TRACK_GAP;
-
-  const span = Math.max(1, maxT - minT);
-  const segments = Math.max(1, times.length - 1);
-  const laneOriginX = PAGE_PAD + labelW + LABEL_PAD_X;
-  // If a `scale N as M pixels` directive is set, pin the axis at a fixed
-  // pixels-per-time-unit and let the diagram width follow. Otherwise use the
-  // default linear fit (at least MIN_SEGMENT_PX per segment).
-  let laneWidth: number;
-  let xOfTime: (t: number) => number;
-  if (ast.scale && ast.scale.units > 0 && ast.scale.pixels > 0) {
-    const pxPerUnit = ast.scale.pixels / ast.scale.units;
-    laneWidth = Math.max(1, span * pxPerUnit);
-    xOfTime = (t: number): number => laneOriginX + (t - minT) * pxPerUnit;
-  } else {
-    laneWidth = Math.max(MIN_SEGMENT_PX * segments, 240);
-    xOfTime = (t: number): number => laneOriginX + ((t - minT) / span) * laneWidth;
-  }
-  const totalW = laneOriginX + laneWidth + PAGE_PAD;
-  const measurementBandH =
-    ast.measurements && ast.measurements.length > 0 ? MEASUREMENT_BAND_H : 0;
-  const axisRowH = ast.hideTimeAxis ? 0 : AXIS_H;
-  const totalH =
-    PAGE_PAD + titleH + measurementBandH + totalLaneH + axisRowH + PAGE_PAD;
-
-  const shapes: Shape[] = [];
-
-  if (ast.title) {
-    shapes.push({
-      type: 'text',
-      x: totalW / 2,
-      y: PAGE_PAD + TITLE_FONT,
-      text: ast.title,
-      anchor: 'middle',
-      baseline: 'alphabetic',
-      font: { family: FONT_FAMILY, size: TITLE_FONT, weight: 'bold', color: '#000' },
-    });
-  }
-
-  // Measurement band sits above the tracks.
-  if (ast.measurements && ast.measurements.length > 0) {
-    const bandY = PAGE_PAD + titleH + MEASUREMENT_BAND_H / 2;
-    for (const m of ast.measurements) {
-      shapes.push(...drawMeasurement(m, bandY, xOfTime));
-    }
-  }
-
-  let cursorY = PAGE_PAD + titleH + measurementBandH;
-  for (const track of ast.tracks) {
-    const h = laneHeight(track);
-    const trackEvents = ast.events.filter((e) => e.trackId === track.id);
-    shapes.push(...drawLane(track, trackEvents, cursorY, h, laneOriginX, laneWidth, xOfTime, minT, maxT));
-    shapes.push({
-      type: 'text',
-      x: PAGE_PAD + labelW,
-      y: cursorY + h / 2,
-      text: track.name,
-      anchor: 'end',
-      baseline: 'middle',
-      font: { family: FONT_FAMILY, size: LABEL_FONT, weight: 'bold', color: COLOR_LABEL },
-    });
-    cursorY += h + TRACK_GAP;
-  }
-
-  if (!ast.hideTimeAxis) {
-    const axisY = cursorY - TRACK_GAP + 6;
-    shapes.push({
-      type: 'line',
-      x1: laneOriginX,
-      y1: axisY,
-      x2: laneOriginX + laneWidth,
-      y2: axisY,
-      style: { stroke: COLOR_AXIS, strokeWidth: 1 },
-    });
-    // `manual time-axis` keeps only the explicit event timestamps — which is
-    // already the source of `times`. (We never insert auto-fill ticks here, so
-    // the manual flag is effectively a guarantee no extras leak in.)
-    const tickTimes = times;
-    let lastLabelEnd = -Infinity;
-    const TICK_LABEL_GAP = 4;
-    for (const t of tickTimes) {
-      const tx = xOfTime(t);
-      shapes.push({
-        type: 'line',
-        x1: tx, y1: axisY, x2: tx, y2: axisY + 4,
-        style: { stroke: COLOR_AXIS, strokeWidth: 1 },
+  // --- vertical ---
+  let y = PAD;
+  const lanes = ast.tracks.map((track, i): Lane => {
+    const body = bodies[i]!;
+    const name = richText(track.unnamed ? '' : track.name, NAME_FONT, true);
+    const boxes = (side: 'top' | 'bottom'): Lane['top'] => {
+      let free = -Infinity;
+      return (ast.notes ?? []).filter((n) => n.trackId === track.id && n.side === side).map((n) => {
+        const box = buildNote(n.text, n.color);
+        const left = Math.max(x(n.time), free);
+        free = left + box.w + 6;
+        return { x: left, box };
       });
-      const label = formatTickLabel(t, ast);
-      const lw = measureText(label, AXIS_FONT).width;
-      const labelLeft = tx - lw / 2;
-      if (labelLeft < lastLabelEnd + TICK_LABEL_GAP) continue;
-      shapes.push({
-        type: 'text',
-        x: tx,
-        y: axisY + 6 + AXIS_FONT,
-        text: label,
-        anchor: 'middle',
-        baseline: 'alphabetic',
-        font: { family: FONT_FAMILY, size: AXIS_FONT, color: COLOR_TICK_LABEL },
-      });
-      lastLabelEnd = labelLeft + lw;
-    }
-  }
-
-  return {
-    width: totalW,
-    height: totalH,
-    background: COLOR_BG,
-    children: shapes,
-  };
-}
-
-function formatTickLabel(t: number, ast: TimingAst): string {
-  if (ast.domain === 'date') {
-    const fmt = ast.dateFormat ?? 'YYYY-MM-dd';
-    const d = new Date(t * 1000);
-    return formatDate(d, fmt);
-  }
-  if (ast.domain === 'clock') {
-    const total = Math.floor(t);
-    const hh = Math.floor(total / 3600);
-    const mm = Math.floor((total % 3600) / 60);
-    const ss = total % 60;
-    return `${pad2(hh)}:${pad2(mm)}:${pad2(ss)}`;
-  }
-  return String(t);
-}
-
-const MONTH_SHORT = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-const MONTH_LONG = [
-  'January','February','March','April','May','June',
-  'July','August','September','October','November','December',
-];
-
-/**
- * Tiny date formatter for axis ticks.
- *
- * Supported tokens:
- *   YYYY  4-digit year  (e.g. 2001)
- *   YY    2-digit year  (e.g. 01)
- *   MMMM  full month name (January)
- *   MMM   short month name (Jan)
- *   MM    zero-padded month (01-12)
- *   M     month (1-12)
- *   dd    zero-padded day (01-31)
- *   d     day (1-31)
- *   HH    zero-padded hour (00-23)
- *   mm    zero-padded minute (00-59)
- *   ss    zero-padded second (00-59)
- * Anything else is passed through literally. Quote-runs are not supported.
- */
-function formatDate(d: Date, fmt: string): string {
-  const Y = d.getUTCFullYear();
-  const M = d.getUTCMonth() + 1;
-  const D = d.getUTCDate();
-  const H = d.getUTCHours();
-  const Mi = d.getUTCMinutes();
-  const S = d.getUTCSeconds();
-  // Process longest tokens first to avoid double-replacing.
-  return fmt
-    .replace(/YYYY/g, String(Y))
-    .replace(/YY/g, pad2(Y % 100))
-    .replace(/MMMM/g, MONTH_LONG[M - 1]!)
-    .replace(/MMM/g, MONTH_SHORT[M - 1]!)
-    .replace(/MM/g, pad2(M))
-    .replace(/dd/g, pad2(D))
-    .replace(/HH/g, pad2(H))
-    .replace(/mm/g, pad2(Mi))
-    .replace(/ss/g, pad2(S))
-    // Single-letter tokens last and only where they don't collide with the
-    // text already produced. Use a safer pass that won't touch digits we
-    // just inserted: replace standalone occurrences.
-    .replace(/\bM\b/g, String(M))
-    .replace(/\bd\b/g, String(D));
-}
-
-function pad2(n: number): string {
-  return n < 10 ? `0${n}` : String(n);
-}
-
-function laneHeight(track: TimingTrack): number {
-  switch (track.kind) {
-    case 'robust': return ROBUST_H;
-    case 'concise':
-    case 'clock':
-    // `rectangle` is a robust/concise hybrid in PlantUML: a labelled lane that
-    // draws each state as a separate rectangle (like concise) but inherits
-    // robust's row height so adjacent rectangle/robust tracks line up.
-    case 'rectangle': return CONCISE_H;
-    case 'binary': return BINARY_H;
-    case 'analog': return ANALOG_H;
-  }
-}
-
-function computeLabelColumnWidth(tracks: TimingTrack[]): number {
-  let w = 60;
-  for (const t of tracks) {
-    const tw = measureText(t.name, LABEL_FONT).width;
-    if (tw > w) w = tw;
-  }
-  return w + 4;
-}
-
-function drawLane(
-  track: TimingTrack,
-  events: TimingEvent[],
-  y: number,
-  h: number,
-  laneX: number,
-  laneW: number,
-  xOf: (t: number) => number,
-  minT: number,
-  maxT: number,
-): Shape[] {
-  const shapes: Shape[] = [];
-  shapes.push({
-    type: 'line',
-    x1: laneX, y1: y + h, x2: laneX + laneW, y2: y + h,
-    style: { stroke: COLOR_AXIS, strokeWidth: 0.5, strokeDasharray: '2,2' },
+    };
+    const [top, bottom] = [boxes('top'), boxes('bottom')];
+    const tall = (list: Lane['top']): number => (list.length > 0 ? Math.max(...list.map((n) => n.box.h)) + 6 : 0);
+    // Constraints over a box need a line of their own above it.
+    const boxed = track.kind === 'concise' || track.kind === 'rectangle';
+    const constraintH = boxed ? Math.max(0, ...(ast.measurements ?? []).filter((c) => trackOf(c) === track.id)
+      .map((c) => 12 + richText(c.label ?? '', FONT).h)) : 0;
+    const headerH = name.h > 0 ? name.h : 0;
+    const bodyY = y + headerH + 8 + tall(top) + Math.max(body.above, 0) + constraintH;
+    const h = bodyY + body.height + 8 + tall(bottom) - y;
+    const lane: Lane = { track, body, name, headerH, y, bodyY, h, top, bottom };
+    y += h;
+    return lane;
   });
+  const bottom = y;
+  const right = Math.max(xEnd + INSET, ...lanes.flatMap((l) => [
+    PAD + l.name.w + 20, ...[...l.top, ...l.bottom].map((n) => n.x + n.box.w + INSET)]));
+  const laneOf = new Map(lanes.map((l) => [l.track.id, l]));
 
-  if (track.kind === 'clock' && track.period && track.period > 0) {
-    for (let t = minT; t <= maxT; t += track.period) {
-      const tx = xOf(t);
-      shapes.push({
-        type: 'line',
-        x1: tx, y1: y + 4, x2: tx, y2: y + h - 4,
-        style: { stroke: COLOR_BINARY, strokeWidth: 1 },
-      });
-    }
-  }
-
-  if (events.length === 0) return shapes;
-
-  if (track.kind === 'binary') {
-    return [...shapes, ...drawBinary(events, y, h, xOf, maxT)];
-  }
-  if (track.kind === 'analog') {
-    return [...shapes, ...drawAnalog(track, events, y, h, laneX, xOf)];
-  }
-  return [...shapes, ...drawStateLane(track, events, y, h, xOf, maxT)];
-}
-
-function drawStateLane(
-  track: TimingTrack,
-  events: TimingEvent[],
-  y: number,
-  h: number,
-  xOf: (t: number) => number,
-  maxT: number,
-): Shape[] {
+  // --- drawing, back to front ---
   const shapes: Shape[] = [];
-  const fill = track.kind === 'concise' ? COLOR_CONCISE_FILL : COLOR_STATE_FILL;
-  const top = y + 2;
-  const boxH = h - 6;
-  for (let i = 0; i < events.length; i++) {
-    const e = events[i]!;
-    const nextT = i + 1 < events.length ? events[i + 1]!.time : maxT;
-    const x1 = xOf(e.time);
-    const x2 = xOf(nextT);
-    const w = Math.max(0, x2 - x1);
-    if (w <= 0) continue;
-    const stateText = String(e.state);
-    const isHidden = stateText === '{hidden}';
-    if (!isHidden) {
-      shapes.push({
-        type: 'rect',
-        x: x1, y: top, w, h: boxH,
-        style: { fill, stroke: COLOR_LINE, strokeWidth: 1 },
-      });
-      if (stateText) {
-        const fitted = fitLabel(stateText, w - 6, STATE_FONT);
-        if (fitted !== null) {
-          shapes.push({
-            type: 'text',
-            x: x1 + w / 2,
-            y: top + boxH / 2,
-            text: fitted,
-            anchor: 'middle',
-            baseline: 'middle',
-            font: { family: FONT_FAMILY, size: STATE_FONT, color: '#000' },
-          });
-        }
+  const captions: Shape[] = [];
+  for (const h of ast.highlights ?? []) {
+    const [a, b] = [x(Math.min(h.time1, h.time2)), x(Math.max(h.time1, h.time2))];
+    const edge: Style = { stroke: h.lineColor ?? '#000', strokeWidth: 1.5, strokeDasharray: '3,3' };
+    shapes.push(
+      { type: 'rect', x: a, y: PAD, w: b - a, h: bottom - PAD, style: { fill: h.color ?? HIGHLIGHT } },
+      { type: 'line', x1: a, y1: PAD, x2: a, y2: bottom, style: edge },
+      { type: 'line', x1: b, y1: PAD, x2: b, y2: bottom, style: edge });
+    const text = richText(h.caption ?? '', FONT);
+    captions.push(...text.draw(a + 3, PAD + 3 + text.h / 2, 'start'));
+  }
+  for (const vx of [PAD, right]) shapes.push({ type: 'line', x1: vx, y1: PAD, x2: vx, y2: bottom, style: THIN });
+  for (const t of axis.ticks) shapes.push({ type: 'line', x1: x(t), y1: PAD, x2: x(t), y2: bottom, style: DASHED });
+
+  for (const lane of lanes) {
+    const { track, name, headerH, body, bodyY } = lane;
+    if (!track.compact) {
+      shapes.push({ type: 'line', x1: PAD, y1: lane.y, x2: right, y2: lane.y, style: THIN });
+      if (name.h > 0) {
+        const w = name.w + INSET + 1;
+        shapes.push({
+          type: 'polyline', points: [[PAD, lane.y + headerH], [PAD + w, lane.y + headerH], [PAD + w + 10, lane.y]],
+          style: { ...THIN, fill: 'none' },
+        });
       }
     }
-    // Inline note (`is state : note`) renders above the segment regardless
-    // of whether the segment is hidden.
-    if (e.note) {
-      const noteFitted = fitLabel(e.note, Math.max(40, w - 4), NOTE_FONT) ?? e.note;
-      shapes.push({
-        type: 'text',
-        x: x1 + w / 2,
-        y: top - 2,
-        text: noteFitted,
-        anchor: 'middle',
-        baseline: 'alphabetic',
-        font: { family: FONT_FAMILY, size: NOTE_FONT, style: 'italic', color: COLOR_NOTE },
-      });
+    shapes.push(...paint(name.draw(PAD + INSET, lane.y + headerH / 2, 'start'), INK));
+    shapes.push(...body.draw(bodyY, range));
+    const noteY = lane.y + headerH + 6;
+    for (const n of lane.top) shapes.push(...n.box.draw(n.x, noteY));
+    for (const n of lane.bottom) shapes.push(...n.box.draw(n.x, bodyY + body.height + 6));
+  }
+  shapes.push(...captions);
+
+  const cs = ast.styles?.['constraintarrow'] ?? {};
+  const constraintColor = cs.stroke ?? CONSTRAINT;
+  const solid: Style = { stroke: constraintColor, strokeWidth: 1, fill: constraintColor };
+  for (const c of ast.measurements ?? []) {
+    const lane = laneOf.get(trackOf(c));
+    if (!lane) continue;
+    const cy = lane.body.constraintY(lane.bodyY, c.time1);
+    const [a, b] = [x(Math.min(c.time1, c.time2)), x(Math.max(c.time1, c.time2))];
+    const line: Style = { stroke: constraintColor, strokeWidth: cs.strokeWidth ?? 1.5, ...(cs.dash ? { strokeDasharray: cs.dash } : {}) };
+    // Too narrow for two heads: point at the interval from outside.
+    const outside = b - a < 30;
+    const d = outside ? -1 : 1;
+    if (outside) {
+      shapes.push({ type: 'line', x1: a - 13, y1: cy, x2: a - 5, y2: cy, style: line },
+        { type: 'line', x1: b + 5, y1: cy, x2: b + 13, y2: cy, style: line });
+    } else shapes.push({ type: 'line', x1: a + 5, y1: cy, x2: b - 5, y2: cy, style: line });
+    shapes.push(
+      { type: 'polygon', points: [[a, cy], [a + 8 * d, cy - 4], [a + 8 * d, cy + 4]], style: solid },
+      { type: 'polygon', points: [[b, cy], [b - 8 * d, cy - 4], [b - 8 * d, cy + 4]], style: solid });
+    const label = richText(c.label ?? '', cs.fontSize ?? FONT);
+    shapes.push(...paint(label.drawCentered((a + b) / 2, cy - 6 - label.h / 2), cs.text ?? constraintColor));
+  }
+
+  const as = ast.styles?.['arrow'] ?? {};
+  const arrowColor = as.stroke ?? MESSAGE;
+  for (const m of ast.messages ?? []) {
+    const [from, to] = [laneOf.get(m.from)!, laneOf.get(m.to)!];
+    let best: [number, number] = [0, Infinity];
+    // Attach at the pair of levels that are closest to each other.
+    for (const a of from.body.anchors(from.bodyY, m.time1)) {
+      for (const b of to.body.anchors(to.bodyY, m.time2)) if (Math.abs(a - b) < Math.abs(best[0] - best[1])) best = [a, b];
     }
+    const [x1, x2] = [x(m.time1), x(m.time2)];
+    const [y1, y2] = best;
+    const len = Math.hypot(x2 - x1, y2 - y1) || 1;
+    const [ux, uy] = [(x2 - x1) / len, (y2 - y1) / len];
+    const [bx, by] = [x2 - ux * 8, y2 - uy * 8];
+    shapes.push(
+      { type: 'line', x1, y1, x2: bx, y2: by, style: { stroke: arrowColor, strokeWidth: as.strokeWidth ?? 1.5, ...(as.dash ? { strokeDasharray: as.dash } : {}) } },
+      { type: 'polygon', points: [[x2, y2], [bx - uy * 3, by + ux * 3], [bx + uy * 3, by - ux * 3]], style: { stroke: arrowColor, strokeWidth: 1, fill: arrowColor } });
+    const label = richText(m.label, as.fontSize ?? ARROW_FONT);
+    // Beside the line, on the side it leans away from.
+    const lean = Math.abs(x2 - x1) < 1 ? 0 : Math.sign((x2 - x1) * (y2 - y1)) * -(label.h / 2);
+    // Keep off the signals at either end when the gap allows it.
+    const room = Math.max(0, Math.abs(y2 - y1) / 2 - 14 - label.h / 2);
+    const ly = (y1 + y2) / 2 + Math.max(-room, Math.min(room, lean));
+    shapes.push(...paint(label.draw((x1 + x2) / 2 + 3, ly, 'start'), as.text ?? arrowColor, as.fontFamily));
   }
-  return shapes;
-}
 
-function fitLabel(text: string, maxWidth: number, fontSize: number): string | null {
-  if (text === '' || maxWidth <= 0) return null;
-  const fullW = measureText(text, fontSize).width;
-  if (fullW <= maxWidth) return text;
-  const ellipsis = '…';
-  const ellipsisW = measureText(ellipsis, fontSize).width;
-  if (ellipsisW > maxWidth) return null;
-  let lo = 0;
-  let hi = text.length;
-  while (lo < hi) {
-    const mid = Math.floor((lo + hi + 1) / 2);
-    const w = measureText(text.slice(0, mid) + ellipsis, fontSize).width;
-    if (w <= maxWidth) lo = mid;
-    else hi = mid - 1;
-  }
-  if (lo === 0) return null;
-  return text.slice(0, lo) + ellipsis;
-}
-
-function drawBinary(
-  events: TimingEvent[],
-  y: number,
-  h: number,
-  xOf: (t: number) => number,
-  maxT: number,
-): Shape[] {
-  const shapes: Shape[] = [];
-  const highY = y + 4;
-  const lowY = y + h - 4;
-  let prevLevel: 'high' | 'low' | null = null;
-  let prevX = 0;
-  for (let i = 0; i < events.length; i++) {
-    const e = events[i]!;
-    const level = binaryLevel(String(e.state));
-    const nextT = i + 1 < events.length ? events[i + 1]!.time : maxT;
-    const x1 = xOf(e.time);
-    const x2 = xOf(nextT);
-    const segY = level === 'high' ? highY : lowY;
-
-    if (prevLevel !== null && prevLevel !== level) {
-      shapes.push({
-        type: 'line',
-        x1: prevX, y1: prevLevel === 'high' ? highY : lowY,
-        x2: prevX, y2: segY,
-        style: { stroke: COLOR_BINARY, strokeWidth: 1.5 },
-      });
+  let height = bottom;
+  if (!ast.hideTimeAxis) {
+    const strong: Style = { stroke: INK, strokeWidth: 2 };
+    shapes.push({ type: 'line', x1: x0, y1: bottom, x2: xEnd, y2: bottom, style: strong });
+    for (const t of axis.ticks) shapes.push({ type: 'line', x1: x(t), y1: bottom, x2: x(t), y2: bottom + 5, style: strong });
+    let free = -Infinity;
+    for (const t of axis.labelled) {
+      const label = richText(axis.format(t), AXIS_FONT);
+      if (x(t) - label.w / 2 < free) continue;
+      free = x(t) + label.w / 2 + 3;
+      shapes.push(...paint(label.drawCentered(x(t), bottom + 13), INK));
     }
-    shapes.push({
-      type: 'line',
-      x1, y1: segY, x2, y2: segY,
-      style: { stroke: COLOR_BINARY, strokeWidth: 1.5 },
-    });
-    prevLevel = level;
-    prevX = x2;
+    height += 20;
   }
-  return shapes;
-}
-
-function drawAnalog(
-  track: TimingTrack,
-  events: TimingEvent[],
-  y: number,
-  h: number,
-  laneX: number,
-  xOf: (t: number) => number,
-): Shape[] {
-  const shapes: Shape[] = [];
-  const top = y + 4;
-  const bottom = y + h - 4;
-  const laneH = bottom - top;
-
-  // Numeric values, skipping anything that does not parse cleanly.
-  const points: Array<[number, number]> = [];
-  const values: number[] = [];
-  for (const e of events) {
-    const v = Number(e.state);
-    if (!Number.isFinite(v)) continue;
-    values.push(v);
-  }
-  if (values.length === 0) return shapes;
-
-  // Y-range: explicit `between` from the AST wins; otherwise default to
-  // 0..max(values) (the PlantUML "between 0-max (by default)" behavior).
-  let yMin: number;
-  let yMax: number;
-  if (track.min !== undefined && track.max !== undefined) {
-    yMin = track.min;
-    yMax = track.max;
-  } else {
-    yMin = 0;
-    yMax = Math.max(...values);
-  }
-  if (!(yMax > yMin)) {
-    // Degenerate range — pad so we don't divide by zero. Centered single value.
-    const c = yMax;
-    yMin = c - 1;
-    yMax = c + 1;
-  }
-  const yOf = (v: number): number => bottom - ((v - yMin) / (yMax - yMin)) * laneH;
-
-  for (const e of events) {
-    const v = Number(e.state);
-    if (!Number.isFinite(v)) continue;
-    points.push([xOf(e.time), yOf(v)]);
-  }
-  if (points.length === 0) return shapes;
-
-  // Polyline through (x, y) sample points.
-  shapes.push({
-    type: 'polyline',
-    points,
-    style: { stroke: COLOR_ANALOG, strokeWidth: 1.5, fill: 'none' },
-  });
-
-  // Y-axis tick labels for min/max sit just left of the lane.
-  shapes.push({
-    type: 'text',
-    x: laneX - 4,
-    y: top,
-    text: formatAxisNumber(yMax),
-    anchor: 'end',
-    baseline: 'hanging',
-    font: { family: FONT_FAMILY, size: AXIS_FONT, color: COLOR_TICK_LABEL },
-  });
-  shapes.push({
-    type: 'text',
-    x: laneX - 4,
-    y: bottom,
-    text: formatAxisNumber(yMin),
-    anchor: 'end',
-    baseline: 'alphabetic',
-    font: { family: FONT_FAMILY, size: AXIS_FONT, color: COLOR_TICK_LABEL },
-  });
-
-  return shapes;
-}
-
-function formatAxisNumber(n: number): string {
-  // Integer values render without a decimal; small fractions keep up to
-  // 2 significant digits past the point for legibility.
-  if (Number.isInteger(n)) return String(n);
-  return String(Math.round(n * 100) / 100);
-}
-
-function binaryLevel(state: string): 'high' | 'low' {
-  const s = state.trim().toLowerCase();
-  if (s === 'high' || s === '1' || s === 'true' || s === 'on') return 'high';
-  return 'low';
-}
-
-function drawMeasurement(
-  m: TimingMeasurement,
-  y: number,
-  xOf: (t: number) => number,
-): Shape[] {
-  const shapes: Shape[] = [];
-  const x1 = xOf(m.time1);
-  const x2 = xOf(m.time2);
-  const left = Math.min(x1, x2);
-  const right = Math.max(x1, x2);
-  if (right - left <= 0) return shapes;
-  shapes.push({
-    type: 'line',
-    x1: left, y1: y, x2: right, y2: y,
-    style: { stroke: COLOR_MEASURE, strokeWidth: 1 },
-  });
-  // Tiny arrowhead chevrons on both ends.
-  const a = 4;
-  shapes.push({
-    type: 'polyline',
-    points: [[left + a, y - 3], [left, y], [left + a, y + 3]],
-    style: { stroke: COLOR_MEASURE, strokeWidth: 1 },
-  });
-  shapes.push({
-    type: 'polyline',
-    points: [[right - a, y - 3], [right, y], [right - a, y + 3]],
-    style: { stroke: COLOR_MEASURE, strokeWidth: 1 },
-  });
-  if (m.label) {
-    shapes.push({
-      type: 'text',
-      x: (left + right) / 2,
-      y: y - 4,
-      text: m.label,
-      anchor: 'middle',
-      baseline: 'alphabetic',
-      font: { family: FONT_FAMILY, size: NOTE_FONT, color: COLOR_MEASURE },
-    });
-  }
-  return shapes;
-}
-
-function emptyScene(message: string): Scene {
-  const w = Math.max(240, message.length * 8 + 32);
-  return {
-    width: w,
-    height: 60,
-    background: COLOR_BG,
-    children: [
-      {
-        type: 'text',
-        x: w / 2, y: 30,
-        text: message,
-        anchor: 'middle', baseline: 'middle',
-        font: { family: FONT_FAMILY, size: 12, color: '#999' },
-      },
-    ],
+  const scene: Scene = {
+    width: right + PAD, height: height + PAD / 2,
+    background: ast.styles?.['document']?.fill ?? '#fff', children: expandTextShapes(shapes),
   };
+  // Text that runs past the last time point still has to fit on the page.
+  for (const s of scene.children) {
+    if (s.type === 'text' && s.anchor !== 'middle' && s.anchor !== 'end') {
+      scene.width = Math.max(scene.width, s.x + richText(s.text, s.font?.size ?? FONT, s.font?.weight === 'bold').w + INSET);
+    }
+  }
+  return decoratePage(scene, { ...ast.page, ...(ast.title ? { title: { text: ast.title } } : {}) });
 }
 
 function errorScene(message: string): Scene {
   return {
-    width: 480,
-    height: 80,
-    background: COLOR_BG,
-    children: [
-      {
-        type: 'rect',
-        x: 0.5, y: 0.5, w: 479, h: 79,
-        style: { fill: '#fff5f5', stroke: '#c33', strokeWidth: 1 },
-      },
-      {
-        type: 'text',
-        x: 12, y: 24, text: 'Timing parse error',
-        anchor: 'start', baseline: 'alphabetic',
-        font: { family: FONT_FAMILY, size: 14, weight: 'bold', color: '#c33' },
-      },
-      {
-        type: 'text',
-        x: 12, y: 52, text: message.slice(0, 70),
-        anchor: 'start', baseline: 'alphabetic',
-        font: { family: FONT_FAMILY, size: 12, color: '#333' },
-      },
-    ],
+    width: 260, height: 60, background: '#fff',
+    children: [{
+      type: 'text', x: 130, y: 30, text: message, anchor: 'middle', baseline: 'middle',
+      font: { family: 'sans-serif', size: 12, color: '#999' },
+    }],
   };
 }

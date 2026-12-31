@@ -115,11 +115,11 @@ export function parsePreprocessed(source: string): DiagramAst {
   }
 
   if (detection.kind === 'timing') {
-    return parseTiming(source);
+    return parseTiming(styling);
   }
 
   if (detection.kind === 'nwdiag') {
-    return parseNwdiag(source);
+    return parseNwdiag(styling);
   }
 
   if (detection.kind === 'salt') {

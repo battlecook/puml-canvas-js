@@ -117,8 +117,7 @@ describe('end-to-end pipeline', () => {
     expect(texts).toContain('Waiting');
     expect(texts).toContain('Processing');
     // The rendered scene must have multiple shapes (not just a blank canvas).
-    const rects = Array.from(svg.querySelectorAll('rect'));
-    expect(rects.length).toBeGreaterThan(3);
+    expect(svg.querySelectorAll('rect, polygon, polyline, line').length).toBeGreaterThan(10);
   });
 
   it('renders an archimate keyword sample with four colored rectangles end-to-end', () => {

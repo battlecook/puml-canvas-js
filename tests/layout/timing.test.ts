@@ -51,35 +51,16 @@ describe('timing layout', () => {
       ]),
     );
     const lines = scene.children.filter((s: Shape) => s.type === 'line');
-    // binary signal should produce several stroke=#1f6feb lines
     const binaryLines = lines.filter(
-      (l) => (l as { style: { stroke?: string } }).style.stroke === '#1f6feb',
+      (l) => (l as { style: { stroke?: string } }).style.stroke === '#006400',
     );
     expect(binaryLines.length).toBeGreaterThanOrEqual(3);
   });
 
-  it('truncates state labels that do not fit their segment width', () => {
-    // A narrow-but-not-tiny first segment (10/100 of lane) should still hold
-    // an ellipsised label; the wide final segment fits a full name.
-    const scene = compile(
-      src([
-        '@startuml',
-        'robust B',
-        '@0',
-        'B is "VeryLongStateNameThatWillNotFit"',
-        '@10',
-        'B is Done',
-        '@100',
-        'B is End',
-        '@enduml',
-      ]),
-    );
-    const texts = scene.children
-      .filter((s: Shape) => s.type === 'text')
-      .map((s) => (s as { text: string }).text);
-    expect(texts).not.toContain('VeryLongStateNameThatWillNotFit');
-    expect(texts).toContain('Done');
-    expect(texts.some((t) => t.endsWith('…'))).toBe(true);
+  it('never shortens a state name', () => {
+    const texts = compile('@startuml\nconcise "B" as B\n@0\nB is "VeryLongStateNameThatWillNotFit"\n@10\nB is Done\n@100\nB is End\n@enduml')
+      .children.flatMap((s) => (s.type === 'text' ? [s.text] : []));
+    expect(texts).toEqual(expect.arrayContaining(['VeryLongStateNameThatWillNotFit', 'Done', 'End']));
   });
 
   it('drops overlapping time tick labels while keeping their tick marks', () => {
@@ -125,13 +106,11 @@ describe('timing layout', () => {
         '@enduml',
       ]),
     );
-    // Periodic vertical ticks use the binary blue color (#1f6feb).
-    const periodicTicks = scene.children.filter(
-      (s: Shape) =>
-        s.type === 'line' &&
-        (s as { style: { stroke?: string } }).style.stroke === '#1f6feb',
-    );
-    expect(periodicTicks.length).toBeGreaterThanOrEqual(5);
+    // Six rising edges from 0 to 500 (the axis ends one tick later).
+    const wave = scene.children.find((s) => s.type === 'polyline' && s.style?.stroke === '#006400');
+    if (wave?.type !== 'polyline') throw new Error('no clock wave');
+    const rising = wave.points.filter((p, i) => i > 0 && p[0] === wave.points[i - 1]![0] && p[1] < wave.points[i - 1]![1]);
+    expect(rising.length).toBeGreaterThanOrEqual(6);
   });
 
   it('renders the named-anchor timing diagram with 3 tracks and axis covering 0..11', () => {
@@ -162,8 +141,8 @@ describe('timing layout', () => {
     const texts = scene.children
       .filter((s: Shape) => s.type === 'text')
       .map((s) => (s as { text: string }).text);
-    // Three track labels (clk uses its id; EN/db use their quoted names).
-    expect(texts).toContain('clk');
+    // Like PlantUML, a track declared without a quoted name has no name tag.
+    expect(texts).not.toContain('clk');
     expect(texts).toContain('enable');
     expect(texts).toContain('dataBus');
     // Axis endpoints must be present: 0 (start) and 11 (en_high+6).
@@ -195,8 +174,8 @@ describe('timing layout', () => {
     ) as Array<{ x1: number; x2: number }>;
     expect(axisLines.length).toBeGreaterThan(0);
     const axis = axisLines[axisLines.length - 1]!;
-    // span = 500 - 0 = 500 units; pxPerUnit = 50/100; expected width = 250.
-    expect(axis.x2 - axis.x1).toBeCloseTo(250, 5);
+    // 0..500 plus one closing tick of 100 units, at 50px per 100 units.
+    expect(axis.x2 - axis.x1).toBeCloseTo(300, 5);
   });
 
   it('shows error scene when there are no @time events', () => {
@@ -287,13 +266,8 @@ describe('timing layout', () => {
       .map((s) => (s as { text: string }).text);
     expect(texts).not.toContain('{hidden}');
     expect(texts).toContain('Visible');
-    // Count rects with the concise lane fill -- the hidden segment must not
-    // contribute one. We expect at most the two visible segments.
-    const fills = scene.children
-      .filter((s: Shape) => s.type === 'rect')
-      .map((s) => (s as { style?: { fill?: string } }).style?.fill);
-    const conciseRects = fills.filter((f) => f === '#e8f0ff');
-    expect(conciseRects.length).toBeLessThanOrEqual(2);
+    const boxes = scene.children.filter((s) => (s.type === 'polygon' || s.type === 'polyline') && s.style?.fill === '#E2E2F0');
+    expect(boxes).toHaveLength(2);
   });
 
   it('renders an inter-track measurement line with label between two times', () => {
@@ -312,10 +286,10 @@ describe('timing layout', () => {
     const texts = scene.children
       .filter((s: Shape) => s.type === 'text')
       .map((s) => (s as { text: string }).text);
-    expect(texts).toContain('50 ms lag');
+    expect(texts).toContain('{50 ms lag}');
   });
 
-  it('renders an analog track as a 3-point polyline graph', () => {
+  it('renders an analog track as a polyline that holds its last value', () => {
     const scene = compile(
       src([
         '@startuml',
@@ -333,9 +307,9 @@ describe('timing layout', () => {
     const polylines = scene.children.filter(
       (s: Shape) => s.type === 'polyline',
     ) as Array<{ points: Array<[number, number]> }>;
-    // One polyline for the analog signal, with one vertex per event.
+    // One vertex per event plus the end of the axis.
     expect(polylines.length).toBeGreaterThanOrEqual(1);
-    const analog = polylines.find((p) => p.points.length === 3);
+    const analog = polylines.find((p) => p.points.length === 4);
     expect(analog).toBeDefined();
     // The middle vertex (value 450, the auto-max) should sit higher
     // (smaller y) than the endpoint vertices (value 350).
@@ -346,8 +320,8 @@ describe('timing layout', () => {
     const texts = scene.children
       .filter((s: Shape) => s.type === 'text')
       .map((s) => (s as { text: string }).text);
-    expect(texts).toContain('0');
-    expect(texts).toContain('450');
+    expect(texts).toContain('0.0');
+    expect(texts).toContain('450.0');
   });
 
   it('renders an analog track with explicit `between MIN and MAX` y-range', () => {
@@ -368,11 +342,61 @@ describe('timing layout', () => {
     const polylines = scene.children.filter(
       (s: Shape) => s.type === 'polyline',
     ) as Array<{ points: Array<[number, number]> }>;
-    expect(polylines.some((p) => p.points.length === 3)).toBe(true);
+    expect(polylines.some((p) => p.points.length === 4)).toBe(true);
     const texts = scene.children
       .filter((s: Shape) => s.type === 'text')
       .map((s) => (s as { text: string }).text);
     expect(texts).toContain('350');
     expect(texts).toContain('450');
+  });
+
+  const draw = (body: string): ReturnType<typeof compile> => compile(`@startuml\n${body}\n@enduml`);
+  const texts = (body: string): string[] => draw(body).children.flatMap((s) => (s.type === 'text' ? [s.text] : []));
+  const at = (body: string, t: string): { x: number; y: number } => {
+    const s = draw(body).children.find((c) => c.type === 'text' && c.text === t);
+    if (s?.type !== 'text') throw new Error(t);
+    return s;
+  };
+
+  it('orders robust states: declared top-down, otherwise first used lowest', () => {
+    const events = '@0\nr is high\n@5\nr is none\n@6\nr is low';
+    const free = `robust "F" as r\n${events}`;
+    expect(at(free, 'high').y).toBeGreaterThan(at(free, 'none').y);
+    const declared = `robust "F" as r\nr has high,low,none\n${events}`;
+    expect(at(declared, 'high').y).toBeLessThan(at(declared, 'low').y);
+    expect(at(declared, 'low').y).toBeLessThan(at(declared, 'none').y);
+  });
+
+  it('draws messages, highlights, notes, comments and initial states', () => {
+    const all = texts([
+      'robust "Web Browser" as WB', 'concise "Web User" as WU', 'WU is Absent', '@0', 'WU is Idle', 'WB is Idle', '@100',
+      'WU -> WB@+50 : URL', 'WU is Waiting : why', 'note top of WU : first\\nnote', 'note bottom of WU', 'block note', 'end note',
+      '@200 <-> @+150 : {150 ms}', 'highlight 200 to 450 #Gold : caption',
+    ].join('\n'));
+    for (const t of ['Absent', 'URL', 'why', 'first', 'note', 'block note', '{150 ms}', 'caption']) expect(all).toContain(t);
+  });
+
+  it('a constraint stays clear of the comments of its track', () => {
+    const src = 'concise "C" as C\n@0\nC is a: remark\n@50\nC is b\n@0 <-> @50 : span';
+    expect(at(src, 'span').y).toBeLessThan(at(src, 'remark').y - 10);
+  });
+
+  it('applies stereotype styles', () => {
+    const scene = draw('<style>\ntimingDiagram {\n.red {\nLineColor red\n}\n}\n</style>\nbinary "A" as A <<red>>\nbinary "B" as B\n@0\nA is low\nB is low\n@5\nA is high');
+    const strokes = scene.children.flatMap((s) => (s.type === 'line' && s.style?.stroke ? [s.style.stroke] : []));
+    expect(strokes).toContain('red');
+    expect(strokes).toContain('#006400');
+  });
+
+  it('stays bounded for extreme inputs', () => {
+    for (const body of [
+      'scale 1 as 50 pixels\nconcise A\n@2000/01/01\nA is x\n@2020/01/01\nA is y',
+      'clock c with period 1\nconcise A\n@0\nA is x\n@100000000\nA is y',
+      'analog A\n@0\nA is 5\n@1\nA is 5', 'concise A\n@5\nA is x', 'binary A\n@0.1\nA is high\n@0.3\nA is low',
+    ]) {
+      const scene = draw(body);
+      expect(scene.children.length, body).toBeLessThan(30000);
+      expect(JSON.stringify(scene)).not.toContain('null');
+    }
   });
 });

@@ -286,8 +286,8 @@ describe('timing parser', () => {
     );
     expect(ast.parseError).toBe('');
     expect(ast.measurements).toEqual([
-      { track1: 'WB', time1: 0, time2: 50, label: '50 ms lag' },
-      { time1: 200, time2: 350, label: '150 ms' },
+      { track1: 'WB', time1: 0, time2: 50, label: '{50 ms lag}' },
+      { time1: 200, time2: 350, label: '{150 ms}' },
     ]);
   });
 
@@ -341,6 +341,47 @@ describe('timing parser', () => {
       { time: 0, trackId: 'A', state: 350 },
       { time: 100, trackId: 'A', state: 450 },
       { time: 300, trackId: 'A', state: 350 },
+    ]);
+  });
+
+  const parseBody = (body: string): ReturnType<typeof parseTiming> => parseTiming(`@startuml\n${body}\n@enduml`);
+
+  it('parses clocks, declared states, analog settings and compact mode', () => {
+    const ast = parseBody([
+      'clock "C" as C with period 50 pulse 15 offset 10', 'robust "R" as R <<hot>>', 'R has "35 gpm" as high', 'R has low,none',
+      'compact analog "V" between -4.5 and 6.5 as V', 'V ticks num on multiple 3', 'V is 200 pixels height',
+    ].join('\n'));
+    expect(ast.tracks).toEqual([
+      { id: 'C', name: 'C', kind: 'clock', period: 50, pulse: 15, offset: 10 },
+      { id: 'R', name: 'R', kind: 'robust', stereotype: 'hot', states: [
+        { id: 'high', label: '35 gpm' }, { id: 'low', label: 'low' }, { id: 'none', label: 'none' }] },
+      { id: 'V', name: 'V', kind: 'analog', min: -4.5, max: 6.5, ticks: 3, height: 200, compact: true },
+    ]);
+    expect(ast.events).toEqual([]);
+  });
+
+  it('parses messages and highlights with every kind of time', () => {
+    const ast = parseBody([
+      'clock clk with period 5', 'concise "A" as A', 'concise "B" as B', '@2.5 as :mid', '@100', 'A is x', 'A -> B : now',
+      'A -> B@+50 : later', 'A@:mid+1 -> B@clk*3 : abs', 'highlight :mid to 450 #Gold;line:DimGrey : cap', 'highlight 1 to 2 #lightBlue:Read',
+    ].join('\n'));
+    expect(ast.messages).toEqual([
+      { from: 'A', time1: 100, to: 'B', time2: 100, label: 'now' },
+      { from: 'A', time1: 100, to: 'B', time2: 150, label: 'later' },
+      { from: 'A', time1: 3.5, to: 'B', time2: 15, label: 'abs' },
+    ]);
+    expect(ast.highlights).toEqual([
+      { time1: 2.5, time2: 450, color: 'gold', lineColor: 'dimgrey', caption: 'cap' },
+      { time1: 1, time2: 2, color: 'lightblue', caption: 'Read' },
+    ]);
+  });
+
+  it('keeps initial states, colours, comments and undetermined states', () => {
+    const ast = parseBody('concise "A" as A\nA is Off #pink\n@A\n0 is {0, 1} #red;line:blue\n+5 is on: why');
+    expect(ast.initialStates).toEqual([{ trackId: 'A', state: 'Off', color: 'pink' }]);
+    expect(ast.events).toEqual([
+      { time: 0, trackId: 'A', state: '{0,1}', color: 'red', lineColor: 'blue' },
+      { time: 5, trackId: 'A', state: 'on', note: 'why' },
     ]);
   });
 });

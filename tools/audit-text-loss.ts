@@ -23,7 +23,10 @@ function visibleSource(src: string): string {
     .replace(/\/'[\s\S]*?'\//g, ' ')
     .replace(/<style>[\s\S]*?<\/style>/gi, ' ')
     .replace(/^\s*skinparam\b[^\n{]*\{[\s\S]*?^\s*\}/gim, ' ')
-    .replace(/^\s*(?:'|!|@|skinparam\b|hide\b|show\b|remove\b|restore\b|scale\b).*$/gim, ' ')
+    .replace(/^\s*(?:'|!|@|skinparam\b|hide\b|show\b|remove\b|restore\b|scale\b|use date format\b).*$/gim, ' ')
+    // nwdiag colours and shapes, and the time points of a timing highlight.
+    .replace(/\b(?:color|shape)\s*=\s*(?:"[^"\n]*"|\w+)/gi, ' ')
+    .replace(/^\s*highlight\s+\S+\s+to\s+\S+/gim, ' ')
     .replace(/<<[^>\n]*>>/g, ' ')
     .replace(/<\/?[a-z][^>\n]*>/gi, ' ')
     .replace(/#[\w:;.,|\\/-]+/g, ' ')
