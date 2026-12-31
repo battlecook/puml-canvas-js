@@ -207,7 +207,11 @@ export function preprocessArchimateSource(source: string): string {
       continue;
     }
     if (LISTSPRITE_RE.test(text)) continue;
-    if (SPRITE_DECL_RE.test(text)) continue;
+    if (SPRITE_DECL_RE.test(text)) {
+      // `sprite $name [48x48/16] {` is followed by rows of pixels up to `}`.
+      if (text.endsWith('{')) while (i + 1 < lines.length && lines[++i]!.trim() !== '}');
+      continue;
+    }
     if (SKIP_DIRECTIVE_RE.test(text)) continue;
 
     // Stereotype rewrites: `<<$name>>` → `<<name>>`; adjacent `<<a>><<b>>`

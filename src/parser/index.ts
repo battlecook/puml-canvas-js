@@ -1,3 +1,4 @@
+import { preprocess, type PreprocessOptions } from '../preprocessor/index.js';
 import { tokenize } from '../lexer/index.js';
 import type { DiagramAst } from '../ast/index.js';
 import { detectKind } from './detect.js';
@@ -21,7 +22,12 @@ import { parseTiming } from './timing/index.js';
 import { parseNwdiag } from './nwdiag/index.js';
 import { parseSalt } from './salt/index.js';
 
-export function parse(source: string): DiagramAst {
+export function parse(source: string, options?: PreprocessOptions): DiagramAst {
+  return parsePreprocessed(preprocess(source, options).source);
+}
+
+/** Parse a source whose preprocessor directives were already executed. */
+export function parsePreprocessed(source: string): DiagramAst {
   // Pre-pass: strip preprocessor directives we cannot honour (`!define`,
   // `!include`, sprite/legend/listsprite, stereotype-scoped skinparam blocks)
   // and expand the small set of hard-coded Archimate `Layer_Element(…)` /

@@ -1,15 +1,13 @@
-import { parse } from './parser/index.js';
+import { parse, parsePreprocessed } from './parser/index.js';
+import { preprocess, type PreprocessOptions } from './preprocessor/index.js';
 import { layout } from './layout/index.js';
 import { SvgRenderer } from './render/svg/index.js';
 import { applyTheme, type Theme } from './render/theme.js';
 import type { Scene } from './scene/types.js';
 import type { DiagramAst } from './ast/index.js';
-import {
-  applyPreprocessorWarningBanner,
-  detectUnsupportedDirectives,
-} from './preprocessor-warnings.js';
+import { applyPreprocessorWarningBanner } from './preprocessor-warnings.js';
 
-export interface RenderOptions {
+export interface RenderOptions extends PreprocessOptions {
   document?: Document;
   /**
    * Color theme for the rendered SVG. `'light'` (default) keeps the original
@@ -20,22 +18,26 @@ export interface RenderOptions {
 }
 
 export function render(source: string, opts: RenderOptions = {}): SVGSVGElement {
-  const scene = applyTheme(compile(source), opts.theme ?? 'light');
+  const scene = applyTheme(compile(source, opts), opts.theme ?? 'light');
   const renderer = new SvgRenderer(opts.document ? { document: opts.document } : {});
   return renderer.render(scene);
 }
 
-export function compile(source: string): Scene {
-  const ast = parse(source);
-  const scene = layout(ast);
-  const directives = detectUnsupportedDirectives(source);
-  return applyPreprocessorWarningBanner(scene, directives);
+export function compile(source: string, options?: PreprocessOptions): Scene {
+  const { source: expanded, warnings } = preprocess(source, options);
+  return applyPreprocessorWarningBanner(layout(parsePreprocessed(expanded)), warnings);
 }
 
-export function parseToAst(source: string): DiagramAst {
-  return parse(source);
+export function parseToAst(source: string, options?: PreprocessOptions): DiagramAst {
+  return parse(source, options);
 }
 
+export { preprocess } from './preprocessor/index.js';
+export type {
+  IncludeResolver,
+  PreprocessOptions,
+  PreprocessResult,
+} from './preprocessor/index.js';
 export { tokenize } from './lexer/index.js';
 export {
   parse,

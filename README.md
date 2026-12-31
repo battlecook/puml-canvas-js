@@ -6,8 +6,7 @@ PlantUML text and render to SVG directly.
 
 - **14 diagram types** supported (Sequence, Class, Activity, Use case, State,
   Component, Deployment, Object, Mindmap, WBS, Gantt, JSON, EBNF, Regex).
-- **~95 % coverage** of the most common PlantUML syntax (by usage).
-- **Zero runtime dependencies**. 38 KB gzipped.
+- **Zero runtime dependencies**. About 138 KB gzipped.
 - **MIT licensed**. Independent re-implementation — does not embed or derive
   from the upstream PlantUML project (GPL-3.0-licensed).
 - Works in any DOM-capable environment (browser, jsdom).
@@ -42,6 +41,23 @@ document.body.appendChild(svg);
 
 `render(source)` returns an `SVGSVGElement`. The diagram type is auto-detected
 from the `@start...` wrapper and the first significant content line.
+
+## Preprocessor
+
+Variables, `!if`/`!while`/`!foreach`, `!procedure`, `!function`, `!define` and
+the `%builtin()` functions are executed. `!include` never touches the network or
+file system; pass the sources you want to make available:
+
+```ts
+render(source, {
+  includes: { 'common.puml': '!$color = "red"' }, // or (path) => string | undefined
+  variables: { $env: 'prod' },
+});
+```
+
+Includes that were not supplied, and `!theme`, are skipped and reported in a
+banner on the diagram. `preprocess(source, options)` returns the expanded source
+and the list of warnings.
 
 ## Dark theme
 
@@ -104,7 +120,7 @@ The official `plantuml.js` is the Java implementation transpiled via TeaVM:
 the bundle is several megabytes, slow to boot, and ships a JVM subset to
 the browser. This project is a from-scratch implementation:
 
-- Tens of KB instead of megabytes
+- Around a hundred KB instead of megabytes
 - Idiomatic, debuggable TypeScript
 - Tree-shakable
 - No Java/JVM baggage
@@ -117,14 +133,14 @@ extension or edge case.
 
 The following are recognized but not yet implemented:
 
-- `skinparam`, `!theme`, `!include`, `!define`, macros — consumed silently
+- most `skinparam` settings — consumed silently; `!theme` — skipped with a banner
 - PlantUML sprites and OpenIconic icon sets (GPL assets, cannot reuse)
 - Salt (wireframe), Ditaa, Chronology, Math, DOT diagrams (placeholder)
 - YAML diagram (placeholder; JSON is functional)
 - C4 model extension keywords
 
-Layout caveats: text width uses a `chars × 0.6 × fontSize` heuristic, so box
-sizes are approximate. Deeply nested deployment diagrams use straight-line
+Layout caveats: text width comes from a built-in Helvetica-like width table, so
+box sizes are approximate for other fonts. Deeply nested deployment diagrams use straight-line
 edge routing — lines may cross container borders.
 
 See [CHANGELOG.md](./CHANGELOG.md) for the full feature list and known

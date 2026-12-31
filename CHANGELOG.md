@@ -12,6 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Preprocessor.** `!$var`, `!if`/`!ifdef`, `!while`, `!foreach`,
+  `!procedure`, `!function`, `!define`/`!definelong`, `!include` (including
+  `!includesub` and `file!ID`), JSON values and the `%builtin()` functions.
+  `render`, `compile` and `parse` accept `includes`, `variables` and `now`;
+  `preprocess()` is exported. Nothing is fetched, and execution is bounded.
+
 - **Activity diagrams: rewritten parser and layout.** Adds swimlanes,
   `switch`/`case`, `split`, notes (attached and floating), arrow labels and
   styles, `backward`, connectors, `label`/`goto`, `group`/`package`/

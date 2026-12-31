@@ -39,6 +39,11 @@ const ORDER = [
   '!$var', '!log', '!assert',
 ];
 
+/**
+ * Lists the directives a source uses.
+ * @deprecated Most of these are executed now; use `preprocess(source).warnings`
+ * to learn which ones could not be honoured.
+ */
 export function detectUnsupportedDirectives(source: string): string[] {
   const found = new Set<string>();
   for (const rawLine of source.split('\n')) {
