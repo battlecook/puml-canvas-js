@@ -155,6 +155,7 @@ export type {
   GanttResourceAssignment,
 } from './gantt.js';
 
+export type { DataNode } from './data.js';
 export type { JsonAst } from './json.js';
 
 export type { YamlAst } from './yaml.js';

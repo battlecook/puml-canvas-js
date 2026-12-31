@@ -3,6 +3,7 @@ import type { Shape, Style } from '../../scene/types.js';
 import { ARCHIMATE_LAYER_COLORS } from '../../parser/container/shared.js';
 import { cssColor } from '../../parser/common/source.js';
 import type { ClusterFrame } from '../common/clusters.js';
+import { jsonGrid } from './json-table.js';
 import { richText, type RichText } from '../common/text.js';
 import type { BoxSize, Position } from '../common/types.js';
 
@@ -416,6 +417,27 @@ function buildBlocks(node: ContainerNode): BlockText {
 function buildTable(node: ContainerNode, opts: ElementOptions): Element {
   const stereo = stereoText(node, !opts.hideStereotypes);
   const name = richText(node.name, NAME_FONT);
+  if (node.nodeKind === 'json') {
+    const grid = jsonGrid(node.mapEntries ?? []);
+    const head = stereo.h + name.h + 3;
+    const w = Math.max(grid.w, name.w + 10, stereo.w + 10);
+    const h = head + grid.h;
+    return {
+      size: { w, h },
+      draw: ({ x, y }) => {
+        const style = styleOf(node, FILL, 0.5);
+        const line: Style = { ...style, fill: 'none', strokeWidth: 1 };
+        const round = node.round ?? 2.5;
+        return tint([
+          { type: 'rect', x, y, w, h, rx: round, ry: round, style },
+          ...italic(stereo.drawCentered(x + w / 2, y + 2 + stereo.h / 2)),
+          ...name.drawCentered(x + w / 2, y + 1.5 + stereo.h + name.h / 2),
+          { type: 'line', x1: x, y1: y + head, x2: x + w, y2: y + head, style: line },
+          ...grid.draw(x, y + head, x + w, line),
+        ], node);
+      },
+    };
+  }
   const head = stereo.h + name.h + 10;
   const keyed = (node.mapEntries ?? []).map((e) => ({
     key: richText(e.key, ROW_FONT), value: richText(e.value, ROW_FONT),

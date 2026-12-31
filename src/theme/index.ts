@@ -133,13 +133,9 @@ const FILLS: Record<string, string> = {
 };
 /** Fills of the boxes in trees, tables and railroad diagrams. */
 const BOXES: Record<string, RegExp> = {
-  json: /^#(?:fff|ffffff|f6f6f6)$/i,
-  yaml: /^#(?:fff|ffffff|f6f6f6)$/i,
   ebnf: /^#(?:fff|fefefe|f0f0f0)$/i,
   regex: /^#(?:fff|fefefe|f0f0f0)$/i,
 };
-/** Colours of values in tables, which are made for a white ground. */
-const VALUES = /^#(?:0356a4|0a7c2e|a05500|666|444)$/i;
 /** Greys and near-blacks the layouts draw lines with. */
 const LINES = /^#(?:000|000000|181818|222|222222|333|333333|444|555|555555|666|666666|888|888888|999)$/i;
 
@@ -169,8 +165,8 @@ export function applyPalette(scene: Scene, name: string, kind: string, title = '
   };
   const line = (style: Style): Style => {
     const next = style.stroke && LINES.test(style.stroke) ? { ...style, stroke: p.arrow.stroke } : style;
-    // Sequence arrows have their width from the settings.
-    return next.stroke === p.arrow.stroke && next.strokeWidth === 1 && kind !== 'sequence' && kind !== 'timing'
+    // Sequence arrows have their width from the settings; tables keep theirs.
+    return next.stroke === p.arrow.stroke && next.strokeWidth === 1 && !['sequence', 'timing', 'json', 'yaml'].includes(kind)
       ? { ...next, strokeWidth: p.arrow.width } : next;
   };
 
@@ -178,8 +174,7 @@ export function applyPalette(scene: Scene, name: string, kind: string, title = '
     const next: FontStyle = { ...f };
     if (p.font && (!f?.family || f.family === 'sans-serif')) next.family = `${/[\s,]/.test(p.font) && !p.font.includes(',') ? `"${p.font}"` : p.font}, sans-serif`;
     const color = f?.color ?? '#000';
-    const syntax = (kind === 'json' || kind === 'yaml') && VALUES.test(color);
-    if (syntax || BLACK.test(color) || /^#(?:222|333|333333|181818|888888)$/.test(color)) {
+    if (BLACK.test(color) || /^#(?:222|333|333333|181818|888888)$/.test(color)) {
       let ink: string | undefined;
       for (const a of areas) if (x >= a.box[0] && x <= a.box[2] && y >= a.box[1] && y <= a.box[3]) ink = a.text;
       next.color = ink ?? (color === '#888888' ? color : titles.has(text) ? p.title : free);

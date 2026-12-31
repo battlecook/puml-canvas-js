@@ -120,6 +120,7 @@ export type {
   GanttTask,
   GanttAst,
   WeekdayName,
+  DataNode,
   JsonAst,
   YamlAst,
   TimingAst,

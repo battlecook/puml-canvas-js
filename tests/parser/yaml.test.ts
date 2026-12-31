@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { parseYaml } from '../../src/parser/yaml/index.js';
+import { cssColor } from '../../src/parser/common/source.js';
+import { resolveStyle } from '../../src/parser/common/style-block.js';
 
 describe('yaml parser', () => {
   it('parses plain mappings and sequences', () => {
@@ -206,11 +208,44 @@ describe('yaml parser', () => {
       { name: 'Mark McGwire', hr: 65, avg: 0.278 },
       { name: 'Sammy Sosa', hr: 63, avg: 0.288 },
     ]);
-    // Last-write-wins: BackGroundColor was declared twice, the later value wins.
-    expect(ast.styles?.['yamldiagram.node.backgroundcolor']).toBe('Khaki');
-    // Nested selectors are flattened into dotted keys.
-    expect(ast.styles?.['yamldiagram.node.separator.linecolor']).toBe('black');
-    expect(ast.styles?.['yamldiagram.node.separator.linestyle']).toBe('1-5');
-    expect(ast.styles?.['yamldiagram.arrow.linecolor']).toBe('green');
+    const tags = ['yamldiagram', 'node'];
+    // Of two declarations the later one counts.
+    expect(resolveStyle(ast.styles!, { tags }).fill).toBe(cssColor('Khaki'));
+    expect(resolveStyle(ast.styles!, { tags: [...tags, 'separator'] })).toMatchObject({ stroke: cssColor('black'), dash: '1,5' });
+    expect(resolveStyle(ast.styles!, { tags: ['yamldiagram', 'arrow'] }).stroke).toBe(cssColor('green'));
+  });
+
+  const data = (...lines: string[]): unknown => parseYaml(['@startyaml', ...lines, '@endyaml'].join('\n')).data;
+
+  it('reads lists in lists and lists level with their key', () => {
+    expect(data('- - 1', '  - 2', '- a: 1', '  b:', '  - x', '-', '  - y')).toEqual([[1, 2], { a: 1, b: ['x'] }, ['y']]);
+  });
+
+  it('keeps blanks and colons in flow values', () => {
+    expect(data('a: [one two, "x, y", http://e.com]', 'b: {k: v w}')).toEqual({ a: ['one two', 'x, y', 'http://e.com'], b: { k: 'v w' } });
+  });
+
+  it('takes `title: x` as data and `title x` as the title', () => {
+    const ast = parseYaml('@startyaml\ntitle Top\ntitle: x\nheader: y\n@endyaml');
+    expect(ast.title).toBe('Top');
+    expect(ast.data).toEqual({ title: 'x', header: 'y' });
+  });
+
+  it('keeps scalars as written and the classes of highlights', () => {
+    const ast = parseYaml('@startyaml\n#highlight "pi" <<Hot>>\npi: 3.10\nx: ~\ny:\n@endyaml');
+    expect(ast.highlightClassNames).toEqual(['hot']);
+    expect(ast.root).toEqual({
+      kind: 'object',
+      entries: [
+        { key: 'pi', value: { kind: 'scalar', type: 'number', text: '3.10' } },
+        { key: 'x', value: { kind: 'scalar', type: 'null', text: '~' } },
+        { key: 'y', value: { kind: 'scalar', type: 'null', text: '' } },
+      ],
+    });
+  });
+
+  it('reports lines that fit nowhere', () => {
+    expect(parseYaml('@startyaml\na: 1\n  b: 2\n@endyaml').parseError).not.toBe('');
+    expect(parseYaml('@startyaml\n@endyaml').parseError).not.toBe('');
   });
 });

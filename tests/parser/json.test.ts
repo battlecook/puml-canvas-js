@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { parseJson } from '../../src/parser/json/index.js';
+import { cssColor } from '../../src/parser/common/source.js';
+import { resolveStyle } from '../../src/parser/common/style-block.js';
 
 describe('json parser', () => {
   it('parses a simple object', () => {
@@ -53,16 +55,8 @@ describe('json parser', () => {
       '@endjson',
     ].join('\n'));
     expect(a.parseError).toBe('');
-    // Class table: property keys lowercased; values verbatim.
-    expect(a.styles.h1).toEqual({
-      backgroundcolor: 'green',
-      fontcolor: 'white',
-      fontstyle: 'italic',
-    });
-    expect(a.styles.h2).toEqual({
-      backgroundcolor: 'red',
-      fontcolor: 'white',
-      fontstyle: 'bold',
+    expect(resolveStyle(a.styles!, { tags: [], classes: ['h1'] })).toMatchObject({
+      fill: cssColor('green'), text: cssColor('white'), italic: true,
     });
     // Highlights: three entries, paths and matching classNames.
     expect(a.highlights).toEqual([
@@ -73,5 +67,28 @@ describe('json parser', () => {
     expect(a.highlightClassNames).toEqual([undefined, 'h1', 'h2']);
     // Body still parses.
     expect((a.data as { lastName: unknown }).lastName).toBe('Smith');
+  });
+
+  it('keeps the order of keys, repeated keys and numbers as written', () => {
+    const a = parseJson('@startjson\n{"b": 1.50, "10": 1e5, "2": -0, "b": 12345678901234567890}\n@endjson');
+    const root = a.root!;
+    if (root.kind !== 'object') throw new Error('expected an object');
+    expect(root.entries.map((e) => [e.key, e.value.kind === 'scalar' ? e.value.text : ''])).toEqual([
+      ['b', '1.50'], ['10', '1e5'], ['2', '-0'], ['b', '12345678901234567890'],
+    ]);
+  });
+
+  it('rejects what is not JSON', () => {
+    for (const bad of ['{"a": 1,}', '[1 2]', '{"a" 1}', '[1] 2', '{a: 1}', '[01]', '"x', '[tru]', '']) {
+      const a = parseJson(`@startjson\n${bad}\n@endjson`);
+      expect(a.parseError, bad).not.toBe('');
+      expect(a.root, bad).toBeUndefined();
+    }
+  });
+
+  it('reads title, legend and background', () => {
+    const a = parseJson('@startjson\ntitle T\nskinparam backgroundColor #eee\nlegend\n  L\nend legend\n{"title": 1}\n@endjson');
+    expect(a.data).toEqual({ title: 1 });
+    expect([a.title, a.page?.legend?.text, a.background]).toEqual(['T', 'L', '#eee']);
   });
 });

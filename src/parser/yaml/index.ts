@@ -1,9 +1,6 @@
+import type { DataNode } from '../../ast/data.js';
 import type { YamlAst } from '../../ast/yaml.js';
-
-const WRAPPER = /^@(start|end)\w+/i;
-const TITLE = /^title\s+(.+)\s*$/i;
-const HIGHLIGHT = /^#highlight\b/i;
-const QUOTED_SEGMENT = /"([^"]+)"/g;
+import { parseData, scalar } from '../common/data.js';
 
 interface PreLine {
   text: string;
@@ -14,137 +11,32 @@ interface PreLine {
 interface State {
   lines: PreLine[];
   pos: number;
-  anchors: Map<string, unknown>;
+  anchors: Map<string, DataNode>;
 }
 
-export function parseYaml(source: string): YamlAst {
-  const rawLines = source.split(/\r\n|\r|\n/);
-  const { lines: afterStyle, styles } = extractStyleBlocks(rawLines);
-  const highlights: string[][] = [];
-  const bodyLines: string[] = [];
-  let title = '';
+type Entry = { key: string; value: DataNode };
 
-  for (const raw of afterStyle) {
-    const t = raw.trim();
-    if (WRAPPER.test(t)) continue;
-    if (HIGHLIGHT.test(t)) {
-      const path = parseHighlightPath(t);
-      if (path.length > 0) highlights.push(path);
-      continue;
-    }
-    const tm = TITLE.exec(t);
-    if (tm) {
-      title = tm[1]!.trim();
-      continue;
-    }
-    bodyLines.push(raw);
-  }
+const nothing = (): DataNode => scalar('', 'null');
 
-  let data: unknown = null;
-  let parseError = '';
-  try {
-    const pre = preprocess(bodyLines);
-    if (pre.length === 0) {
-      data = null;
-    } else {
-      const state: State = { lines: pre, pos: 0, anchors: new Map() };
-      data = parseValueBlock(state, pre[0]!.indent);
-    }
-  } catch (e) {
-    parseError = e instanceof Error ? e.message : String(e);
-  }
-
-  const ast: YamlAst = { kind: 'yaml', title, data, highlights, parseError };
-  if (Object.keys(styles).length > 0) ast.styles = styles;
-  return ast;
+/** `styling` is where styles are read from, when `source` had them removed. */
+export function parseYaml(source: string, styling = source): YamlAst {
+  return { kind: 'yaml', ...parseData(source, styling, readYaml) };
 }
 
-/**
- * Pre-pass: strips `<style> ... </style>` blocks and collects nested
- * selector/property declarations into a flat dotted-key map (all lowercase).
- *
- * Grammar (minimal subset):
- *
- *   <style>
- *     sel1 {
- *       Prop Value
- *       sel2 {           // nested selectors allowed
- *         Prop Value
- *       }
- *     }
- *   </style>
- *
- * Last write wins for duplicate paths (matches PlantUML's documented behavior
- * for repeated property declarations within the same selector).
- */
-function extractStyleBlocks(
-  rawLines: string[],
-): { lines: string[]; styles: Record<string, string> } {
-  const out: string[] = [];
-  const styles: Record<string, string> = {};
-  let inStyleBlock = false;
-  const selStack: string[] = [];
-
-  for (const raw of rawLines) {
-    const text = raw.trim();
-
-    if (!inStyleBlock) {
-      if (/^<style>\s*$/i.test(text)) {
-        inStyleBlock = true;
-        selStack.length = 0;
-        continue;
-      }
-      out.push(raw);
-      continue;
-    }
-
-    if (/^<\/style>\s*$/i.test(text)) {
-      inStyleBlock = false;
-      selStack.length = 0;
-      continue;
-    }
-    if (!text) continue;
-
-    // Close brace pops a selector frame.
-    if (text === '}' || /^\}\s*$/.test(text)) {
-      selStack.pop();
-      continue;
-    }
-
-    // Selector opener: `name {` (open block) or `name` (open block, no brace).
-    const open = /^([A-Za-z_][A-Za-z0-9_-]*)\s*\{\s*$/.exec(text);
-    if (open) {
-      selStack.push(open[1]!.toLowerCase());
-      continue;
-    }
-
-    // Property line: `Property Value` (also accepts trailing `}` for one-line form).
-    const oneLineClose = /^(\S+)\s+(.+?)\s*\}\s*$/.exec(text);
-    if (oneLineClose && selStack.length > 0) {
-      const path = [...selStack, oneLineClose[1]!.toLowerCase()].join('.');
-      styles[path] = oneLineClose[2]!.trim();
-      selStack.pop();
-      continue;
-    }
-    const prop = /^(\S+)\s+(.+)$/.exec(text);
-    if (prop && selStack.length > 0) {
-      const path = [...selStack, prop[1]!.toLowerCase()].join('.');
-      styles[path] = prop[2]!.trim();
-    }
+function readYaml(body: string): DataNode {
+  const lines = preprocess(body.split('\n'));
+  if (lines.length === 0) throw new Error('no data');
+  const state: State = { lines, pos: 0, anchors: new Map() };
+  const only = lines[0]!.content;
+  // A document may be a single value.
+  if (lines.length === 1 && !isSequenceStart(only) && findMapColon(only) === -1) {
+    state.pos = 1;
+    return parseInlineValue(state, only, 0);
   }
-
-  return { lines: out, styles };
-}
-
-function parseHighlightPath(text: string): string[] {
-  const body = text.replace(/^#highlight\s*/i, '');
-  const segments: string[] = [];
-  QUOTED_SEGMENT.lastIndex = 0;
-  let m: RegExpExecArray | null;
-  while ((m = QUOTED_SEGMENT.exec(body)) !== null) {
-    segments.push(m[1]!);
-  }
-  return segments;
+  const root = parseValueBlock(state, lines[0]!.indent);
+  const rest = state.lines[state.pos];
+  if (rest) throw new Error(`unexpected line: ${rest.content}`);
+  return root;
 }
 
 function preprocess(lines: string[]): PreLine[] {
@@ -182,9 +74,9 @@ function leadingSpaces(line: string): number {
   return n;
 }
 
-function parseValueBlock(state: State, minIndent: number): unknown {
+function parseValueBlock(state: State, minIndent: number): DataNode {
   const line = state.lines[state.pos];
-  if (!line || line.indent < minIndent) return null;
+  if (!line || line.indent < minIndent) return nothing();
   if (isSequenceStart(line.content)) {
     return parseSequenceBlock(state, line.indent);
   }
@@ -195,120 +87,82 @@ function isSequenceStart(content: string): boolean {
   return content === '-' || content.startsWith('- ');
 }
 
-function parseMappingBlock(state: State, indent: number): unknown {
-  const result: Record<string, unknown> = {};
-  let mergeSources: Record<string, unknown>[] = [];
+function parseMappingBlock(state: State, indent: number): DataNode {
+  const own: Entry[] = [];
   while (state.pos < state.lines.length) {
     const line = state.lines[state.pos]!;
-    if (line.indent !== indent) break;
-    if (isSequenceStart(line.content)) break;
-    const entry = parseMapEntry(state, line, indent);
-    if (entry.key === '<<') {
-      const v = entry.value;
-      if (Array.isArray(v)) {
-        for (const item of v) {
-          if (isPlainObject(item)) mergeSources.push(item as Record<string, unknown>);
-        }
-      } else if (isPlainObject(v)) {
-        mergeSources.push(v as Record<string, unknown>);
-      }
-    } else {
-      result[entry.key] = entry.value;
-    }
+    if (line.indent !== indent || isSequenceStart(line.content)) break;
+    own.push(parseMapEntry(state, line, indent));
   }
-  if (mergeSources.length > 0) {
-    const merged: Record<string, unknown> = {};
-    for (const src of mergeSources) {
-      for (const [k, v] of Object.entries(src)) {
-        if (!(k in merged)) merged[k] = v;
-      }
-    }
-    for (const [k, v] of Object.entries(result)) merged[k] = v;
-    return merged;
-  }
-  return result;
+  return merged(own);
+}
+
+/** `<<: *a` brings in the entries of `a` that are not given; they come first. */
+function merged(own: Entry[]): DataNode {
+  const sources = own.filter((e) => e.key === '<<')
+    .flatMap(({ value }) => (value.kind === 'array' ? value.items : [value]))
+    .flatMap((v) => (v.kind === 'object' ? v.entries : []));
+  const entries = own.filter((e) => e.key !== '<<');
+  if (sources.length === 0) return { kind: 'object', entries };
+  const all = new Map<string, DataNode>();
+  for (const e of sources) if (!all.has(e.key)) all.set(e.key, e.value);
+  for (const e of entries) all.set(e.key, e.value);
+  return { kind: 'object', entries: [...all].map(([key, value]) => ({ key, value })) };
 }
 
 function parseMapEntry(
   state: State,
   line: PreLine,
   indent: number,
-): { key: string; value: unknown } {
+): Entry {
   const colonIdx = findMapColon(line.content);
   if (colonIdx === -1) {
     throw new Error(`expected 'key: value' at line starting with: ${line.content}`);
   }
   const keyRaw = line.content.slice(0, colonIdx).trim();
   const rest = line.content.slice(colonIdx + 1).trim();
-  const key = unquoteKey(keyRaw);
+  const key = unquoteScalar(keyRaw);
   state.pos++;
 
   if (rest === '') {
     if (state.pos < state.lines.length) {
       const next = state.lines[state.pos]!;
-      if (next.indent > indent) {
-        const value = parseValueBlock(state, next.indent);
-        return { key, value };
+      // A list may stand below its key without being indented.
+      if (next.indent > indent || (next.indent === indent && isSequenceStart(next.content))) {
+        return { key, value: parseValueBlock(state, next.indent) };
       }
     }
-    return { key, value: null };
+    return { key, value: nothing() };
   }
 
   const value = parseInlineValue(state, rest, indent);
   return { key, value };
 }
 
-function parseSequenceBlock(state: State, indent: number): unknown {
-  const arr: unknown[] = [];
+function parseSequenceBlock(state: State, indent: number): DataNode {
+  const items: DataNode[] = [];
   while (state.pos < state.lines.length) {
     const line = state.lines[state.pos]!;
-    if (line.indent !== indent) break;
-    if (!isSequenceStart(line.content)) break;
-    const after = line.content === '-' ? '' : line.content.slice(2).trim();
-    state.pos++;
-
-    if (after === '') {
-      const value = parseValueBlock(state, indent + 1);
-      arr.push(value);
-      continue;
+    if (line.indent !== indent || !isSequenceStart(line.content)) break;
+    const after = line.content.slice(1);
+    const text = after.trimStart();
+    if (text === '') {
+      state.pos++;
+      items.push(parseValueBlock(state, indent + 1));
+    } else if (isSequenceStart(text) || (!/^[[{|>]/.test(text) && findMapColon(text) !== -1)) {
+      // `- a: 1` and `- - 1` start a block at the place of their text.
+      const at = indent + 1 + after.length - text.length;
+      state.lines[state.pos] = { text, indent: at, content: text };
+      items.push(parseValueBlock(state, at));
+    } else {
+      state.pos++;
+      items.push(parseInlineValue(state, text, indent));
     }
-
-    const colonIdx = findMapColon(after);
-    if (colonIdx !== -1) {
-      const k = unquoteKey(after.slice(0, colonIdx).trim());
-      const v = after.slice(colonIdx + 1).trim();
-      const mapItem: Record<string, unknown> = {};
-      const itemIndent = indent + 2;
-      if (v === '') {
-        const nv = readDeeperBlock(state, itemIndent);
-        mapItem[k] = nv;
-      } else {
-        mapItem[k] = parseInlineValue(state, v, itemIndent);
-      }
-      while (state.pos < state.lines.length) {
-        const nl = state.lines[state.pos]!;
-        if (nl.indent !== itemIndent) break;
-        if (isSequenceStart(nl.content)) break;
-        const entry = parseMapEntry(state, nl, itemIndent);
-        if (entry.key !== '<<') mapItem[entry.key] = entry.value;
-      }
-      arr.push(mapItem);
-      continue;
-    }
-
-    arr.push(parseInlineValue(state, after, indent));
   }
-  return arr;
+  return { kind: 'array', items };
 }
 
-function readDeeperBlock(state: State, parentIndent: number): unknown {
-  if (state.pos >= state.lines.length) return null;
-  const next = state.lines[state.pos]!;
-  if (next.indent <= parentIndent) return null;
-  return parseValueBlock(state, next.indent);
-}
-
-function parseInlineValue(state: State, text: string, currentIndent: number): unknown {
+function parseInlineValue(state: State, text: string, currentIndent: number): DataNode {
   let t = text.trim();
   let anchorName: string | undefined;
 
@@ -320,29 +174,27 @@ function parseInlineValue(state: State, text: string, currentIndent: number): un
     }
   }
 
-  let value: unknown;
+  let value: DataNode;
   if (t === '') {
     if (state.pos < state.lines.length) {
       const next = state.lines[state.pos]!;
       if (next.indent > currentIndent) {
         value = parseValueBlock(state, next.indent);
       } else {
-        value = null;
+        value = nothing();
       }
     } else {
-      value = null;
+      value = nothing();
     }
   } else if (t.startsWith('*')) {
     const name = t.slice(1).trim();
-    value = state.anchors.has(name)
-      ? state.anchors.get(name)
-      : `*${name}`;
+    value = state.anchors.get(name) ?? scalar(`*${name}`);
   } else if (t.startsWith('[')) {
-    value = parseFlow(t).value;
+    value = parseFlow(t);
   } else if (t.startsWith('{')) {
-    value = parseFlow(t).value;
+    value = parseFlow(t);
   } else if (t.startsWith('|') || t.startsWith('>')) {
-    value = readBlockScalar(state, currentIndent, t[0] as '|' | '>');
+    value = scalar(readBlockScalar(state, currentIndent, t[0] as '|' | '>'));
   } else {
     value = parseScalar(t);
   }
@@ -383,10 +235,6 @@ function findMapColon(s: string): number {
   return -1;
 }
 
-function unquoteKey(raw: string): string {
-  return unquoteScalar(raw);
-}
-
 function unquoteScalar(raw: string): string {
   if (raw.length >= 2) {
     if (raw.startsWith('"') && raw.endsWith('"')) {
@@ -404,23 +252,16 @@ function unquoteScalar(raw: string): string {
   return raw;
 }
 
-function parseScalar(text: string): unknown {
+function parseScalar(text: string): DataNode {
   const t = text.trim();
-  if (t.startsWith('"') || t.startsWith("'")) return unquoteScalar(t);
-  if (t === '' || t === '~' || /^(null|Null|NULL)$/.test(t)) return null;
-  if (/^(true|True|TRUE)$/.test(t)) return true;
-  if (/^(false|False|FALSE)$/.test(t)) return false;
-  if (/^-?\d+$/.test(t)) return Number(t);
-  if (/^-?\d*\.\d+(?:[eE][+-]?\d+)?$/.test(t)) return Number(t);
-  if (/^-?\d+\.\d*(?:[eE][+-]?\d+)?$/.test(t)) return Number(t);
-  if (/^-?\d+[eE][+-]?\d+$/.test(t)) return Number(t);
-  return t;
+  if (/^["']/.test(t)) return scalar(unquoteScalar(t));
+  if (/^(?:~|null|Null|NULL|)$/.test(t)) return scalar(t, 'null');
+  if (/^(?:true|True|TRUE|false|False|FALSE)$/.test(t)) return scalar(t, 'boolean');
+  return scalar(t, /^-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(t) ? 'number' : 'string');
 }
 
-function parseFlow(text: string): { value: unknown; rest: string } {
-  const tokens = tokenizeFlow(text);
-  const { value, idx } = parseFlowNode(tokens, 0);
-  return { value, rest: tokens.slice(idx).join('') };
+function parseFlow(text: string): DataNode {
+  return parseFlowNode(tokenizeFlow(text), 0).value;
 }
 
 type FlowTok =
@@ -461,9 +302,9 @@ function tokenizeFlow(s: string): FlowTok[] {
       continue;
     }
     let j = i;
-    while (j < s.length && !/[\[\]{},:\s]/.test(s[j]!)) j++;
+    while (j < s.length && !/[\[\]{},]/.test(s[j]!) && !(s[j] === ':' && /[\s,\]}]/.test(s[j + 1] ?? ' '))) j++;
     if (j > i) {
-      out.push({ kind: 'scalar', text: s.slice(i, j) });
+      out.push({ kind: 'scalar', text: s.slice(i, j).trim() });
       i = j;
       continue;
     }
@@ -472,23 +313,23 @@ function tokenizeFlow(s: string): FlowTok[] {
   return out;
 }
 
-function parseFlowNode(tokens: FlowTok[], idx: number): { value: unknown; idx: number } {
+function parseFlowNode(tokens: FlowTok[], idx: number): { value: DataNode; idx: number } {
   const t = tokens[idx];
-  if (!t) return { value: null, idx };
+  if (!t) return { value: nothing(), idx };
   if (t.kind === '[') {
-    const arr: unknown[] = [];
+    const items: DataNode[] = [];
     idx++;
     while (idx < tokens.length && tokens[idx]!.kind !== ']') {
       const sub = parseFlowNode(tokens, idx);
-      arr.push(sub.value);
+      items.push(sub.value);
       idx = sub.idx;
       if (tokens[idx]?.kind === ',') idx++;
     }
     if (tokens[idx]?.kind === ']') idx++;
-    return { value: arr, idx };
+    return { value: { kind: 'array', items }, idx };
   }
   if (t.kind === '{') {
-    const obj: Record<string, unknown> = {};
+    const entries: Entry[] = [];
     idx++;
     while (idx < tokens.length && tokens[idx]!.kind !== '}') {
       const keyTok = tokens[idx];
@@ -497,19 +338,15 @@ function parseFlowNode(tokens: FlowTok[], idx: number): { value: unknown; idx: n
       idx++;
       if (tokens[idx]?.kind === ':') idx++;
       const sub = parseFlowNode(tokens, idx);
-      obj[key] = sub.value;
+      entries.push({ key, value: sub.value });
       idx = sub.idx;
       if (tokens[idx]?.kind === ',') idx++;
     }
     if (tokens[idx]?.kind === '}') idx++;
-    return { value: obj, idx };
+    return { value: merged(entries), idx };
   }
   if (t.kind === 'scalar') {
     return { value: parseScalar(t.text), idx: idx + 1 };
   }
-  return { value: null, idx: idx + 1 };
-}
-
-function isPlainObject(v: unknown): v is Record<string, unknown> {
-  return v !== null && typeof v === 'object' && !Array.isArray(v);
+  return { value: nothing(), idx: idx + 1 };
 }

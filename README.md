@@ -4,9 +4,9 @@ A native JavaScript / TypeScript implementation of [PlantUML](https://plantuml.c
 diagram rendering for the browser. No Java, no WASM, no server round-trip — parse
 PlantUML text and render to SVG directly.
 
-- **14 diagram types** supported (Sequence, Class, Activity, Use case, State,
-  Component, Deployment, Object, Mindmap, WBS, Gantt, JSON, EBNF, Regex).
-- **Zero runtime dependencies**. About 146 KB gzipped.
+- **15 diagram types** supported (Sequence, Class, Activity, Use case, State,
+  Component, Deployment, Object, Mindmap, WBS, Gantt, JSON, YAML, EBNF, Regex).
+- **Zero runtime dependencies**. About 180 KB gzipped.
 - **MIT licensed**. Independent re-implementation — does not embed or derive
   from the upstream PlantUML project (GPL-3.0-licensed).
 - Works in any DOM-capable environment (browser, jsdom).
@@ -122,7 +122,8 @@ source → lexer → parser → AST → layout → scene → renderer
 | WBS              | `@startwbs`      | both sides, multi-line nodes, links, `<style>`                     |
 | Salt             | `@startsalt`     | wireframes, also as `{{salt … }}` in labels                        |
 | Gantt            | `@startgantt`    | calendars, scales, resources, notes, `<style>`, languages          |
-| JSON             | `@startjson`     | graph-of-tables with `#highlight` path                             |
+| JSON             | `@startjson`     | nested tables, `#highlight` with classes, markup, `<style>`        |
+| YAML             | `@startyaml`     | as JSON; also anchors, merges, flow and block values               |
 | EBNF             | `@startebnf`     | railroad diagram                                                   |
 | Regex            | `@startregex`    | railroad diagram                                                   |
 
@@ -146,11 +147,9 @@ extension or edge case.
 The following are recognized but not yet implemented:
 
 - some `skinparam` settings — consumed silently
-- inline markup and icons in JSON and YAML texts
 - `!theme … from …` and themes of your own
 - sprite libraries bundled with PlantUML (`jar:archimate/…`, `listsprites`)
 - Ditaa, Chronology, Math, DOT diagrams (placeholder)
-- YAML diagram (placeholder; JSON is functional)
 - C4 model extension keywords
 
 Layout caveats: text width comes from a built-in Helvetica-like width table, so

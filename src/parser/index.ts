@@ -147,11 +147,11 @@ function parseDiagram(source: string, sprites: Record<string, Sprite>, themed: s
   }
 
   if (detection.kind === 'json') {
-    return parseJson(source);
+    return parseJson(plain, styling);
   }
 
   if (detection.kind === 'yaml') {
-    return parseYaml(source);
+    return parseYaml(plain, styling);
   }
 
   if (detection.kind === 'ebnf') {

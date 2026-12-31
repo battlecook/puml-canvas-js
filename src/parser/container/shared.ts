@@ -4,12 +4,12 @@ import type {
   ContainerNode,
   ContainerNodeKind,
   ContainerRelationship,
-  MapEntry,
 } from '../../ast/container.js';
 import type { LabelBlock } from '../../ast/usecase.js';
 import { parseRelationship } from '../class/relationships.js';
 import { readSkin, resolveSkin, type Skin } from '../common/skin.js';
 import { parseNoteAt, stripNonContent } from '../common/source.js';
+import { jsonTextRows } from '../common/json-rows.js';
 
 export const WRAPPER = /^@(start|end)\w+/i;
 export const LINE_COMMENT = /^\s*'/;
@@ -267,30 +267,6 @@ function extractBodies(source: string): { lines: string[]; bodies: string[][] } 
   return { lines, bodies };
 }
 
-/** Flatten JSON into table rows; nesting shows as indentation. */
-function jsonEntries(body: string[]): MapEntry[] {
-  let value: unknown;
-  try {
-    value = JSON.parse(`{${body.join('\n')}}`);
-  } catch {
-    return body.map((line) => ({ key: line, value: '' }));
-  }
-  const rows: MapEntry[] = [];
-  const walk = (v: object, depth: number): void => {
-    for (const [key, val] of Object.entries(v) as Array<[string, unknown]>) {
-      const label = '\u00a0\u00a0'.repeat(depth) + key;
-      if (Array.isArray(val) && val.every((x) => x === null || typeof x !== 'object')) {
-        rows.push({ key: label, value: val.map(String).join('\n') });
-      } else if (val !== null && typeof val === 'object') {
-        rows.push({ key: label, value: '' });
-        walk(val, depth + 1);
-      } else rows.push({ key: label, value: String(val) });
-    }
-  };
-  walk(value as object, 0);
-  return rows;
-}
-
 const MAP_LINK = /^(.+?)\s+(\*-+>)\s*(\S+)\s*$/;
 
 /** `styling` is where skinparams are read from, when `source` had them removed. */
@@ -397,7 +373,7 @@ export function runContainerParser(source: string, opts: ContainerParserOptions,
 
   const fillBody = (node: ContainerNode, body: string[]): void => {
     const rows = body.filter((l) => l && !LINE_COMMENT.test(l));
-    if (node.nodeKind === 'json') node.mapEntries = jsonEntries(rows);
+    if (node.nodeKind === 'json') node.mapEntries = jsonTextRows(['{', ...rows, '}'].join('\n'));
     else if (node.nodeKind === 'map') {
       node.mapEntries = [];
       for (const row of rows) {

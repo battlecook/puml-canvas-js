@@ -45,6 +45,9 @@ function apply(style: BlockStyle, name: string, value: string): void {
   }
 }
 
+/** Before the name of another declaration. */
+const SEVERAL = /\s+(?=(?:(?:background|line|font)color|line(?:thickness|style)|font(?:size|name|style)|horizontalalignment|padding|margin|roundcorner|maximumwidth)\s+\S)/i;
+
 /** Every declaration with the selectors around it, outermost first. */
 function* declarations(source: string): Generator<{ path: string[]; name: string; value: string }> {
   for (const block of source.matchAll(/<style>([\s\S]*?)<\/style>/gi)) {
@@ -57,7 +60,13 @@ function* declarations(source: string): Generator<{ path: string[]; name: string
       else if (text === '}') path.pop();
       else {
         const m = /^(\w+)\s*(?::|\s)\s*(\S.*)$/.exec(text);
-        if (m) yield { path: [...path], name: m[1]!, value: m[2]! };
+        if (!m) continue;
+        // Several declarations may share a line: `FontColor red FontStyle bold`.
+        const parts = `${m[1]!} ${m[2]!}`.split(SEVERAL);
+        for (const part of parts) {
+          const cut = part.search(/\s/);
+          if (cut > 0) yield { path: [...path], name: part.slice(0, cut), value: part.slice(cut).trim() };
+        }
       }
     }
   }

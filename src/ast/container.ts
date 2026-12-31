@@ -43,6 +43,8 @@ export type ContainerLineStyle = 'solid' | 'dashed' | 'dotted' | 'bold';
 export interface MapEntry {
   key: string;
   value: string;
+  /** The object or list a key of a `json` element has as its value. */
+  nested?: import('./data.js').DataNode;
 }
 
 export interface ContainerNode {

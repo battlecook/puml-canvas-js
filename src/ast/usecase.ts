@@ -153,7 +153,9 @@ export interface UCContainer {
 export interface UCJsonNode {
   id: string;
   data: unknown;
-  /** Set when `JSON.parse` failed; layout renders an error scene instead. */
+  /** The value as it was written. */
+  root?: import('./data.js').DataNode;
+  /** Set when the text is not JSON; it is shown in place of the value. */
   parseError?: string;
 }
 

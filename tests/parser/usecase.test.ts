@@ -877,9 +877,9 @@ describe('use case parser', () => {
     ]);
 
     // The `json JSON { ... }` block is captured separately and the body is
-    // parsed via `JSON.parse` (shared with the standalone JSON diagram path).
+    // read like a JSON diagram (shared with the standalone JSON diagram path).
     expect(a.jsonNodes).toHaveLength(1);
-    expect(a.jsonNodes![0]).toEqual({
+    expect(a.jsonNodes![0]).toMatchObject({
       id: 'JSON',
       data: { fruit: 'Apple', size: 'Large', color: ['Red', 'Green'] },
     });

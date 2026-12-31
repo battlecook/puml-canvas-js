@@ -17,6 +17,8 @@ export interface BlockLook {
   /** Lines are broken at words so that they stay within this width. */
   maxWidth?: number;
   ruleColor?: string;
+  /** Inline markup only: no lists, tables, headings and rules. */
+  linesOnly?: boolean;
 }
 
 export interface CreoleBlock {
@@ -113,6 +115,10 @@ export function creoleBlock(text: string, look: BlockLook): CreoleBlock {
   let code = false;
   for (let i = 0; i < source.length; i++) {
     const line = source[i]!;
+    if (look.linesOnly) {
+      rows.push(...lines(dress(parseLabelMarkup(line))));
+      continue;
+    }
     if (/^\s*<\/?code>\s*$/i.test(line)) {
       code = !/\//.test(line);
       continue;

@@ -61,7 +61,7 @@ function toContainerAst(ast: UseCaseAst): ContainerAst {
   for (const j of ast.jsonNodes ?? []) {
     roots.push({
       id: j.id, name: j.id, nodeKind: 'json', attributes: [], children: [],
-      mapEntries: j.parseError ? [{ key: 'error', value: j.parseError }] : jsonRows(j.data),
+      mapEntries: j.root ? jsonRows(j.root) : [{ key: 'error', value: j.parseError ?? '' }],
     });
   }
 

@@ -7,6 +7,7 @@ import type {
   UCRelationship,
   UseCaseAst,
 } from '../../ast/usecase.js';
+import { plainValue, readJson } from '../common/data.js';
 import { parseRelationship } from '../class/relationships.js';
 import { extractPage } from '../common/page.js';
 import { extractSkinparams } from '../skinparams.js';
@@ -537,10 +538,7 @@ export function parseUseCase(source: string): UseCaseAst {
 
     // Embedded `json <Name> { ... }` block (enabled by `allowmixing`).
     // Consume lines until the matching `}` (with brace balance so nested
-    // objects don't confuse the terminator), then run the body through
-    // `JSON.parse` and stash it under `ast.jsonNodes`. We intentionally
-    // share `JSON.parse` with the standalone JSON parser rather than
-    // re-implement an embedded-object grammar.
+    // objects don't confuse the terminator) and keep the value in `ast.jsonNodes`.
     if ((m = JSON_BLOCK_OPEN.exec(text))) {
       const id = m[1]!.trim();
       // The opening `{` is on the header line; start the body buffer fresh
@@ -579,7 +577,8 @@ export function parseUseCase(source: string): UseCaseAst {
       const body = `{${bodyLines.join('\n')}}`.trim();
       const node: UCJsonNode = { id, data: null };
       try {
-        node.data = JSON.parse(body);
+        node.root = readJson(body);
+        node.data = plainValue(node.root);
       } catch (e) {
         node.parseError = e instanceof Error ? e.message : String(e);
       }

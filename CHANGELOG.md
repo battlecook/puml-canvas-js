@@ -67,6 +67,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   order. Adds weekly to yearly scales with zoom, `print between`, open and
   paused days, work shared between resources and their load, progress, deleted
   tasks, link styles, separators, markers, notes, `<style>` and `language`.
+- **JSON and YAML: rewritten parsers and layout** in the current PlantUML look.
+  Lists have no indices, arrows are curves that run straight where they can,
+  and texts take inline markup, icons and `\n`. Keys keep their order, repeated
+  keys and numbers stay as written. Adds highlight classes in YAML, `*` and `**`
+  in highlight paths, `<style>` for nodes, headers, separators, arrows and
+  highlights, and title, header, footer, caption and legend.
+- Objects and lists inside a `json` element of other diagrams are nested tables.
+- Several declarations on one line of a `<style>` block.
 - Tables, lists and rules in legends.
 - `{{salt … }}` and other diagrams inside labels.
 - `scale` and `skinparam dpi`.
@@ -100,6 +108,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `JsonAst` and `YamlAst` have the same fields: `root` is the value as written,
+  `data` the plain one, `styles` a list of rules, `page` the texts around it.
+  Text that is not JSON or YAML leaves `root` out.
 - `GanttAst` is new: tasks have `starts` and `ends` lists in place of
   `startAfter`, `startDate` and the like.
 - `SaltAst` has a `grid` in place of `rows`; `MindmapAst` has `roots` beside
@@ -123,6 +134,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Labels of close messages in timing diagrams no longer cover each other.
+- Control characters in JSON texts no longer make the SVG invalid.
 - `;` inside a quoted EBNF terminal is no longer dropped.
 - A diagram with nothing but a `json` element is no longer empty.
 - ArchiMate relations with a direction (`Rel_Composition_Down`) are drawn.

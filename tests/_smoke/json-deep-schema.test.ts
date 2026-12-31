@@ -69,7 +69,7 @@ describe('json deep schema (user repro)', () => {
     const scene = compile(DEEP);
     expect(scene.width).toBeGreaterThan(300);
     expect(scene.height).toBeGreaterThan(200);
-    const rects = scene.children.filter((s) => s.type === 'rect').length;
-    expect(rects).toBeGreaterThan(15);
+    // One dot per nested object or list.
+    expect(scene.children.filter((s) => s.type === 'circle').length).toBe(10);
   });
 });

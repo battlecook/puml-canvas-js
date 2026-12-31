@@ -1,32 +1,20 @@
 import type { MapEntry } from '../../ast/container.js';
+import type { DataNode } from '../../ast/data.js';
+import { readJson } from './data.js';
 
-const isBranch = (v: unknown): v is object => v !== null && typeof v === 'object';
-
-/** Key/value rows of a `json` element: nested keys are indented, plain lists take one row. */
-export function jsonRows(data: unknown): MapEntry[] {
-  const rows: MapEntry[] = [];
-  const walk = (v: object, depth: number): void => {
-    const pad = '\u00a0\u00a0'.repeat(depth);
-    for (const [k, val] of Object.entries(v)) {
-      const key = pad + (Array.isArray(v) ? '' : k);
-      if (Array.isArray(val) && !val.some(isBranch)) rows.push({ key, value: val.map(String).join('\n') });
-      else if (isBranch(val)) {
-        rows.push({ key, value: '' });
-        walk(val, depth + 1);
-      } else rows.push({ key, value: String(val) });
-    }
-  };
-  if (isBranch(data)) walk(data, 0);
-  return rows;
+/** Key/value rows of a `json` element; what is nested goes with its row. */
+export function jsonRows(root: DataNode): MapEntry[] {
+  if (root.kind === 'scalar') return [{ key: root.text, value: '' }];
+  const rows = root.kind === 'object' ? root.entries : root.items.map((value) => ({ key: '', value }));
+  return rows.map(({ key, value }) =>
+    (value.kind === 'scalar' ? { key, value: value.text } : { key, value: '', nested: value }));
 }
 
 /** Rows of a JSON body; falls back to its raw lines when it does not parse. */
 export function jsonTextRows(source: string): MapEntry[] {
-  let data: unknown;
   try {
-    data = JSON.parse(source);
+    return jsonRows(readJson(source));
   } catch {
     return source.split('\n').slice(1, -1).map((l) => l.trim()).filter(Boolean).map((l) => ({ key: l, value: '' }));
   }
-  return jsonRows(data);
 }
