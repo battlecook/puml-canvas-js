@@ -155,10 +155,51 @@ describe('tree parser — mindmap inline color', () => {
     expect(a.root?.text).toBe('Colors');
     // CSS color names are passed through; hex literals get a `#` prefix
     // re-attached so they survive into SVG fill attributes.
-    expect(a.root?.color).toBe('Orange');
+    expect(a.root?.color).toBe('orange');
     const colors = a.root!.children.map((c) => c.color);
     expect(colors).toEqual(['lightgreen', '#FFBBCC', 'lightblue']);
     const texts = a.root!.children.map((c) => c.text);
     expect(texts).toEqual(['Green', 'Rose', 'Blue']);
+  });
+});
+
+describe('tree parser — nodes', () => {
+  const map = (...lines: string[]) => parseMindmap(['@startmindmap', ...lines, '@endmindmap'].join('\n'));
+  const wbs = (...lines: string[]) => parseWbs(['@startwbs', ...lines, '@endwbs'].join('\n'));
+
+  it('reads texts over several lines up to `;`', () => {
+    const a = map('* R', "**:one", "' not a comment; or is it", '* item', 'last; <<red>>', '** next', '**:single;');
+    expect(a.root!.children).toEqual([
+      { text: "one\n' not a comment; or is it\n* item\nlast", children: [], classes: ['red'] },
+      { text: 'next', children: [] },
+      { text: 'single', children: [] },
+    ]);
+  });
+
+  it('takes levels from indentation when the marker is single', () => {
+    const a = map('* a', '\t* b', '\t* c', '\t\t* d');
+    expect(a.root).toMatchObject({ text: 'a', children: [{ text: 'b' }, { text: 'c', children: [{ text: 'd' }] }] });
+  });
+
+  it('keeps several mind maps apart', () => {
+    expect(map('* a', '** b', '* c').roots.map((r) => r.text)).toEqual(['a', 'c']);
+  });
+
+  it('reads sides from markers, words and directions', () => {
+    const sides = (...lines: string[]) => map(...lines).root!.children.map((c) => c.side);
+    expect(sides('+ r', '++ a', '-- b')).toEqual(['right', 'left']);
+    expect(sides('* r', '** a', 'left side', '** b', 'right side', '** left side')).toEqual([undefined, 'left', undefined]);
+    expect(sides('right to left direction', '* r', '** a')).toEqual(['left']);
+    expect(map('top to bottom direction', '* r').vertical).toBe(true);
+    expect(wbs('* r', '** a', '***< b', '***> c', '++- d').root!.children[0]!.children.map((c) => c.side)).toEqual(['left', 'right', 'left']);
+  });
+
+  it('reads flags, names and links of a WBS', () => {
+    const a = wbs('* r', '**(b)[#pink] A topic', '** "Other" as t2', '**_', 'b -> t2 #blue', 't2 <.. b <<foo>>');
+    expect(a.root!.children).toMatchObject([{ text: 'A topic', id: 'b', color: 'pink' }, { text: 'Other', id: 't2' }, { text: '', boxless: true }]);
+    expect(a.links).toEqual([
+      { from: 'b', to: 't2', color: 'blue' },
+      { from: 'b', to: 't2', classes: ['foo'], dashed: true },
+    ]);
   });
 });

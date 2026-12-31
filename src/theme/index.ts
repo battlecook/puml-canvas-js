@@ -133,8 +133,6 @@ const FILLS: Record<string, string> = {
 };
 /** Fills of the boxes in trees, tables and railroad diagrams. */
 const BOXES: Record<string, RegExp> = {
-  mindmap: /^#(?:fff3b0|cfe2ff|d6ecdb|e4d4f4|fbd9d4|ffe6cc|fff)$/i,
-  wbs: /^#(?:cfe2ff|d6ecdb|e4d4f4|fbd9d4|fbecc3|fff)$/i,
   json: /^#(?:fff|ffffff|f6f6f6)$/i,
   yaml: /^#(?:fff|ffffff|f6f6f6)$/i,
   ebnf: /^#(?:fff|fefefe|f0f0f0)$/i,

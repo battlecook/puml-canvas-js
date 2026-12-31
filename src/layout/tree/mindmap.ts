@@ -1,166 +1,117 @@
 import type { MindmapAst, TreeNode } from '../../ast/tree.js';
-import type { Scene, Shape } from '../../scene/types.js';
-import { measureText } from '../sequence/measure.js';
+import type { Scene, Shape, Style } from '../../scene/types.js';
+import { decoratePage } from '../common/page.js';
+import { emptyTree, nodeBox, pageColor, type NodeBox, type NodeLook, type Place } from './node.js';
 
-const PAGE_PAD = 16;
-const TITLE_FONT = 16;
-const TITLE_GAP = 8;
-const BOX_PAD_X = 12;
-const BOX_PAD_Y = 6;
-const BOX_MIN_W = 60;
-const SIBLING_GAP = 10;
-const LEVEL_GAP = 26;
-const FONT_FAMILY = 'sans-serif';
-const FONT_SIZE = 12;
-const FONT_ROOT = 14;
-const COLOR_LINE = '#222';
-const COLOR_EDGE = '#666';
+const PAGE = 10;
+const MARGIN = 10;
 
-const LEVEL_FILLS = ['#fff3b0', '#cfe2ff', '#d6ecdb', '#fbd9d4', '#e4d4f4', '#ffe6cc'];
+/**
+ * Trees are laid out along `u`, away from the root, and `v`, across. For a map
+ * from top to bottom `u` is `y`; the left half has `u` pointing left.
+ */
+interface Rect { u0: number; u1: number; v0: number; v1: number }
 
-interface MmLayout {
-  width: number;
-  height: number;
-  centerY: number;
-  draw(x: number, y: number): Shape[];
+interface Branch {
+  box: NodeBox;
+  /** Extent of the node along and across. */
+  size: { u: number; v: number };
+  margin: { u: number; v: number };
+  /** Everything to keep clear of, relative to the start and middle of the node. */
+  rects: Rect[];
+  children: Array<{ branch: Branch; u: number; v: number }>;
 }
 
-export function layoutMindmap(ast: MindmapAst): Scene {
-  if (!ast.root) return emptyScene();
+/** Distance between a node and its children, without their margins. */
+const gapOf = (vertical: boolean): { gap: number; lead: number } =>
+  (vertical ? { gap: 25, lead: 3 } : { gap: 30, lead: 10 });
 
-  const tree = layoutNode(ast.root, 0);
-  const titleHeight = ast.title ? TITLE_FONT + TITLE_GAP : 0;
-  const totalW = tree.width + PAGE_PAD * 2;
-  const totalH = tree.height + PAGE_PAD * 2 + titleHeight;
-
-  const children: Shape[] = [];
-  if (ast.title) {
-    children.push({
-      type: 'text',
-      x: totalW / 2,
-      y: PAGE_PAD + TITLE_FONT,
-      text: ast.title,
-      anchor: 'middle',
-      baseline: 'alphabetic',
-      font: { family: FONT_FAMILY, size: TITLE_FONT, weight: 'bold', color: '#000' },
-    });
-  }
-  children.push(...tree.draw(PAGE_PAD, PAGE_PAD + titleHeight));
-
-  return { width: totalW, height: totalH, background: '#fff', children };
-}
-
-function layoutNode(node: TreeNode, depth: number): MmLayout {
-  const fontSize = depth === 0 ? FONT_ROOT : FONT_SIZE;
-  const m = measureText(node.text, fontSize);
-  const boxW = Math.max(BOX_MIN_W, m.width + BOX_PAD_X * 2);
-  const boxH = m.height + BOX_PAD_Y * 2;
-
-  if (node.children.length === 0) {
-    return {
-      width: boxW,
-      height: boxH,
-      centerY: boxH / 2,
-      draw(x, y) {
-        return drawBox(node.text, x, y, boxW, boxH, depth, node.color);
-      },
-    };
-  }
-
-  const childLayouts = node.children.map((c) => layoutNode(c, depth + 1));
-  let childrenH = 0;
-  for (let i = 0; i < childLayouts.length; i++) {
-    childrenH += childLayouts[i]!.height;
-    if (i < childLayouts.length - 1) childrenH += SIBLING_GAP;
-  }
-  const childrenMaxW = Math.max(...childLayouts.map((c) => c.width));
-
-  const width = boxW + LEVEL_GAP + childrenMaxW;
-  const height = Math.max(boxH, childrenH);
-  const centerY = height / 2;
-
-  return {
-    width,
-    height,
-    centerY,
-    draw(x, y) {
-      const shapes: Shape[] = [];
-      const boxY = y + centerY - boxH / 2;
-      shapes.push(...drawBox(node.text, x, boxY, boxW, boxH, depth, node.color));
-
-      const childX = x + boxW + LEVEL_GAP;
-      const childrenStartY = y + (height - childrenH) / 2;
-      const parentRightX = x + boxW;
-      const parentCy = boxY + boxH / 2;
-      const elbowX = (parentRightX + childX) / 2;
-
-      let cursorY = childrenStartY;
-      for (const c of childLayouts) {
-        const childCy = cursorY + c.centerY;
-        shapes.push({
-          type: 'polyline',
-          points: [
-            [parentRightX, parentCy],
-            [elbowX, parentCy],
-            [elbowX, childCy],
-            [childX, childCy],
-          ],
-          style: { stroke: COLOR_EDGE, strokeWidth: 1, fill: 'none' },
-        });
-        shapes.push(...c.draw(childX, cursorY));
-        cursorY += c.height + SIBLING_GAP;
-      }
-      return shapes;
-    },
+function branch(node: TreeNode, look: NodeLook, place: Place, vertical: boolean): Branch {
+  const box = nodeBox(node, look, place);
+  const margin = box.style.margin ?? MARGIN;
+  const size = vertical ? { u: box.h, v: box.w } : { u: box.w, v: box.h };
+  const own: Branch = {
+    box, size, children: [], rects: [],
+    // Plain texts stand close together.
+    margin: { u: vertical ? 0 : margin, v: node.boxless && !vertical ? 0 : margin },
   };
+  arrange(own, node.children.map((c) => branch(c, look, box.below, vertical)), vertical);
+  return own;
 }
 
-function drawBox(
-  text: string,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  depth: number,
-  color?: string,
-): Shape[] {
-  // Inline `*[#Color] node` override beats the depth-based palette. Pass-through
-  // — accepts any CSS color or hex from the source.
-  const fill = color ?? LEVEL_FILLS[depth % LEVEL_FILLS.length]!;
-  const fontSize = depth === 0 ? FONT_ROOT : FONT_SIZE;
-  const weight = depth === 0 ? 'bold' : 'normal';
-  return [
-    {
-      type: 'rect',
-      x, y, w, h,
-      rx: h / 2, ry: h / 2,
-      style: { fill, stroke: COLOR_LINE, strokeWidth: 1 },
-    },
-    {
-      type: 'text',
-      x: x + w / 2,
-      y: y + h / 2,
-      text,
-      anchor: 'middle',
-      baseline: 'middle',
-      font: { family: FONT_FAMILY, size: fontSize, weight, color: '#000' },
-    },
+/** Stack children as close as their branches allow and centre them on the node. */
+function arrange(parent: Branch, branches: Branch[], vertical: boolean): void {
+  const { gap, lead } = gapOf(vertical);
+  const taken: Rect[] = [];
+  const put = branches.map((b) => {
+    const u = parent.size.u + parent.margin.u + gap + b.margin.u;
+    const near = b.rects.map((r) => ({ ...r, u0: r.u0 + u, u1: r.u1 + u }));
+    // Never above the one before, even where there is room.
+    let v = taken.length === 0 ? -Math.min(...near.map((r) => r.v0)) : -Infinity;
+    for (const a of near) for (const t of taken) if (a.u0 < t.u1 && t.u0 < a.u1) v = Math.max(v, t.v1 - a.v0);
+    taken.push(...near.map((r) => ({ ...r, v0: r.v0 + v, v1: r.v1 + v })));
+    return { branch: b, u, v };
+  });
+  // A later branch may reach higher than the first.
+  const middle = taken.length === 0 ? 0 : (Math.min(...taken.map((r) => r.v0)) + Math.max(...taken.map((r) => r.v1))) / 2;
+  parent.children = put.map((c) => ({ ...c, v: c.v - middle }));
+  parent.rects = [
+    // The curve that leads here needs room as well.
+    { u0: -(gap + parent.margin.u * 2 - lead), u1: parent.size.u, v0: -parent.size.v / 2 - parent.margin.v, v1: parent.size.v / 2 + parent.margin.v },
+    ...taken.map((r) => ({ ...r, v0: r.v0 - middle, v1: r.v1 - middle })),
   ];
 }
 
-function emptyScene(): Scene {
-  return {
-    width: 220,
-    height: 60,
-    background: '#fff',
-    children: [
-      {
-        type: 'text',
-        x: 110, y: 30,
-        text: '(empty mindmap)',
-        anchor: 'middle', baseline: 'middle',
-        font: { family: FONT_FAMILY, size: 12, color: '#999' },
-      },
-    ],
+function draw(b: Branch, u: number, v: number, sign: 1 | -1, vertical: boolean, skipBox = false): Shape[] {
+  const { lead } = gapOf(vertical);
+  const at = (a: number, c: number): string => {
+    const [x, y] = vertical ? [c, a * sign] : [a * sign, c];
+    return `${Math.round(x * 100) / 100} ${Math.round(y * 100) / 100}`;
   };
+  const corner = (start: number, size: number): number => (sign > 0 ? start : -start - size);
+  const out: Shape[] = skipBox ? []
+    : vertical ? b.box.draw(v - b.box.w / 2, corner(u, b.box.h)) : b.box.draw(corner(u, b.box.w), v - b.box.h / 2);
+  const style: Style = b.box.arrow;
+  for (const c of b.children) {
+    const [s, e, cv] = [u + b.size.u, u + c.u, v + c.v];
+    const bend = vertical ? 10 : 25;
+    out.push({
+      type: 'path', style,
+      d: `M${at(s, v)}L${at(s + lead, v)}C${at(s + bend, v)} ${at(e - bend, cv)} ${at(e - lead, cv)}L${at(e, cv)}`,
+    });
+    out.push(...draw(c.branch, e, cv, sign, vertical));
+  }
+  return out;
+}
+
+export function layoutMindmap(ast: MindmapAst): Scene {
+  if (ast.roots.length === 0) return emptyTree('mindmap');
+  const vertical = ast.vertical === true;
+  const rules = ast.styles ?? [];
+  const look: NodeLook = { kind: 'mindmap', size: 14, round: 25, rules };
+
+  // Each tree has its root at u = 0; the halves share the box.
+  const trees = ast.roots.map((root) => {
+    const half = (side: 'left' | 'right'): Branch => branch(
+      { ...root, children: root.children.filter((c) => (c.side === 'left') === (side === 'left')) }, look, { depth: 0, inherited: [] }, vertical);
+    const [far, near] = [half('right'), half('left')];
+    if (far.children.length === 0 && root.children.length > 0) far.box = near.box;
+    const rects = [...far.rects.slice(1), ...near.rects.slice(1).map((r) => ({ ...r, u0: far.size.u - r.u1, u1: far.size.u - r.u0 }))];
+    const own = { u0: 0, u1: far.size.u, v0: -far.size.v / 2 - far.margin.v, v1: far.size.v / 2 + far.margin.v };
+    return { far, near, rects: [own, ...rects] };
+  });
+  const start = Math.min(...trees.flatMap((t) => t.rects.map((r) => r.u0)));
+  const end = Math.max(...trees.flatMap((t) => t.rects.map((r) => r.u1)));
+
+  const children: Shape[] = [];
+  const u = PAGE - start;
+  let v = PAGE;
+  for (const t of trees) {
+    const [v0, v1] = [Math.min(...t.rects.map((r) => r.v0)), Math.max(...t.rects.map((r) => r.v1))];
+    children.push(...draw(t.near, -(u + t.far.size.u), v - v0, -1, vertical, true), ...draw(t.far, u, v - v0, 1, vertical));
+    v += v1 - v0;
+  }
+  const [along, across] = [u + end + PAGE, v + PAGE];
+  const size = vertical ? { width: across, height: along } : { width: along, height: across };
+  return decoratePage({ ...size, background: pageColor(rules, 'mindmap', ast.background), children }, ast.page);
 }

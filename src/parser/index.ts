@@ -1,6 +1,6 @@
 import { preprocess, type PreprocessOptions } from '../preprocessor/index.js';
 import { tokenize } from '../lexer/index.js';
-import type { DiagramAst } from '../ast/index.js';
+import type { DiagramAst, DiagramExtras } from '../ast/index.js';
 import { detectKind } from './detect.js';
 import { preprocessArchimateSource } from './archimate-preprocess.js';
 import { parseSequence } from './sequence/index.js';
@@ -11,6 +11,7 @@ import { parseComponent } from './container/component.js';
 import { parseDeployment } from './container/deployment.js';
 import { parseObject } from './container/object.js';
 import { parseActivity } from './activity/index.js';
+import { isLegacyActivity, legacyToState } from './activity/legacy.js';
 import { parseMindmap } from './mindmap/index.js';
 import { parseWbs } from './wbs/index.js';
 import { parseGantt } from './gantt/index.js';
@@ -21,6 +22,8 @@ import { parseRegex } from './grammar/regex.js';
 import { parseTiming } from './timing/index.js';
 import { parseNwdiag } from './nwdiag/index.js';
 import { parseSalt } from './salt/index.js';
+import { OPEN_ICONIC } from '../icons/open-iconic.js';
+import { extractEmbedded } from './common/embedded.js';
 import { extractSprites } from './common/sprites.js';
 import { isTheme, themeSkinparams } from '../theme/index.js';
 import type { Sprite } from '../scene/sprite.js';
@@ -31,7 +34,11 @@ export function parse(source: string, options?: PreprocessOptions): DiagramAst {
 
 /** Parse a source whose preprocessor directives were already executed. */
 export function parsePreprocessed(source: string): DiagramAst {
-  const { source: text, sprites } = extractSprites(source);
+  const embedded = extractEmbedded(source);
+  const { source: text, sprites } = extractSprites(embedded.source);
+  for (const [name, diagram] of Object.entries(embedded.diagrams)) {
+    sprites[name] = { w: 0, h: 0, diagram: parsePreprocessed(diagram) };
+  }
   let theme: string | undefined;
   const plain = text.replace(/^[ \t]*!theme[ \t]+(\S+).*$/gim, (_, name: string) => {
     if (isTheme(name)) theme = name.toLowerCase() === '_none_' ? undefined : name.toLowerCase();
@@ -39,8 +46,29 @@ export function parsePreprocessed(source: string): DiagramAst {
   });
   const ast = parseDiagram(plain, sprites, theme ? themeSkinparams(theme) : '');
   if (theme) ast.theme = theme;
+  const scale = readScale(plain);
+  // `scale` means something else in a timing diagram.
+  if (scale && !(ast.kind === 'timing' && ast.scale)) (ast as DiagramExtras).scale = scale;
   if (Object.keys(sprites).length > 0) ast.sprites = sprites;
   return ast;
+}
+
+function readScale(source: string): DiagramExtras['scale'] {
+  const num = String.raw`(\d*\.?\d+)`;
+  let scale: DiagramExtras['scale'];
+  for (const line of source.split('\n')) {
+    let m: RegExpExecArray | null;
+    if ((m = new RegExp(String.raw`^\s*scale\s+${num}(?:\s*/\s*${num})?\s*$`, 'i').exec(line))) {
+      scale = { factor: Number(m[1]) / Number(m[2] ?? 1) };
+    } else if ((m = new RegExp(String.raw`^\s*scale\s+(max\s+)?${num}\s*[*x]\s*${num}\s*$`, 'i').exec(line))) {
+      scale = { width: Number(m[2]), height: Number(m[3]), ...(m[1] ? { max: true } : {}) };
+    } else if ((m = new RegExp(String.raw`^\s*scale\s+(max\s+)?${num}\s+(width|height)\s*$`, 'i').exec(line))) {
+      scale = { [m[3]!.toLowerCase()]: Number(m[2]), ...(m[1] ? { max: true } : {}) };
+    } else if ((m = new RegExp(String.raw`^\s*skinparam\s+dpi\s+${num}\s*$`, 'i').exec(line))) {
+      scale ??= { factor: Number(m[1]) / 96 };
+    }
+  }
+  return scale;
 }
 
 function parseDiagram(source: string, sprites: Record<string, Sprite>, themed: string): DiagramAst {
@@ -53,10 +81,21 @@ function parseDiagram(source: string, sprites: Record<string, Sprite>, themed: s
       label: '(sprite list — no sprites bundled)',
     };
   }
+  if (/^\s*listopeniconic\s*$/im.test(source)) {
+    const icons = Object.keys(OPEN_ICONIC).map((name) => `<&${name}> ${name}`);
+    const rows = Math.ceil(icons.length / 7);
+    const table = Array.from({ length: rows }, (_, r) => icons.filter((__, i) => i % rows === r).join(' | '));
+    return parseSalt(`@startsalt\ntitle List of the Open Iconic icons\n{\n${table.join('\n')}\n}\n@endsalt`);
+  }
   const plain = source;
   // The settings of a theme come first, so that those of the source win.
   const styling = themed ? `${themed}\n${source}` : source;
   source = preprocessArchimateSource(source, sprites);
+  // Wireframes also work inside `@startuml` when their first word says so.
+  if (/^\s*@startuml\b.*\n\s*salt\s*$/im.test(plain)) return parseSalt(plain);
+  if (isLegacyActivity(plain)) {
+    return parseState(legacyToState(plain), styling);
+  }
   const detection = detectKind(tokenize(source));
 
   if (detection.kind === 'unknown') {
@@ -96,11 +135,11 @@ function parseDiagram(source: string, sprites: Record<string, Sprite>, themed: s
   }
 
   if (detection.kind === 'mindmap') {
-    return parseMindmap(source);
+    return parseMindmap(plain);
   }
 
   if (detection.kind === 'wbs') {
-    return parseWbs(source);
+    return parseWbs(plain);
   }
 
   if (detection.kind === 'gantt') {
@@ -132,7 +171,7 @@ function parseDiagram(source: string, sprites: Record<string, Sprite>, themed: s
   }
 
   if (detection.kind === 'salt') {
-    return parseSalt(source);
+    return parseSalt(plain);
   }
 
   return {

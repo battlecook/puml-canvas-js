@@ -95,3 +95,69 @@ describe('mindmap layout — inline color', () => {
     expect(fills.size).toBeGreaterThanOrEqual(4);
   });
 });
+
+const text = (shapes: Shape[], t: string): TextShape => shapes.find((s): s is TextShape => s.type === 'text' && s.text === t)!;
+const boxes = (shapes: Shape[]) => shapes.filter((s): s is RectShape => s.type === 'rect');
+
+describe('tree layout', () => {
+  const map = (...lines: string[]) => compile(['@startmindmap', ...lines, '@endmindmap'].join('\n'));
+  const wbs = (...lines: string[]) => compile(['@startwbs', ...lines, '@endwbs'].join('\n'));
+  const overlaps = (shapes: Shape[]): boolean => boxes(shapes).some((a, i, all) => all.slice(i + 1).some((b) =>
+    a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h));
+
+  it('puts the halves of a mind map on both sides of the root', () => {
+    const { children } = map('+ root', '++ r', '-- l', '--- ll');
+    const [root, r, l, ll] = ['root', 'r', 'l', 'll'].map((t) => text(children, t).x);
+    expect(ll!).toBeLessThan(l!);
+    expect(l!).toBeLessThan(root!);
+    expect(r!).toBeGreaterThan(root!);
+    expect(boxes(children)).toHaveLength(4);
+  });
+
+  it('lets a short branch slip under a deep one, without overlaps', () => {
+    const deep = ['* r', '** a', '*** a1', '*** a2', '*** a3', '*** a4', '** b'];
+    const { children } = map(...deep);
+    expect(text(children, 'b').y).toBeLessThan(text(children, 'a4').y);
+    expect(overlaps(children)).toBe(false);
+    expect(overlaps(map(...deep, '** a very long text that reaches below the others', '*** x', '*** y').children)).toBe(false);
+  });
+
+  it('grows downwards on request', () => {
+    const { children } = map('top to bottom direction', '* r', '** a', '** b');
+    expect(text(children, 'a').y).toBe(text(children, 'b').y);
+    expect(text(children, 'a').y).toBeGreaterThan(text(children, 'r').y);
+  });
+
+  it('hangs WBS children under their parent on either side', () => {
+    const { children } = wbs('* r', '** p', '***< l', '****< ll', '***> k', '** q', '*** a wide child of q');
+    expect(text(children, 'l').x).toBeLessThan(text(children, 'p').x);
+    expect(text(children, 'k').x).toBeGreaterThan(text(children, 'p').x);
+    expect(text(children, 'l').y).toBe(text(children, 'k').y);
+    expect(overlaps(children)).toBe(false);
+  });
+
+  it('draws links between nodes of a WBS', () => {
+    const { children } = wbs('* r', '**(a) A', '**(b) B', 'a -> b #blue', 'a -> nowhere');
+    expect(children.filter((s) => s.type === 'polygon')).toHaveLength(1);
+  });
+
+  it('follows <style> by name, depth and class', () => {
+    const { children } = map(
+      '<style>', 'mindmapDiagram {', 'node { BackgroundColor green }', ':depth(1) { BackgroundColor white }', '.red * { BackgroundColor red }',
+      'boxless { FontColor blue }', 'arrow { LineColor orange }', '}', 'wbsDiagram { node { BackgroundColor black } }', '</style>',
+      '* r', '** a', '** b <<red>>', '*** c', '***_ d');
+    const fill = (t: string) => {
+      const { x } = text(children, t);
+      return boxes(children).filter((b) => b.x < x && b.x + b.w > x && Math.abs(b.y + b.h / 2 - text(children, t).y) < 2)[0]?.style?.fill;
+    };
+    expect(['r', 'a', 'b', 'c', 'd'].map(fill)).toEqual(['green', 'white', 'red', 'red', undefined]);
+    expect(text(children, 'd').font?.color).toBe('blue');
+    expect(children.filter((s) => s.type === 'path').every((s) => s.style?.stroke === 'orange')).toBe(true);
+  });
+
+  it('draws rules over the whole width of a box', () => {
+    const { children } = map('*:one', '----', 'two;');
+    const [box] = boxes(children);
+    expect(children.find((s) => s.type === 'line')).toMatchObject({ x1: box!.x, x2: box!.x + box!.w });
+  });
+});

@@ -42,8 +42,8 @@ export class SvgRenderer implements Renderer<SVGSVGElement> {
   render(scene: Scene): SVGSVGElement {
     this.gradients = new Map();
     const root = svgEl(this.doc, 'svg', {
-      width: scene.width,
-      height: scene.height,
+      width: scene.width * (scene.scale ?? 1),
+      height: scene.height * (scene.scale ?? 1),
       viewBox: `0 0 ${scene.width} ${scene.height}`,
     });
 

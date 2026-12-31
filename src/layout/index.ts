@@ -1,4 +1,4 @@
-import type { DiagramAst, PlaceholderAst, UnknownAst } from '../ast/index.js';
+import type { DiagramAst, DiagramExtras, PlaceholderAst, UnknownAst } from '../ast/index.js';
 import type { Scene, Shape } from '../scene/types.js';
 import { layoutSequence } from './sequence/index.js';
 import { layoutClass } from './class/index.js';
@@ -16,11 +16,36 @@ import { layoutTiming } from './timing/index.js';
 import { layoutNwdiag } from './nwdiag/index.js';
 import { layoutSalt } from './salt/index.js';
 import { applyPalette } from '../theme/index.js';
+import { translateShapes } from './common/shapes.js';
 import { withSprites } from './common/art.js';
 
 export function layout(ast: DiagramAst): Scene {
-  const scene = withSprites(ast.sprites, () => layoutDiagram(ast));
-  return ast.theme ? applyPalette(scene, ast.theme, ast.kind, 'title' in ast ? ast.title : '') : scene;
+  let scene = withSprites(drawEmbedded(ast.sprites), () => layoutDiagram(ast));
+  if (ast.theme) scene = applyPalette(scene, ast.theme, ast.kind, 'title' in ast ? ast.title : '');
+  const scale = scaleOf(scene, (ast as DiagramExtras).scale);
+  return scale === 1 ? scene : { ...scene, scale };
+}
+
+/** Lay out the diagrams inside labels, which then are pictures like any other. */
+function drawEmbedded(sprites: DiagramExtras['sprites']): DiagramExtras['sprites'] {
+  if (!sprites) return sprites;
+  return Object.fromEntries(Object.entries(sprites).map(([name, sprite]) => {
+    if (!sprite.diagram) return [name, sprite];
+    const scene = layout(sprite.diagram);
+    // A wireframe brings no more than a hair of its page.
+    const trim = sprite.diagram.kind === 'salt' ? 4 : 0;
+    translateShapes(scene.children, -trim, -trim);
+    return [name, { w: scene.width - trim * 2, h: scene.height - trim * 2, shapes: scene.children }];
+  }));
+}
+
+function scaleOf(scene: Scene, wish: DiagramExtras['scale']): number {
+  if (!wish) return 1;
+  const fits = [
+    ...(wish.width ? [wish.width / scene.width] : []), ...(wish.height ? [wish.height / scene.height] : []),
+  ];
+  const factor = wish.factor ?? (fits.length > 0 ? Math.min(...fits, ...(wish.max ? [1] : [])) : 1);
+  return Number.isFinite(factor) && factor > 0 ? Math.min(factor, 20) : 1;
 }
 
 function layoutDiagram(ast: DiagramAst): Scene {

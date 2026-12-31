@@ -54,6 +54,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `sequenceMessageAlign`, `responseMessageBelowArrow`, `stereotypePosition`,
   `guillemet`, `legend`, `caption` and colours and fonts from `skinparam` and
   `<style>` for every part.
+- **Salt wireframes: rewritten parser and layout.** Nested grids with columns,
+  frames (`{+`, `{^`, `{#`, `{!`, `{-`), scroll bars, tabs, menus, trees,
+  open lists, spans, pictures, icons and markup.
+- **Mind maps and WBS: rewritten layout** in the current PlantUML look. Adds
+  multi-line nodes (`:…;`) with lists, tables, code and rules, `left side`,
+  several roots, `top to bottom` and `right to left direction`, levels by
+  indentation, `<<class>>` and `<style>` by name, depth and class, and for WBS
+  `<`/`>`, empty nodes and links between nodes.
+- `{{salt … }}` and other diagrams inside labels.
+- `scale` and `skinparam dpi`.
+- The first activity syntax (`(*) --> "Step"`, `===bar===`, `if "x" then`).
+- `listopeniconic`.
 - **`!theme`** with the 43 themes PlantUML ships, in every kind of diagram.
 - **Sprites**: `sprite $name { … }`, compressed `[WxH/16z]` data and inline
   SVG, used as `<$name>`, `<$name{scale=2,color=red}>` and `<<$name>>`.
@@ -82,6 +94,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SaltAst` has a `grid` in place of `rows`; `MindmapAst` has `roots` beside
+  `root`; `Scene` may have a `scale`.
 - Text is measured with a per-character width table instead of a flat average,
   so boxes fit their text more closely and Korean/CJK labels no longer overflow.
   **All diagram dimensions change slightly.**

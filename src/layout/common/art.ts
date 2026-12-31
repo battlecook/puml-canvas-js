@@ -1,5 +1,6 @@
 /** Pictures inside a line of text: `<&icon>` and `<$sprite>`. */
 import { OPEN_ICONIC } from '../../icons/open-iconic.js';
+import { translateShapes } from './shapes.js';
 import { transformPath } from '../../scene/path.js';
 import type { Sprite, Sprites } from '../../scene/sprite.js';
 import type { Shape } from '../../scene/types.js';
@@ -71,6 +72,11 @@ export function spriteArt(name: string, scale = 1): Art | null {
   return {
     w: sprite.w * scale, h: sprite.h * scale,
     draw(x, y, color) {
+      if (scale === 1 && sprite.shapes?.some((s) => s.type !== 'path')) {
+        const shapes = structuredClone(sprite.shapes);
+        translateShapes(shapes, x, y);
+        return shapes;
+      }
       if (sprite.pixels) return pixelShapes(sprite.pixels, x, y, scale, color);
       const paint = (c: string | undefined): string => (!c || c === 'currentColor' ? color : c);
       return (sprite.shapes ?? []).map((s): Shape => (s.type !== 'path' ? s : {

@@ -1,32 +1,48 @@
+import type { PageElements } from '../parser/common/page.js';
+import type { StyleRule } from '../parser/common/style-block.js';
+
 export interface TreeNode {
+  /** Lines are separated by `\n`; empty for a WBS node that only branches. */
   text: string;
   children: TreeNode[];
-  /**
-   * WBS arithmetic notation: `-` markers (e.g. `-_ Task`) place the node on
-   * the LEFT side of its parent. `+` markers (or any other marker) default to
-   * the right side. Undefined means "follow the parent layout direction".
-   */
+  /** The side of the parent the node is on; a `-` marker, `<` or `left side`. */
   side?: 'left' | 'right';
-  /**
-   * `_` suffix after the WBS marker (e.g. `+_ Task`, `-_ Task`) renders the
-   * node as plain text without a surrounding rectangle.
-   */
+  /** `_` after the marker: plain text without a box. */
   boxless?: boolean;
-  /**
-   * Inline node color, e.g. `*[#Orange] Colors` in a mindmap. Stored as the
-   * raw color string from the source — passed through to the renderer.
-   */
+  /** `[#Color]` after the marker, as a paint value. */
   color?: string;
+  /** Names given with `<<name>>`, lower-cased, for `<style>`. */
+  classes?: string[];
+  /** Name for links: `**(id) text` or `** "text" as id`. */
+  id?: string;
 }
 
-export interface MindmapAst {
+interface TreeAst {
+  title: string;
+  root: TreeNode | null;
+  styles?: StyleRule[];
+  background?: string;
+  page?: PageElements;
+}
+
+export interface MindmapAst extends TreeAst {
   kind: 'mindmap';
-  title: string;
-  root: TreeNode | null;
+  /** Every tree; `root` is the first. */
+  roots: TreeNode[];
+  /** `top to bottom direction`. */
+  vertical?: boolean;
 }
 
-export interface WbsAst {
+/** `a -> b` between two nodes of a WBS. */
+export interface TreeLink {
+  from: string;
+  to: string;
+  color?: string;
+  classes?: string[];
+  dashed?: boolean;
+}
+
+export interface WbsAst extends TreeAst {
   kind: 'wbs';
-  title: string;
-  root: TreeNode | null;
+  links: TreeLink[];
 }

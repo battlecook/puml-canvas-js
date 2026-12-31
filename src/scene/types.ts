@@ -114,5 +114,7 @@ export interface Scene {
   width: number;
   height: number;
   background?: string;
+  /** Size of the picture relative to `width` × `height`. */
+  scale?: number;
   children: Shape[];
 }

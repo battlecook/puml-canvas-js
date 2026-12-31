@@ -118,8 +118,9 @@ source → lexer → parser → AST → layout → scene → renderer
 | Component        | `@startuml`      | nested containers, `[X]` shorthand                                 |
 | Deployment       | `@startuml`      | node (3D), cloud, database, folder, frame, queue, storage, artifact |
 | Object           | `@startuml`      | underlined name, `Name : attr = value`                             |
-| Mindmap          | `@startmindmap`  | horizontal tree, per-level colours                                 |
-| WBS              | `@startwbs`      | vertical tree                                                      |
+| Mindmap          | `@startmindmap`  | both sides, multi-line nodes, `<style>`, top to bottom              |
+| WBS              | `@startwbs`      | both sides, multi-line nodes, links, `<style>`                     |
+| Salt             | `@startsalt`     | wireframes, also as `{{salt … }}` in labels                        |
 | Gantt            | `@startgantt`    | closed weekdays, dependencies, milestones, colours                 |
 | JSON             | `@startjson`     | graph-of-tables with `#highlight` path                             |
 | EBNF             | `@startebnf`     | railroad diagram                                                   |
@@ -131,7 +132,7 @@ The official `plantuml.js` is the Java implementation transpiled via TeaVM:
 the bundle is several megabytes, slow to boot, and ships a JVM subset to
 the browser. This project is a from-scratch implementation:
 
-- About 165 KB gzipped instead of megabytes
+- About 175 KB gzipped instead of megabytes
 - Idiomatic, debuggable TypeScript
 - Tree-shakable
 - No Java/JVM baggage
@@ -145,10 +146,10 @@ extension or edge case.
 The following are recognized but not yet implemented:
 
 - some `skinparam` settings — consumed silently
-- inline markup and icons in mind map, WBS, Gantt, JSON, YAML and salt texts
+- inline markup and icons in Gantt, JSON and YAML texts
 - `!theme … from …` and themes of your own
 - sprite libraries bundled with PlantUML (`jar:archimate/…`, `listsprites`)
-- Salt (wireframe), Ditaa, Chronology, Math, DOT diagrams (placeholder)
+- Ditaa, Chronology, Math, DOT diagrams (placeholder)
 - YAML diagram (placeholder; JSON is functional)
 - C4 model extension keywords
 

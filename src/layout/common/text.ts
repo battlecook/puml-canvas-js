@@ -13,11 +13,14 @@ export interface RichText {
 /** Height of a line with an `<img:…>` in it. */
 const IMAGE_LINE = 44;
 
+/** `[[url label]]` as the label it shows. */
+export const plainLinks = (text: string): string =>
+  text.replace(/\[\[(\S+?)(?:\s+([^\]]+))?\]\]/g, (_, url: string, label?: string) => label ?? url);
+
 /** Multi-line text with inline markup. Empty text measures 0 × 0. */
 export function richText(text: string, size: number, bold = false): RichText {
   if (!text) return { w: 0, h: 0, draw: () => [], drawCentered: () => [] };
-  const lines = text
-    .replace(/\[\[(\S+?)(?:\s+([^\]]+))?\]\]/g, (_, url: string, label?: string) => label ?? url)
+  const lines = plainLinks(text)
     .replace(/\\t/g, '    ')
     .split('\n')
     .map((line) => {
