@@ -140,3 +140,64 @@ describe('diagram detection', () => {
     expect(kind('|Lane|\n:A;')).toBe('activity');
   });
 });
+
+describe('component and deployment: everything in the source is drawn', () => {
+  it('all element keywords', () => {
+    const kinds = ['actor', 'agent', 'boundary', 'collections', 'control', 'entity', 'label', 'person', 'file', 'stack'];
+    expectDrawn(['node first', ...kinds.map((k) => `${k} my_${k}`)].join('\n'), ...kinds.map((k) => `my_${k}`));
+  });
+
+  it('embedded json and maps', () => {
+    expectDrawn('component C\njson J {\n"fruit": "Apple",\n"color": ["Red", "Green"]\n}', 'fruit', 'Apple', 'Red', 'Green');
+    expectDrawn('object London\nmap M {\nUK *-> London\nUSA => Washington\n}', 'UK', 'USA', 'Washington');
+    expectDrawn('object user {\nname = "Dummy"\n}', 'Dummy');
+  });
+
+  it('does not take `Map::row` for a label', () => {
+    const ast = parse('@startuml\nobject F\nmap B {\nd =>\n}\nF --> B::d : two\n@enduml');
+    if (ast.kind !== 'object') throw new Error(ast.kind);
+    expect(ast.relationships[0]).toMatchObject({ source: 'F', target: 'B', label: 'two' });
+  });
+
+  it('unnamed containers, ports and notes inside containers', () => {
+    expectDrawn('cloud {\n[Example 1]\n}', 'Example 1');
+    expectDrawn('node N {\nportin p1\nfile f1\n}\n[c]\nc --> p1\np1 --> f1\nnote right of f1 : remark', 'p1', 'f1', 'remark');
+  });
+
+  it('a declaration after first use moves the element into its container', () => {
+    const ast = parse('@startuml\n[x] --> db\ndatabase db\nnode n {\ncomponent x2\n}\n[x] --> late\nnode m {\nfile late\n}\n@enduml');
+    if (ast.kind !== 'component') throw new Error(ast.kind);
+    expect(ast.nodes.find((n) => n.id === 'db')!.nodeKind).toBe('database');
+    expect(ast.nodes.find((n) => n.id === 'm')!.children.map((c) => c.id)).toEqual(['late']);
+  });
+
+  it('applies stereotype styling from skinparam and <style>', () => {
+    const fills = (src: string): string[] => compile(`@startuml\n${src}\n@enduml`).children
+      .flatMap((s) => ('style' in s && s.style?.fill ? [s.style.fill] : []));
+    expect(fills('skinparam rectangle<<x>> {\nBackgroundColor #08427B\n}\nrectangle A <<x>>')).toContain('#08427B');
+    expect(fills('skinparam component {\nBackgroundColor<<s>> Pink\n}\n[A] <<s>>')).toContain('pink');
+    expect(fills('<style>\n.s {\nBackgroundColor palegreen\n}\n</style>\ncard A <<s>>')).toContain('palegreen');
+  });
+});
+
+describe('same-rank arrows', () => {
+  const at = (src: string, t: string): { x: number; y: number } => {
+    const s = compile(`@startuml\n${src}\n@enduml`).children.find((c) => c.type === 'text' && c.text === t);
+    if (s?.type !== 'text') throw new Error(t);
+    return s;
+  };
+  it.each([['component', '[A] -> [B]'], ['class', 'class A\nclass B\nA -> B']])('%s: `->` is horizontal', (_, src) => {
+    expect(Math.abs(at(src, 'A').y - at(src, 'B').y)).toBeLessThan(2);
+    expect(at(src, 'A').x).toBeLessThan(at(src, 'B').x);
+  });
+  it('direction words', () => {
+    const src = '[C] -left-> [L]\n[C] -right-> [R]\n[C] -up-> [U]\n[C] -down-> [D]';
+    expect(at(src, 'L').x).toBeLessThan(at(src, 'C').x);
+    expect(at(src, 'R').x).toBeGreaterThan(at(src, 'C').x);
+    expect(at(src, 'U').y).toBeLessThan(at(src, 'C').y);
+    expect(at(src, 'D').y).toBeGreaterThan(at(src, 'C').y);
+  });
+  it('keeps every element when same-rank and ranked arrows form a cycle', () => {
+    expectDrawn('[A] -> [B]\n[B] --> [C1]\n[C1] -> [A]\n[A] --> [B]', 'A', 'B', 'C1');
+  });
+});

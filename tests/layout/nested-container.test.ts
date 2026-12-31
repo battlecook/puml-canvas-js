@@ -26,11 +26,9 @@ const isCircle = (s: Shape): s is Circle & Shape => s.type === 'circle';
 const isText = (s: Shape): s is Text & Shape => s.type === 'text';
 
 describe('nested container edge routing', () => {
-  it('clips inter-container edges at the outermost ancestor, not the inner leaf', () => {
-    // Apache → PostgreSQL: Apache lives inside "Web Server", PostgreSQL inside
-    // "Database Server" (separate top-level containers). The edge should leave
-    // Web Server's outer boundary and arrive at Database Server's outer
-    // boundary, so the line never crosses any sibling box inside Web Server.
+  it('runs edges between containers from element to element', () => {
+    // As in PlantUML output, the edge starts at Apache itself and crosses the
+    // border of the node around it.
     const scene = compile(
       [
         '@startuml',
@@ -48,19 +46,19 @@ describe('nested container edge routing', () => {
     );
 
     const rects = findShape(scene, isRect);
-    const webServer = rects.find((r) => r.w > 100 && r.h > 100 && r.y < 50);
-    expect(webServer).toBeTruthy();
-    const webBottom = webServer!.y + webServer!.h;
-
-    const lines = findShape(scene, isLine);
-    // The Apache→PostgreSQL edge crosses container boundaries; its tail must
-    // sit exactly on Web Server's bottom edge.
-    const crossingEdge = lines.find((l) => Math.abs(l.y1 - webBottom) < 0.5);
-    expect(crossingEdge).toBeTruthy();
-    // The Apache→Config edge is a sibling-only edge and must start at
-    // Apache's bottom (inside Web Server), not at the container boundary.
-    const internalEdge = lines.find((l) => l.y1 < webBottom - 10 && l.x1 === l.x2);
-    expect(internalEdge).toBeTruthy();
+    const around = (label: string): Rect => {
+      const t = findShape(scene, isText).find((x) => x.text === label)!;
+      return rects.filter((r) => t.x >= r.x && t.x <= r.x + r.w && t.y >= r.y && t.y <= r.y + r.h)
+        .sort((a, b) => a.w * a.h - b.w * b.h)[0]!;
+    };
+    const touches = (r: Rect, x: number, y: number): boolean =>
+      x >= r.x - 1 && x <= r.x + r.w + 1 && y >= r.y - 1 && y <= r.y + r.h + 1;
+    const apache = around('Apache');
+    const edges = findShape(scene, isLine);
+    for (const target of ['PostgreSQL', 'config.yml']) {
+      const box = around(target);
+      expect(edges.some((l) => touches(apache, l.x1, l.y1) && touches(box, l.x2, l.y2)), target).toBe(true);
+    }
   });
 
   it('spreads parallel edges declared between the same pair of nested nodes', () => {

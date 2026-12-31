@@ -46,6 +46,7 @@ export function parsePreprocessed(source: string): DiagramAst {
       label: '(sprite list — no sprites bundled)',
     };
   }
+  const styling = source;
   source = preprocessArchimateSource(source);
   const detection = detectKind(tokenize(source));
 
@@ -70,15 +71,15 @@ export function parsePreprocessed(source: string): DiagramAst {
   }
 
   if (detection.kind === 'component') {
-    return parseComponent(source);
+    return parseComponent(source, styling);
   }
 
   if (detection.kind === 'deployment') {
-    return parseDeployment(source);
+    return parseDeployment(source, styling);
   }
 
   if (detection.kind === 'object') {
-    return parseObject(source);
+    return parseObject(source, styling);
   }
 
   if (detection.kind === 'activity') {

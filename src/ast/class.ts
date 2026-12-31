@@ -97,7 +97,11 @@ export type EndMarker =
   | 'arrow'
   | 'triangle'
   | 'diamond-filled'
-  | 'diamond-open';
+  | 'diamond-open'
+  | 'square'
+  | 'cross'
+  | 'crow'
+  | 'plus';
 
 export type LabelDirection = 'forward' | 'backward' | 'none';
 

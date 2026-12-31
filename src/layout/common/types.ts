@@ -65,4 +65,6 @@ export interface EdgeStyle {
    * the (recolored) line stroke.
    */
   markerColor?: string;
+  /** Put labels next to the line instead of on top of it. */
+  labelBeside?: boolean;
 }

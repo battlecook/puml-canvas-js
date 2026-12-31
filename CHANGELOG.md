@@ -24,6 +24,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `rectangle`/`card` frames, SDL/UML action shapes, action colours, multi-line
   actions, `is (...)`/`equals (...)` conditions, and `elseif` chains. The visual
   style now follows current PlantUML output.
+- **Component, deployment and object diagrams: one new parser and layout** in
+  place of separate flat and nested ones. Adds `actor`, `person`, `label`,
+  `boundary`, `control`, `entity`, `collections`, ports, `json` blocks, object
+  bodies, map links, unnamed containers, notes inside containers, coloured and
+  weighted arrows, `left to right direction`, and element styling from
+  `skinparam` and `<style>` (by kind and by stereotype). With the library source
+  passed as an include, C4-PlantUML container diagrams render.
+- `->` and `-left->`/`-right->` place elements side by side, `-up->` above, in
+  class, component, deployment and object diagrams.
+- Arrow spellings `==`, `~~`, `>>`, `^`, `#`, `x`, `+`, `}` and upper-case or
+  abbreviated direction words.
 - **State diagrams:** notes (`note left of`, `on link`, floating), self
   transitions inside and on composite states, dotted nested ids (`state A.X`).
 - **Class diagrams:** notes, `package`/`namespace`/`together` blocks, body
@@ -39,6 +50,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   **All diagram dimensions change slightly.**
 - Top-level states next to a composite state are ranked by their transitions
   instead of being stacked in source order.
+- Component, deployment and object diagrams use current PlantUML colours and no
+  longer print the element kind (`«component»`) above each name. Edges run from
+  element to element instead of stopping at the outermost container. `file` is
+  its own node kind in the AST (was `artifact`).
 - Classes in the same package share one frame instead of one frame each.
 - `{static}`/`{abstract}` members render underlined/italic; badges show the
   class kind rather than the stereotype's first letter.

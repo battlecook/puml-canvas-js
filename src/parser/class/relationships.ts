@@ -5,6 +5,7 @@ import type {
   RelationDirection,
   RelationKind,
 } from '../../ast/class.js';
+import { normalizeArrow } from '../common/arrows.js';
 import { ARROW, ARROW_FULL, REL_LEFT, REL_RIGHT } from './patterns.js';
 
 /**
@@ -155,7 +156,8 @@ function stripStyleBracket(line: string): {
   return { line: cleaned, ...parseBracketContents(m[3]!) };
 }
 
-export function parseRelationship(line: string): ClassRelationship | null {
+export function parseRelationship(input: string): ClassRelationship | null {
+  const { line, style: impliedStyle } = normalizeArrow(input);
   // Order matters: excise the inline style bracket (`-[#red,dashed]->`) FIRST,
   // because a direction word can sit immediately before it (`-left[...]->`)
   // with no dash in between, which would otherwise hide the direction hint.
@@ -224,6 +226,7 @@ export function parseRelationship(line: string): ClassRelationship | null {
   };
   if (inline) applyInlineStyle(inline[2]!, rel);
   if (bracket.lineWidth) rel.lineWidth = bracket.lineWidth;
+  if (impliedStyle) rel.lineStyle = impliedStyle;
   if (stripped.direction) rel.direction = stripped.direction;
   // Inline bracket colour overrides the structural stroke colour.
   if (bracket.lineColor) rel.lineColor = bracket.lineColor;
@@ -284,6 +287,8 @@ function findUnquotedColon(s: string): number {
   }
   for (let i = start; i < s.length; i++) {
     if (s[i] === '"') inQuote = !inQuote;
+    // `Map::row` / `ns::Name` is part of the endpoint.
+    else if (!inQuote && /^::\w/.test(s.slice(i, i + 3)) && /\S/.test(s[i - 1] ?? ' ')) i++;
     else if (s[i] === ':' && !inQuote) return i;
   }
   return -1;
@@ -295,6 +300,12 @@ function unquote(s: string): string {
   }
   return s;
 }
+
+const MARKERS: Record<string, EndMarker> = {
+  '<|': 'triangle', '|>': 'triangle', '^': 'triangle', '<': 'arrow', '>': 'arrow',
+  o: 'diamond-open', '*': 'diamond-filled', '#': 'square', x: 'cross', '+': 'plus', '{': 'crow', '}': 'crow',
+};
+const markerOf = (head: string): EndMarker => MARKERS[head] ?? 'none';
 
 function classify(arrow: string): {
   kind: RelationKind;
@@ -308,25 +319,8 @@ function classify(arrow: string): {
   // classify as dashed.
   const style: 'solid' | 'dashed' = arrow.includes('.') ? 'dashed' : 'solid';
 
-  const leftMarker: EndMarker = arrow.startsWith('<|')
-    ? 'triangle'
-    : arrow.startsWith('<')
-      ? 'arrow'
-      : arrow.startsWith('o')
-        ? 'diamond-open'
-        : arrow.startsWith('*')
-          ? 'diamond-filled'
-          : 'none';
-
-  const rightMarker: EndMarker = arrow.endsWith('|>')
-    ? 'triangle'
-    : arrow.endsWith('>')
-      ? 'arrow'
-      : arrow.endsWith('o')
-        ? 'diamond-open'
-        : arrow.endsWith('*')
-          ? 'diamond-filled'
-          : 'none';
+  const leftMarker = markerOf(arrow.startsWith('<|') ? '<|' : arrow[0]!);
+  const rightMarker = markerOf(arrow.endsWith('|>') ? '|>' : arrow[arrow.length - 1]!);
 
   const has = (marker: EndMarker): boolean =>
     leftMarker === marker || rightMarker === marker;

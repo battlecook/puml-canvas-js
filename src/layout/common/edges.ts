@@ -172,6 +172,13 @@ export function drawLayeredEdge(
     // of the block still sits at the edge midpoint. Single-line labels keep
     // their previous y to preserve baseline-compatible positioning.
     const lines = rel.label.split('\n');
+    if (style.labelBeside && !useLabelBox && lateralOffset === 0) {
+      const [a, b] = [original[0]!, original[original.length - 1]!];
+      const flat = Math.abs(b.y - a.y) < Math.abs(b.x - a.x) * 0.2;
+      labelPlacement.x = flat ? mid.x : mid.x + 7;
+      labelPlacement.y = flat ? mid.y - (lines.length * style.labelFontSize * 1.2) / 2 - 3 : mid.y;
+      labelPlacement.anchor = flat ? 'middle' : 'start';
+    }
     const labelColor = rel.textColor ?? '#000';
     if (lines.length > 1) {
       const lineHeight = style.labelFontSize * 1.2;
@@ -618,6 +625,18 @@ function computeLabelDirectionTriangle(
 function multLabel(text: string, near: Vec, far: Vec, t: number, style: EdgeStyle): Shape {
   const dx = far.x - near.x;
   const dy = far.y - near.y;
+  if (Math.abs(dy) < Math.abs(dx) * 0.2) {
+    // Along a flat edge the label reads outward from its own box.
+    return {
+      type: 'text',
+      x: near.x + Math.sign(dx) * 6,
+      y: near.y - 5,
+      text,
+      anchor: dx > 0 ? 'start' : 'end',
+      baseline: 'alphabetic',
+      font: { family: style.fontFamily, size: style.labelFontSize, color: '#000' },
+    };
+  }
   return {
     type: 'text',
     x: near.x + dx * t,

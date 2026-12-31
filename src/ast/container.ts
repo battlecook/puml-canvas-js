@@ -1,4 +1,4 @@
-import type { EndMarker } from './class.js';
+import type { EndMarker, RelationDirection } from './class.js';
 import type { LabelBlock, NoteSide } from './usecase.js';
 
 export type ContainerNodeKind =
@@ -13,6 +13,7 @@ export type ContainerNodeKind =
   | 'object'
   | 'map'
   | 'artifact'
+  | 'file'
   | 'storage'
   | 'queue'
   | 'card'
@@ -23,7 +24,18 @@ export type ContainerNodeKind =
   | 'process'
   | 'stack'
   | 'package'
-  | 'note';
+  | 'note'
+  | 'actor'
+  | 'person'
+  | 'label'
+  | 'boundary'
+  | 'control'
+  | 'entity'
+  | 'collections'
+  | 'port'
+  | 'portin'
+  | 'portout'
+  | 'json';
 
 export type ContainerLineStyle = 'solid' | 'dashed' | 'dotted' | 'bold';
 
@@ -93,6 +105,13 @@ export interface ContainerNode {
    * absent.
    */
   anchorSide?: NoteSide;
+  /** For `note on link`, index of the relationship the note belongs to. */
+  anchorLink?: number;
+  /** `actor/` and `usecase/`: business variant with a slash through it. */
+  business?: boolean;
+  lineWidth?: number;
+  /** Corner radius from `skinparam roundCorner`. */
+  round?: number;
 }
 
 export interface ContainerRelationship {
@@ -103,6 +122,13 @@ export interface ContainerRelationship {
   sourceMarker: EndMarker;
   targetMarker: EndMarker;
   label: string;
+  sourceMult?: string;
+  targetMult?: string;
+  direction?: RelationDirection;
+  lineColor?: string;
+  lineStyle?: ContainerLineStyle | 'hidden';
+  lineWidth?: number;
+  textColor?: string;
 }
 
 export interface ContainerAst {
@@ -113,4 +139,8 @@ export interface ContainerAst {
   /** Optional bottom footer text. Supports Creole markup (`//italic//`,
    * `**bold**`, `""mono""`, etc.) and `\n` for line breaks. */
   footer?: string;
+  direction?: 'LR';
+  hideStereotypes?: boolean;
+  /** `skinparam componentStyle`: `uml1`, `uml2` (default) or `rectangle`. */
+  componentStyle?: string;
 }

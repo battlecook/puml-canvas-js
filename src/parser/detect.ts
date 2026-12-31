@@ -105,6 +105,34 @@ function startsActivityStatement(word: string, next: Token | undefined): boolean
     next?.kind === 'Symbol' && next.value === '(';
 }
 
+/** Whether `[` at `i` opens a `[Component Name]` rather than a `[-> B` message. */
+function isBracketedName(tokens: Token[], i: number): boolean {
+  const first = tokens[i + 1];
+  if (first?.kind !== 'Identifier' && first?.kind !== 'String') return false;
+  for (let k = i + 2; k < tokens.length && tokens[k]!.kind !== 'Newline'; k++) {
+    if (tokens[k]!.kind === 'Symbol' && tokens[k]!.value === ']') return true;
+  }
+  return false;
+}
+
+/** `[Name]` at the start of a line or right after an arrow. */
+function hasComponentBrackets(tokens: Token[], from: number, to: number): boolean {
+  const end = to === -1 ? tokens.length : to;
+  for (let i = from + 1; i < end; i++) {
+    const t = tokens[i]!;
+    if (t.kind !== 'Symbol' || t.value !== '[' || !isBracketedName(tokens, i)) continue;
+    const before = tokens[i - 1]!;
+    if (before.kind === 'Newline' || (before.kind === 'Symbol' && '->.'.includes(before.value))) {
+      // `-[#red]->` styles open with a symbol, `-[bold]->` closes into an arrow.
+      let k = i;
+      while (tokens[k]!.value !== ']') k++;
+      const after = tokens[k + 1];
+      if (before.kind === 'Newline' || !after || after.kind === 'Newline' || after.kind === 'Colon') return true;
+    }
+  }
+  return false;
+}
+
 export function detectKind(tokens: Token[]): DetectionResult {
   let startIdx = -1;
   let endIdx = -1;
@@ -157,6 +185,11 @@ export function detectKind(tokens: Token[]): DetectionResult {
         continue;
       }
       const k = UML_KEYWORD_TO_KIND[lower];
+      // `interface` also exists in component diagrams, where `[Component]`
+      // gives the diagram away.
+      if (lower === 'interface' && hasComponentBrackets(tokens, startIdx, endIdx)) {
+        return { kind: 'component', wrapperStartIndex: startIdx, wrapperEndIndex: endIdx };
+      }
       if (k) return { kind: k, wrapperStartIndex: startIdx, wrapperEndIndex: endIdx };
       // Unknown identifier (e.g., a participant or class name only referenced
       // via relationships). Defer decision — keep scanning for arrow signatures.
@@ -184,7 +217,7 @@ export function detectKind(tokens: Token[]): DetectionResult {
       // `[` followed by a sequence arrow (e.g. `[-> Bob`, `[o-> Bob`, `[x<- Bob`)
       // is a boundary message, not a component declaration. Skip the line and
       // keep scanning so a more specific keyword can still win.
-      if (t.value === '[' && lineHasBoundaryArrow(tokens, i)) {
+      if (t.value === '[' && !isBracketedName(tokens, i) && lineHasBoundaryArrow(tokens, i)) {
         i = skipToNextLine(tokens, i);
         continue;
       }
@@ -233,6 +266,10 @@ export function detectKind(tokens: Token[]): DetectionResult {
     hasUseCaseSignal(tokens, startIdx, endIdx)
   ) {
     return { kind: 'usecase', wrapperStartIndex: startIdx, wrapperEndIndex: endIdx };
+  }
+
+  if (weakKind === null && hasComponentBrackets(tokens, startIdx, endIdx)) {
+    return { kind: 'component', wrapperStartIndex: startIdx, wrapperEndIndex: endIdx };
   }
 
   // Bullet-list activity shorthand (`* Action`, `- Action`, `** Sub-Action`)

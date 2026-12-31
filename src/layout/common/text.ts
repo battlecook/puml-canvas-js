@@ -6,18 +6,24 @@ export interface RichText {
   h: number;
   /** Draw vertically centred on `cy`. */
   draw(x: number, cy: number, anchor: 'start' | 'middle' | 'end'): Shape[];
+  /** Every line centred on `cx`. */
+  drawCentered(cx: number, cy: number): Shape[];
 }
 
 /** Multi-line text with inline markup. Empty text measures 0 × 0. */
 export function richText(text: string, size: number, bold = false): RichText {
-  if (!text) return { w: 0, h: 0, draw: () => [] };
+  if (!text) return { w: 0, h: 0, draw: () => [], drawCentered: () => [] };
   const lines = text
     .replace(/\[\[(\S+?)(?:\s+([^\]]+))?\]\]/g, (_, url: string, label?: string) => label ?? url)
     .replace(/\\t/g, '    ')
+    // Sprites are not bundled; a reference to one draws nothing.
+    .replace(/<\$[^>\n]*>\n?/g, '')
     .split('\n')
     .map((line) => {
-      const spans = parseLabelMarkup(line.replace(/^\s*\*+\s+/, '• '));
-      if (bold) for (const s of spans) s.bold = true;
+      const heading = /^\s*(={1,4})\s+(.*)$/.exec(line);
+      const spans = parseLabelMarkup(heading ? heading[2]! : line.replace(/^\s*\*+\s+/, '• '));
+      if (bold || heading) for (const s of spans) s.bold = true;
+      if (heading) for (const s of spans) s.size ??= size + 5 - heading[1]!.length;
       const max = spans.reduce((m, s) => Math.max(m, s.size ?? size), size);
       return { spans, h: max * 1.25, w: measureSpansWidth(spans, size) };
     });
@@ -26,6 +32,13 @@ export function richText(text: string, size: number, bold = false): RichText {
   const w = Math.max(...lines.map((l) => l.w));
   return {
     w, h,
+    drawCentered(cx, cy) {
+      let y = cy - h / 2;
+      return lines.flatMap((l) => {
+        y += l.h;
+        return drawLabelSpans(l.spans, cx, y - l.h / 2, 'middle', 'middle', size);
+      });
+    },
     draw(x, cy, anchor) {
       const shapes: Shape[] = [];
       // Multi-line blocks are left-aligned inside their own width.

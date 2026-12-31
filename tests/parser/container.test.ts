@@ -337,16 +337,13 @@ describe('component parser', () => {
     expect(otherGroups).toBeDefined();
     // Both bracketed components declared inside "Some Group" live there.
     expect(someGroup.children.map((c) => c.id).sort()).toEqual([
-      'Another Component', 'First Component',
+      'Another Component', 'First Component', 'HTTP',
     ]);
     // Bracket-declared `[Second Component]` lives inside "Other Groups".
-    expect(otherGroups.children.map((c) => c.id)).toEqual(['Second Component']);
-    // Bare relationship endpoints (HTTP, FTP) STAY at root and become
-    // interfaces under the Bug B2 rule.
-    const rootIds = a.nodes.map((n) => n.id);
-    expect(rootIds).toContain('HTTP');
-    expect(rootIds).toContain('FTP');
-    const byId = new Map(a.nodes.map((n) => [n.id, n]));
+    expect(otherGroups.children.map((c) => c.id)).toEqual(['FTP', 'Second Component']);
+    // Bare ends belong to the block that mentions them first (as plantuml.com
+    // renders this sample) and become interfaces under the Bug B2 rule.
+    const byId = new Map(a.nodes.flatMap((n) => n.children).map((n) => [n.id, n]));
     expect(byId.get('HTTP')?.nodeKind).toBe('interface');
     expect(byId.get('FTP')?.nodeKind).toBe('interface');
   });
@@ -684,10 +681,10 @@ describe('deployment parser — 17 shape keywords + inline style + nesting', () 
       'frame frame { node n #aliceblue;line:blue;line.dotted;text:blue }',
       '@enduml',
     ].join('\n'));
-    // 4 top-level nodes: agent, cloud, file (mapped to artifact), frame.
+    // 4 top-level nodes: agent, cloud, file, frame.
     expect(a.nodes.map((n) => n.id)).toEqual(['a', 'c', 'f', 'frame']);
     expect(a.nodes.map((n) => n.nodeKind)).toEqual([
-      'agent', 'cloud', 'artifact', 'frame',
+      'agent', 'cloud', 'file', 'frame',
     ]);
     // Inline style fields on the cloud line.
     const cloud = a.nodes[1]!;
@@ -696,7 +693,7 @@ describe('deployment parser — 17 shape keywords + inline style + nesting', () 
     expect(cloud.lineStyle).toBe('bold');
     expect(cloud.textColor).toBe('red');
     expect(cloud.name).toBe('c cloud description');
-    // The file (artifact) contains two `[c1]` and `[c2]` components AND
+    // The file contains two `[c1]` and `[c2]` components AND
     // carries inline styling.
     const file = a.nodes[2]!;
     expect(file.fill).toBe('palegreen');
@@ -737,8 +734,7 @@ describe('deployment parser — 17 shape keywords + inline style + nesting', () 
     expect(a.nodes).toHaveLength(17);
     expect(a.nodes.map((n) => n.nodeKind)).toEqual([
       'action', 'artifact', 'card', 'cloud', 'component', 'database',
-      // `file` is mapped to `artifact` for visual reuse.
-      'artifact', 'folder', 'frame', 'hexagon', 'node', 'package',
+      'file', 'folder', 'frame', 'hexagon', 'node', 'package',
       'process', 'queue', 'rectangle', 'stack', 'storage',
     ]);
     for (const n of a.nodes) expect(n.children).toEqual([]);
@@ -812,8 +808,7 @@ describe('deployment parser — 17 shape keywords + inline style + nesting', () 
     // Walk the chain and assert each level's kind matches the keyword used.
     const expectedKinds: string[] = [
       'action', 'artifact', 'card', 'cloud', 'component', 'database',
-      // `file` maps to `artifact`.
-      'artifact', 'folder', 'frame', 'hexagon', 'node', 'package',
+      'file', 'folder', 'frame', 'hexagon', 'node', 'package',
       'process', 'queue', 'rectangle', 'stack', 'storage',
     ];
     let cur = a.nodes[0]!;

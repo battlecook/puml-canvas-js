@@ -8,6 +8,9 @@ const DIA_HALF = 6;
 const ARROW_LEN = 10;
 const ARROW_HALF = 5;
 
+const SQUARE = 8;
+const PLUS_R = 7;
+
 const COLOR = '#222';
 const FILL_WHITE = '#fff';
 
@@ -21,6 +24,10 @@ export function markerLength(m: EndMarker): number {
     case 'triangle':       return TRI_LEN;
     case 'diamond-filled':
     case 'diamond-open':   return DIA_LEN;
+    case 'square':         return SQUARE;
+    case 'plus':           return PLUS_R * 2;
+    case 'cross':
+    case 'crow':
     case 'arrow':          return 0;
     case 'none':           return 0;
   }
@@ -46,6 +53,50 @@ export function drawMarker(m: EndMarker, end: Vec, prev: Vec, colorOverride?: st
           [a2.x, a2.y],
         ],
         style: { stroke: color, strokeWidth: 1.2, fill: 'none' },
+      };
+    }
+    case 'square': {
+      const back = sub(end, scale(dir, SQUARE));
+      const side = scale(p, SQUARE / 2);
+      return {
+        type: 'polygon',
+        points: [add(end, side), add(back, side), sub(back, side), sub(end, side)].map((v): [number, number] => [v.x, v.y]),
+        style: { stroke: color, strokeWidth: 1, fill: FILL_WHITE },
+      };
+    }
+    case 'crow': {
+      // Three toes on the box, meeting away from it.
+      const heel = sub(end, scale(dir, ARROW_LEN));
+      const a = add(end, scale(p, ARROW_HALF));
+      const b = sub(end, scale(p, ARROW_HALF));
+      return {
+        type: 'polyline', points: [[a.x, a.y], [heel.x, heel.y], [b.x, b.y]],
+        style: { stroke: color, strokeWidth: 1.2, fill: 'none' },
+      };
+    }
+    case 'cross': {
+      const at = (along: number, side: number): string => {
+        const v = add(sub(end, scale(dir, along)), scale(p, side));
+        return `${v.x} ${v.y}`;
+      };
+      return {
+        type: 'path', d: `M ${at(4, -4)} L ${at(12, 4)} M ${at(4, 4)} L ${at(12, -4)}`,
+        style: { stroke: color, strokeWidth: 1.2, fill: 'none' },
+      };
+    }
+    case 'plus': {
+      const c = sub(end, scale(dir, PLUS_R));
+      const line = (d: Vec): Shape => ({
+        type: 'line',
+        x1: c.x - d.x * PLUS_R, y1: c.y - d.y * PLUS_R, x2: c.x + d.x * PLUS_R, y2: c.y + d.y * PLUS_R,
+        style: { stroke: color, strokeWidth: 1 },
+      });
+      return {
+        type: 'group',
+        children: [
+          { type: 'circle', cx: c.x, cy: c.y, r: PLUS_R, style: { stroke: color, strokeWidth: 1, fill: FILL_WHITE } },
+          line(dir), line(p),
+        ],
       };
     }
     case 'triangle': {

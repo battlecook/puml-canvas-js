@@ -4,9 +4,12 @@ import type {
   ContainerNode,
   ContainerNodeKind,
   ContainerRelationship,
+  MapEntry,
 } from '../../ast/container.js';
 import type { LabelBlock } from '../../ast/usecase.js';
 import { parseRelationship } from '../class/relationships.js';
+import { readSkin, resolveSkin, type Skin } from '../common/skin.js';
+import { parseNoteAt, stripNonContent } from '../common/source.js';
 
 export const WRAPPER = /^@(start|end)\w+/i;
 export const LINE_COMMENT = /^\s*'/;
@@ -23,40 +26,12 @@ export const FOOTER_INLINE = /^footer\s+(.+?)\s*$/i;
 // was never declared.
 export const REMOVE_STMT = /^remove\s+(\S+)\s*$/i;
 
-// `note <side> of <anchor> : <text>` — single-line attached note. The anchor
-// accepts a bare id, a `"quoted"` form, or the component shorthand `[Name]`
-// (PlantUML treats all three as the same node).
-//   m[1] = side, m[2] = anchor, m[3] = body
-export const NOTE_OF_INLINE =
-  /^note\s+(left|right|top|bottom)\s+of\s+("[^"]+"|\[[^\]]+\]|\S+)\s*:\s*(.*)$/i;
-// `note <side> of <anchor>` (with body on following lines, terminated by
-// `end note`). Same capture indexes as NOTE_OF_INLINE minus the body.
-export const NOTE_OF_BLOCK =
-  /^note\s+(left|right|top|bottom)\s+of\s+("[^"]+"|\[[^\]]+\]|\S+)\s*$/i;
 // Free-standing inline note with an id: `note "Display" as N : body`.
 // Rarely used in practice but accepted for parity with PlantUML. The id is
 // captured at m[3] and the body at m[4]; the optional quoted display label
 // at m[1] (or the bare form at m[2]) becomes the rendered title prefix.
 export const NOTE_AS_INLINE =
   /^note\s+(?:"([^"]+)"|(\S+))\s+as\s+(\S+)\s*:\s*(.*)$/i;
-// Free-standing block note with an id: `note as N` ... `end note`. The body
-// is collected line-by-line (mirrors NOTE_OF_BLOCK) until the terminator;
-// no anchor is attached so layout treats it as a regular flow node.
-export const NOTE_AS_BLOCK = /^note\s+as\s+(\S+)\s*$/i;
-export const NOTE_END = /^end\s+note\s*$/i;
-
-/**
- * Strip the wrapping characters off a note anchor reference so the result is
- * the same id the corresponding node declaration would have produced. PlantUML
- * allows `note right of C`, `note right of [C]` and `note right of "C"` to
- * point at the same node, so we collapse all three forms here.
- */
-export function resolveNoteAnchor(raw: string): string {
-  const t = raw.trim();
-  if (t.startsWith('[') && t.endsWith(']')) return t.slice(1, -1).trim();
-  if (t.startsWith('"') && t.endsWith('"')) return t.slice(1, -1).trim();
-  return t;
-}
 
 /**
  * Expand `\n` escape sequences in a note body into real newlines so layout
@@ -256,304 +231,305 @@ export interface ContainerParserOptions {
   diagramKind: ContainerAst['kind'];
   defaultNodeKind: ContainerNodeKind;
   tryDecl: (text: string) => DeclResult | null;
-  normalizeEndpoint?: (raw: string) => NormalizedEndpoint;
-  tryAttributeLine?: (text: string, byId: Map<string, ContainerNode>) => boolean;
+  normalizeEndpoint: (raw: string) => NormalizedEndpoint;
   /**
-   * When `true`, after parsing completes, any node that was implicitly
-   * created from a bare-id relationship endpoint (no explicit declaration,
-   * no `[brackets]`) is promoted to `nodeKind: 'interface'`. PlantUML uses
-   * this rule in component diagrams so `[Comp] --> HTTP` renders `HTTP` as
-   * a small lollipop circle when nothing declared it.
+   * Promote bare, never-declared relationship ends to interfaces, as component
+   * diagrams do for `[Comp] --> HTTP`.
    */
   autoInterfaceFromBare?: boolean;
 }
 
-export function runContainerParser(source: string, opts: ContainerParserOptions): ContainerAst {
-  const ast: ContainerAst = {
-    kind: opts.diagramKind,
-    title: '',
-    nodes: [],
-    relationships: [],
-  };
-  const byId = new Map<string, ContainerNode>();
-  const parentStack: ContainerNode[] = [];
-  const removedIds = new Set<string>();
-  let noteAnonCounter = 0;
-  // Tracks ids that were created implicitly by a bare-id relationship
-  // endpoint (no `[brackets]`, no explicit declaration). The interface
-  // auto-promotion post-pass converts these to `nodeKind: 'interface'` so
-  // PlantUML's `[Comp] --> HTTP` shorthand renders `HTTP` as a small
-  // lollipop circle when nothing ever declared it.
-  const bareEndpointIds = new Set<string>();
-  // Ids that received an explicit declaration (`component X`, `interface X`,
-  // `[X]`, etc.). Used by the auto-interface post-pass to skip nodes that
-  // were declared, even if they were also referenced by a bare relationship.
-  const explicitlyDeclaredIds = new Set<string>();
-  // Active note block — covers both attached (`note <side> of X` ... `end
-  // note`, populated `anchorId`/`anchorSide`) and free-standing
-  // (`note as N` ... `end note`, populated `freeId`) forms. The discriminator
-  // is `freeId !== undefined`. Mirrors the usecase parser's collection state.
-  let activeNoteBlock: {
-    anchorId?: string;
-    anchorSide?: 'left' | 'right' | 'top' | 'bottom';
-    freeId?: string;
-    bodyLines: string[];
-  } | null = null;
-  // Pre-join continuation lines for multi-line bracket labels (`folder X [\n
-  // line one\n ---\n line two\n]`) so the per-line declaration matchers see
-  // one logical line with `\n`s embedded in the bracket content. Then split
-  // any `{` / `}` braces that share a line with their declaration so deeply
-  // nested one-liners (`cloud { node { stack { } } }`) reach the per-line
-  // loop as one declaration per logical line.
-  const lines = splitBraceBoundaries(
-    joinBracketContinuations(source.split(/\r\n|\r|\n/)),
-  );
+const BLOCK_DECL = /^\s*(object|map|json)\b.*\{\s*$/i;
+const SPECIAL = /^(?:skinparam|hide|show|scale|allowmixing|left to right|top to bottom|!|header|caption|center|right header|left header)\b/i;
 
-  const addNode = (node: ContainerNode): ContainerNode => {
-    const existing = byId.get(node.id);
-    if (existing) {
-      if (existing.nodeKind === opts.defaultNodeKind && node.nodeKind !== opts.defaultNodeKind) {
-        existing.nodeKind = node.nodeKind;
-      }
-      if (!existing.name && node.name) existing.name = node.name;
-      return existing;
+/** Cut `object|map|json X { … }` bodies out before braces get interpreted. */
+function extractBodies(source: string): { lines: string[]; bodies: string[][] } {
+  const input = source.split(/\r\n|\r|\n/);
+  const lines: string[] = [];
+  const bodies: string[][] = [];
+  for (let i = 0; i < input.length; i++) {
+    const line = input[i]!;
+    if (!BLOCK_DECL.test(line)) {
+      lines.push(line);
+      continue;
     }
+    const body: string[] = [];
+    let depth = 1;
+    while (++i < input.length) {
+      const text = input[i]!.trim();
+      depth += (text.match(/\{/g) ?? []).length - (text.match(/\}/g) ?? []).length;
+      if (depth <= 0) break;
+      body.push(text);
+    }
+    lines.push(`${line.trim().slice(0, -1).trimEnd()} \u0001${bodies.length}`);
+    bodies.push(body);
+  }
+  return { lines, bodies };
+}
+
+/** Flatten JSON into table rows; nesting shows as indentation. */
+function jsonEntries(body: string[]): MapEntry[] {
+  let value: unknown;
+  try {
+    value = JSON.parse(`{${body.join('\n')}}`);
+  } catch {
+    return body.map((line) => ({ key: line, value: '' }));
+  }
+  const rows: MapEntry[] = [];
+  const walk = (v: object, depth: number): void => {
+    for (const [key, val] of Object.entries(v) as Array<[string, unknown]>) {
+      const label = '\u00a0\u00a0'.repeat(depth) + key;
+      if (Array.isArray(val) && val.every((x) => x === null || typeof x !== 'object')) {
+        rows.push({ key: label, value: val.map(String).join('\n') });
+      } else if (val !== null && typeof val === 'object') {
+        rows.push({ key: label, value: '' });
+        walk(val, depth + 1);
+      } else rows.push({ key: label, value: String(val) });
+    }
+  };
+  walk(value as object, 0);
+  return rows;
+}
+
+const MAP_LINK = /^(.+?)\s+(\*-+>)\s*(\S+)\s*$/;
+
+/** `styling` is where skinparams are read from, when `source` had them removed. */
+export function runContainerParser(source: string, opts: ContainerParserOptions, styling = source): ContainerAst {
+  const ast: ContainerAst = { kind: opts.diagramKind, title: '', nodes: [], relationships: [] };
+  const byId = new Map<string, ContainerNode>();
+  const parentOf = new Map<string, ContainerNode | undefined>();
+  /** Open containers; `undefined` marks a `together` group at root level. */
+  const parentStack: Array<ContainerNode | undefined> = [];
+  const removed = new Set<string>();
+  /** Nodes created by a bare relationship end and not declared so far. */
+  const implicit = new Set<string>();
+  const skin = readSkin(styling);
+  let noteCount = 0;
+  let anonymous = 0;
+  let last: string | undefined;
+
+  const { lines: withoutBodies, bodies } = extractBodies(stripNonContent(source));
+  const lines = splitBraceBoundaries(joinBracketContinuations(withoutBodies));
+
+  const siblings = (parent: ContainerNode | undefined): ContainerNode[] => parent?.children ?? ast.nodes;
+  const insert = (node: ContainerNode, parent: ContainerNode | undefined): ContainerNode => {
     byId.set(node.id, node);
-    const parent = parentStack[parentStack.length - 1];
-    if (parent) {
-      parent.children.push(node);
-    } else {
-      ast.nodes.push(node);
-    }
+    parentOf.set(node.id, parent);
+    siblings(parent).push(node);
     return node;
   };
 
-  for (const raw of lines) {
-    const text = raw.trim();
-    // When inside an active `note <side> of X` ... `end note` block, every
-    // line (including blank lines) is consumed as body content until the
-    // terminator. Body lines are stored trimmed so leading whitespace from
-    // indented blocks doesn't leak into the rendered note.
-    if (activeNoteBlock) {
-      if (NOTE_END.test(text)) {
-        const body = activeNoteBlock.bodyLines.join('\n');
-        const isFree = activeNoteBlock.freeId !== undefined;
-        const id = isFree
-          ? activeNoteBlock.freeId!
-          : `__container_note_${noteAnonCounter++}`;
-        const note: ContainerNode = {
-          id,
-          name: body,
-          nodeKind: 'note',
-          attributes: [],
-          children: [],
-          text: body,
-        };
-        if (!isFree) {
-          note.anchorId = activeNoteBlock.anchorId!;
-          note.anchorSide = activeNoteBlock.anchorSide!;
-        }
-        addNodeAtRoot(ast, byId, note);
-        if (isFree) explicitlyDeclaredIds.add(id);
-        activeNoteBlock = null;
-      } else {
-        activeNoteBlock.bodyLines.push(text);
-      }
-      continue;
+  const declare = (node: ContainerNode): ContainerNode => {
+    const parent = parentStack[parentStack.length - 1];
+    const existing = byId.get(node.id);
+    if (!existing) return insert(node, parent);
+    if (implicit.delete(node.id)) {
+      // Seen in a relationship first: the declaration decides kind and place.
+      const from = siblings(parentOf.get(node.id));
+      from.splice(from.indexOf(existing), 1);
+      Object.assign(existing, node);
+      return insert(existing, parent);
     }
-    if (!text) continue;
-    if (LINE_COMMENT.test(text)) continue;
-    if (WRAPPER.test(text)) continue;
+    const { id: _id, name: _name, nodeKind, attributes, children: _children, ...rest } = node;
+    if (existing.nodeKind === opts.defaultNodeKind) existing.nodeKind = nodeKind;
+    existing.attributes.push(...attributes);
+    return Object.assign(existing, rest);
+  };
 
+  /** Find what a relationship end refers to: an id, a display name or `Map::row`. */
+  const lookup = (name: string): string | undefined => {
+    if (byId.has(name)) return name;
+    for (const n of byId.values()) if (n.name === name) return n.id;
+    const row = name.lastIndexOf('::');
+    if (row > 0 && byId.has(name.slice(0, row))) return name.slice(0, row);
+    const path = name.split('.');
+    const leaf = path[path.length - 1]!;
+    if (path.length > 1 && parentOf.get(leaf)?.id === path[path.length - 2]) return leaf;
+    return undefined;
+  };
+
+  const endpoint = (raw: string): string => {
+    const end = opts.normalizeEndpoint(raw);
+    const known = lookup(end.name);
+    if (known !== undefined) return known;
+    const node: ContainerNode = {
+      id: end.name, name: unescapeLabel(end.name), nodeKind: end.nodeKind ?? opts.defaultNodeKind,
+      attributes: [], children: [],
+    };
+    if (end.explicit) declare(node);
+    else {
+      insert(node, parentStack[parentStack.length - 1]);
+      implicit.add(node.id);
+    }
+    return node.id;
+  };
+
+  const addNote = (note: Partial<ContainerNode> & { text: string }, id?: string): void => {
+    const node: ContainerNode = {
+      id: id ?? `__container_note_${noteCount++}`, name: note.text, nodeKind: 'note', attributes: [], children: [], ...note,
+    };
+    if (!byId.has(node.id)) insert(node, undefined);
+  };
+
+  const relate = (text: string): boolean => {
+    // `() Name` as an end: the name alone identifies the interface.
+    const rel = parseRelationship(text.replace(/(^|\s)\(\)\s*(?=["\w])/g, '$1'));
+    if (!rel) return false;
+    const out: ContainerRelationship = {
+      source: endpoint(rel.source),
+      target: endpoint(rel.target),
+      arrowToken: rel.arrowToken,
+      style: rel.style,
+      sourceMarker: rel.sourceMarker,
+      targetMarker: rel.targetMarker,
+      label: unescapeLabel(rel.label),
+    };
+    if (rel.sourceMult) out.sourceMult = rel.sourceMult;
+    if (rel.targetMult) out.targetMult = rel.targetMult;
+    if (rel.direction) out.direction = rel.direction;
+    if (rel.lineColor) out.lineColor = rel.lineColor;
+    if (rel.textColor) out.textColor = rel.textColor;
+    if (rel.lineWidth) out.lineWidth = rel.lineWidth;
+    if (rel.lineStyle) out.lineStyle = rel.lineStyle;
+    ast.relationships.push(out);
+    return true;
+  };
+
+  const fillBody = (node: ContainerNode, body: string[]): void => {
+    const rows = body.filter((l) => l && !LINE_COMMENT.test(l));
+    if (node.nodeKind === 'json') node.mapEntries = jsonEntries(rows);
+    else if (node.nodeKind === 'map') {
+      node.mapEntries = [];
+      for (const row of rows) {
+        const link = MAP_LINK.exec(row);
+        const cut = row.indexOf('=>');
+        if (link) {
+          node.mapEntries.push({ key: link[1]!, value: '' });
+          relate(`${JSON.stringify(node.id)} ${link[2]} ${link[3]}`);
+        } else if (cut > 0) {
+          node.mapEntries.push({ key: row.slice(0, cut).trim(), value: row.slice(cut + 2).trim() });
+        }
+      }
+    } else node.attributes.push(...rows);
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    let text = lines[i]!.trim();
+    if (!text || LINE_COMMENT.test(text) || WRAPPER.test(text)) continue;
     if (BLOCK_CLOSE.test(text)) {
       parentStack.pop();
       continue;
     }
 
-    // Attached-note declarations are checked before the generic decl /
-    // relationship parsers since a `note <side> of X` line would otherwise
-    // fall through to `parseRelationship` and emit a spurious relationship
-    // between `note` and the rest of the line.
-    let noteMatch: RegExpExecArray | null;
-    if ((noteMatch = NOTE_OF_INLINE.exec(text))) {
-      const side = noteMatch[1]!.toLowerCase() as 'left' | 'right' | 'top' | 'bottom';
-      const anchorId = resolveNoteAnchor(noteMatch[2]!);
-      const body = unescapeNoteBody(noteMatch[3]!.trim());
-      const id = `__container_note_${noteAnonCounter++}`;
-      addNodeAtRoot(ast, byId, {
-        id,
-        name: body,
-        nodeKind: 'note',
-        attributes: [],
-        children: [],
-        text: body,
-        anchorId,
-        anchorSide: side,
-      });
+    if (/^note\b/i.test(text)) {
+      // `note right of [Some Component]`: quote the target for the note parser.
+      const quoted = text.replace(/(\sof\s+)\[([^\]]+)\]/i, '$1"$2"');
+      const parsed = parseNoteAt([quoted, ...lines.slice(i + 1)], 0);
+      if (parsed) {
+        const { note, onLink } = parsed;
+        i += parsed.end;
+        const color = note.color ? { fill: note.color } : {};
+        if (note.alias) addNote({ text: note.text, ...color }, note.alias);
+        else if (onLink) {
+          addNote({ text: note.text, anchorSide: note.side, anchorLink: ast.relationships.length - 1, ...color });
+        } else {
+          const anchorId = note.target ?? last;
+          if (anchorId !== undefined) addNote({ text: note.text, anchorId, anchorSide: note.side, ...color });
+        }
+        continue;
+      }
+      const named = NOTE_AS_INLINE.exec(text);
+      if (named) {
+        addNote({ text: unescapeNoteBody(named[4]!.trim()) }, named[3]!);
+        continue;
+      }
+    }
+
+    let m: RegExpExecArray | null;
+    if ((m = TITLE.exec(text))) {
+      ast.title = unescapeLabel(m[1]!.trim());
       continue;
     }
-    if ((noteMatch = NOTE_OF_BLOCK.exec(text))) {
-      const side = noteMatch[1]!.toLowerCase() as 'left' | 'right' | 'top' | 'bottom';
-      const anchorId = resolveNoteAnchor(noteMatch[2]!);
-      activeNoteBlock = { anchorId, anchorSide: side, bodyLines: [] };
+    if (/^title$/i.test(text)) {
+      const body: string[] = [];
+      while (++i < lines.length && !/^end\s*title$/i.test(lines[i]!.trim())) body.push(lines[i]!.trim());
+      ast.title = body.join('\n');
       continue;
     }
-    // Free-standing inline note with an id: `note "Display" as N : body`.
-    // The optional display label at m[1]/m[2] is currently unused — the
-    // body itself becomes the rendered text. The id is treated as an
-    // explicit declaration so a later dashed link (`C .. N`) connects to
-    // this node instead of conjuring a fresh component.
-    if ((noteMatch = NOTE_AS_INLINE.exec(text))) {
-      const id = noteMatch[3]!;
-      const body = unescapeNoteBody(noteMatch[4]!.trim());
-      addNodeAtRoot(ast, byId, {
-        id,
-        name: body,
-        nodeKind: 'note',
-        attributes: [],
-        children: [],
-        text: body,
-      });
-      explicitlyDeclaredIds.add(id);
+    if ((m = FOOTER_INLINE.exec(text))) {
+      ast.footer = m[1]!.trim();
       continue;
     }
-    // Free-standing block note with an id: `note as N` ... `end note`.
-    // Body lines are collected verbatim until the terminator. The id is
-    // recorded as explicitly declared so relationships (`C .. N`) bind to
-    // this node and the auto-interface post-pass leaves it alone.
-    if ((noteMatch = NOTE_AS_BLOCK.exec(text))) {
-      activeNoteBlock = { freeId: noteMatch[1]!, bodyLines: [] };
+    if ((m = REMOVE_STMT.exec(text))) {
+      removed.add(m[1]!);
+      continue;
+    }
+    if (/^left to right direction$/i.test(text)) ast.direction = 'LR';
+    if (/^hide\s+stereotypes?$/i.test(text)) ast.hideStereotypes = true;
+    if (SPECIAL.test(text)) continue;
+    if (/^together\b[^{]*\{$/i.test(text)) {
+      parentStack.push(parentStack[parentStack.length - 1]);
       continue;
     }
 
-    const tm = TITLE.exec(text);
-    if (tm) {
-      ast.title = tm[1]!.trim();
-      continue;
-    }
-
-    const fm = FOOTER_INLINE.exec(text);
-    if (fm) {
-      ast.footer = fm[1]!.trim();
-      continue;
-    }
-
-    // `remove <id>` — collect ids to drop in a post-pass. Mirrors the
-    // class-diagram form (Task #30); silently ignored when the id was never
-    // declared. Checked before `tryDecl` so a node literally named `remove`
-    // would still need to be quoted, which matches PlantUML.
-    const rmm = REMOVE_STMT.exec(text);
-    if (rmm) {
-      removedIds.add(rmm[1]!);
-      continue;
-    }
-
+    const marker = /\s*\u0001(\d+)$/.exec(text);
+    if (marker) text = text.slice(0, marker.index);
     const decl = opts.tryDecl(text);
     if (decl) {
-      const stored = addNode(decl.node);
-      explicitlyDeclaredIds.add(stored.id);
-      if (decl.hasOpenBrace) parentStack.push(stored);
+      if (!decl.node.id) decl.node.id = `__anonymous_${anonymous++}`;
+      const node = declare(decl.node);
+      last = node.id;
+      if (marker) fillBody(node, bodies[Number(marker[1])]!);
+      if (decl.hasOpenBrace) parentStack.push(node);
       continue;
     }
 
-    if (opts.tryAttributeLine?.(text, byId)) continue;
-
-    const rel = parseRelationship(text);
-    if (rel) {
-      const left: NormalizedEndpoint =
-        opts.normalizeEndpoint?.(rel.source) ?? { name: rel.source };
-      const right: NormalizedEndpoint =
-        opts.normalizeEndpoint?.(rel.target) ?? { name: rel.target };
-
-      const makeNode = (name: string, nodeKind?: ContainerNodeKind): ContainerNode => ({
-        id: name,
-        name,
-        nodeKind: nodeKind ?? opts.defaultNodeKind,
-        attributes: [],
-        children: [],
-      });
-
-      // Explicit endpoints (e.g. `[Name]` form) are treated as declarations
-      // and join the active container (Bug C). Bare-id endpoints stay at
-      // root and are recorded for the auto-interface post-pass (Bug B2).
-      const placeEndpoint = (ep: NormalizedEndpoint): void => {
-        if (byId.has(ep.name)) {
-          if (ep.explicit) explicitlyDeclaredIds.add(ep.name);
-          return;
-        }
-        const node = makeNode(ep.name, ep.nodeKind);
-        if (ep.explicit) {
-          addNode(node);
-          explicitlyDeclaredIds.add(ep.name);
-        } else {
-          addNodeAtRoot(ast, byId, node);
-          bareEndpointIds.add(ep.name);
-        }
-      };
-
-      placeEndpoint(left);
-      placeEndpoint(right);
-      const cRel: ContainerRelationship = {
-        source: left.name,
-        target: right.name,
-        arrowToken: rel.arrowToken,
-        style: rel.style,
-        sourceMarker: rel.sourceMarker,
-        targetMarker: rel.targetMarker,
-        label: rel.label,
-      };
-      ast.relationships.push(cRel);
+    // `Name : attribute` on an object declared earlier.
+    if ((m = /^("[^"]+"|\S+)\s*:\s*(.+)$/.exec(text))) {
+      const node = byId.get(m[1]!.replace(/^"|"$/g, ''));
+      if (node?.nodeKind === 'object') {
+        node.attributes.push(m[2]!.trim());
+        continue;
+      }
     }
+    relate(text);
   }
 
-  // Auto-interface promotion (Bug B2): in component diagrams, a relationship
-  // endpoint that was never declared and never written in bracket form is
-  // rendered as an interface (small lollipop circle). Restricted to the
-  // component diagram via the `autoInterfaceFromBare` flag because deployment
-  // and object diagrams don't have an interface visual.
   if (opts.autoInterfaceFromBare) {
-    for (const id of bareEndpointIds) {
-      if (explicitlyDeclaredIds.has(id)) continue;
-      const node = byId.get(id);
-      if (!node) continue;
-      // Only promote when the node still carries the parser's default kind —
-      // a normalizeEndpoint that already chose a specific kind wins.
-      if (node.nodeKind === opts.defaultNodeKind) {
-        node.nodeKind = 'interface';
-      }
+    for (const id of implicit) {
+      const node = byId.get(id)!;
+      if (node.nodeKind === opts.defaultNodeKind) node.nodeKind = 'interface';
     }
   }
 
-  // Apply `remove <id>` statements: walk the node tree dropping any node
-  // (root or nested) whose id is in `removedIds`, then drop relationships
-  // that reference a removed endpoint. Unknown ids are silently ignored.
-  if (removedIds.size > 0) {
-    const filterNodes = (nodes: ContainerNode[]): ContainerNode[] => {
-      const kept: ContainerNode[] = [];
-      for (const n of nodes) {
-        if (removedIds.has(n.id)) continue;
-        if (n.children.length > 0) n.children = filterNodes(n.children);
-        kept.push(n);
-      }
-      return kept;
-    };
-    ast.nodes = filterNodes(ast.nodes);
-    ast.relationships = ast.relationships.filter(
-      (r) => !removedIds.has(r.source) && !removedIds.has(r.target),
-    );
+  if (removed.size > 0) {
+    const keep = (nodes: ContainerNode[]): ContainerNode[] => nodes.filter((n) => {
+      n.children = keep(n.children);
+      return !removed.has(n.id);
+    });
+    ast.nodes = keep(ast.nodes);
+    ast.relationships = ast.relationships.filter((r) => !removed.has(r.source) && !removed.has(r.target));
   }
 
+  applySkin(ast, skin);
   return ast;
 }
 
-function addNodeAtRoot(
-  ast: ContainerAst,
-  byId: Map<string, ContainerNode>,
-  node: ContainerNode,
-): void {
-  if (byId.has(node.id)) return;
-  byId.set(node.id, node);
-  ast.nodes.push(node);
+/** Fill in style fields the source did not set on the element itself. */
+export function applySkin(ast: ContainerAst, skin: Skin): void {
+  if (skin.globals.get('componentstyle')) ast.componentStyle = skin.globals.get('componentstyle')!.toLowerCase();
+  if (skin.rules.length === 0) return;
+  const visit = (n: ContainerNode): void => {
+    n.children.forEach(visit);
+    const props = resolveSkin(skin, n.nodeKind, n.stereotype?.split(',') ?? []);
+    if (props.fill && !n.fill && !n.color) n.fill = props.fill;
+    if (props.stroke && !n.lineColor) n.lineColor = props.stroke;
+    if (props.text && !n.textColor) n.textColor = props.text;
+    if (props.lineStyle && !n.lineStyle) n.lineStyle = props.lineStyle;
+    if (props.lineWidth) n.lineWidth = props.lineWidth;
+    if (props.round !== undefined) n.round = props.round;
+  };
+  ast.nodes.forEach(visit);
 }
 
 export function extractName(quoted: string | undefined, bare: string | undefined): string {
@@ -685,6 +661,6 @@ export const SHAPE_KIND_KEYWORDS =
  * are folded-page silhouettes).
  */
 export function mapShapeKind(token: string): ContainerNodeKind {
-  if (token === 'file') return 'artifact';
+  if (token === 'circle') return 'interface';
   return token as ContainerNodeKind;
 }

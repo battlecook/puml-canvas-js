@@ -8,16 +8,6 @@ import type {
 import type { Scene, Shape } from '../../scene/types.js';
 import { measureText } from '../sequence/measure.js';
 import {
-  assignLayers,
-  buildLayoutEdges,
-  groupByLayer,
-  insertDummies,
-  minimizeCrossings,
-  removeCycles,
-  assignCoordinates,
-  type DrawableEdge,
-} from './sugiyama.js';
-import {
   SELF_LOOP_OUT,
   computeLateralOffsets,
   drawLayeredEdge,
@@ -26,8 +16,10 @@ import {
 import { translateShapes } from '../common/shapes.js';
 import { placeNotes } from '../common/notes.js';
 import { expandTextShapes, richText } from '../common/text.js';
-import { layoutPackages, type PackagedLayout } from './packages.js';
-import type { BoxSize, EdgeStyle, NodeCenter, Position } from '../common/types.js';
+import { layoutClusters, shiftLevel, type ClusterLayout, type LevelResult } from '../common/clusters.js';
+import { PAGE_PAD, layoutLevel } from '../common/levels.js';
+import { packageFrame } from './packages.js';
+import type { BoxSize, EdgeStyle, Position } from '../common/types.js';
 
 const BOX_PAD_X = 10;
 const BOX_PAD_Y = 8;
@@ -48,12 +40,6 @@ const VIS_COLOR_PROTECTED = '#e3b505';
 const VIS_COLOR_PACKAGE = '#3777c8';
 const VIS_COLOR_PUBLIC = '#3aac3d';
 const MIN_BOX_W = 120;
-const HORIZONTAL_GAP = 30;
-const VERTICAL_GAP = 30;
-const LAYER_GAP = 60;
-const DUMMY_GAP = 12;
-const PAGE_PAD = 16;
-const MAX_PAGE_W = 1200;
 const TITLE_FONT = 16;
 const TITLE_GAP = 8;
 const EDGE_LABEL_FONT = 11;
@@ -134,19 +120,10 @@ export function layoutClass(ast: ClassAst): Scene {
 
   const direction: 'TB' | 'LR' = ast.direction === 'LR' ? 'LR' : 'TB';
 
-  const layoutLevel = (
-    classes: ClassDecl[], levelSizes: Map<string, BoxSize>, rels: ClassRelationship[], top: number,
-  ): BaseLayoutResult => {
-    const level: ClassAst = { ...ast, classes };
-    return rels.length === 0
-      ? layoutGridResult(level, levelSizes, top)
-      : layoutLayeredResult(level, levelSizes, top, rels, direction);
-  };
-
-  let base: BaseLayoutResult;
-  let packaged: PackagedLayout | undefined;
+  let base: LevelResult;
+  let packaged: ClusterLayout | undefined;
   if (ast.packages.length === 0) {
-    base = layoutLevel(ast.classes, sizes, nonLoops, titleHeight);
+    base = shiftLevel(layoutLevel(ast.classes.map((c) => c.id), sizes, nonLoops, direction), titleHeight);
   } else {
     // Self-loops hang off the right edge; give them room inside the package.
     const roomy = new Map(sizes);
@@ -154,26 +131,17 @@ export function layoutClass(ast: ClassAst): Scene {
       const sz = sizes.get(r.source);
       if (sz) roomy.set(r.source, { ...sz, w: sz.w + SELF_LOOP_OUT + 28 });
     }
-    packaged = layoutPackages(
-      ast, roomy, nonLoops, PAGE_PAD,
-      (ids, levelSizes, rels) => layoutLevel(
-        ids.map((id) => ({ id }) as ClassDecl), levelSizes, rels, 0),
-      (rel) => {
-        const edge = buildLayoutEdges([rel])[0]!;
-        return { fromId: edge.from, toId: edge.to, waypoints: [], rel: edge.rel, reversed: edge.reversed };
-      },
-    );
+    packaged = layoutClusters({
+      items: ast.classes.map((c) => ({ id: c.id, parentId: c.packageId })),
+      clusters: ast.packages.map((p) => ({ id: p.id, parentId: p.parentId, frame: packageFrame(p) })),
+      sizes: roomy,
+      rels: nonLoops,
+      pagePad: PAGE_PAD,
+      layoutLevel: (ids, levelSizes, rels) => layoutLevel(ids, levelSizes, rels, direction),
+    });
     sizes = new Map([...packaged.sizes, ...sizes]);
-    const shift = <T extends { y?: number; cy?: number }>(p: T): T =>
-      ({ ...p, ...(p.y !== undefined ? { y: p.y + titleHeight } : {}), ...(p.cy !== undefined ? { cy: p.cy + titleHeight } : {}) });
     translateShapes(packaged.frames, 0, titleHeight);
-    base = {
-      positions: new Map([...packaged.positions].map(([id, p]) => [id, shift(p)])),
-      centers: new Map([...packaged.centers].map(([id, c]) => [id, shift(c)])),
-      drawable: packaged.drawable,
-      width: packaged.width,
-      height: packaged.height + titleHeight,
-    };
+    base = shiftLevel(packaged, titleHeight);
     shapes.push(...packaged.frames);
   }
 
@@ -222,39 +190,8 @@ export function layoutClass(ast: ClassAst): Scene {
   return { ...canvas, background: '#fff', children: expandTextShapes(shapes) };
 }
 
-interface BaseLayoutResult {
-  positions: Map<string, Position>;
-  width: number;
-  height: number;
-  drawable?: DrawableEdge[];
-  centers?: Map<string, NodeCenter>;
-}
 
-function layoutGridResult(
-  ast: ClassAst,
-  sizes: Map<string, BoxSize>,
-  titleHeight: number,
-): BaseLayoutResult {
-  const grid = layoutGrid(ast, sizes, titleHeight);
-  return { positions: grid.positions, width: grid.width, height: grid.height };
-}
 
-function layoutLayeredResult(
-  ast: ClassAst,
-  sizes: Map<string, BoxSize>,
-  titleHeight: number,
-  rels: ClassRelationship[],
-  direction: 'TB' | 'LR',
-): BaseLayoutResult {
-  const layered = layoutLayered(ast, sizes, titleHeight, rels, direction);
-  return {
-    positions: layered.positions,
-    width: layered.width,
-    height: layered.height,
-    drawable: layered.drawable,
-    centers: layered.centers,
-  };
-}
 
 function selfLoopExtraWidth(
   loops: ClassRelationship[],
@@ -295,158 +232,9 @@ function appendTitle(ast: ClassAst, shapes: Shape[], width: number): void {
   });
 }
 
-interface LayoutResult {
-  positions: Map<string, Position>;
-  width: number;
-  height: number;
-}
 
-function layoutGrid(ast: ClassAst, sizes: Map<string, BoxSize>, titleHeight: number): LayoutResult {
-  type Row = { startIdx: number; widths: number[]; height: number };
-  const rows: Row[] = [];
-  let curRow: Row = { startIdx: 0, widths: [], height: 0 };
-  let curRowWidth = 0;
 
-  for (let i = 0; i < ast.classes.length; i++) {
-    const sz = sizes.get(ast.classes[i]!.id)!;
-    const widthIfAdded =
-      curRow.widths.length === 0 ? sz.w : curRowWidth + HORIZONTAL_GAP + sz.w;
-    if (curRow.widths.length > 0 && widthIfAdded > MAX_PAGE_W - PAGE_PAD * 2) {
-      rows.push(curRow);
-      curRow = { startIdx: i, widths: [sz.w], height: sz.h };
-      curRowWidth = sz.w;
-    } else {
-      curRow.widths.push(sz.w);
-      curRow.height = Math.max(curRow.height, sz.h);
-      curRowWidth = widthIfAdded;
-    }
-  }
-  if (curRow.widths.length > 0) rows.push(curRow);
 
-  const positions = new Map<string, Position>();
-  let cursorY = PAGE_PAD + titleHeight;
-  let totalW = PAGE_PAD * 2;
-  for (const row of rows) {
-    let cursorX = PAGE_PAD;
-    for (let k = 0; k < row.widths.length; k++) {
-      const idx = row.startIdx + k;
-      positions.set(ast.classes[idx]!.id, { x: cursorX, y: cursorY });
-      cursorX += row.widths[k]! + (k < row.widths.length - 1 ? HORIZONTAL_GAP : 0);
-    }
-    totalW = Math.max(totalW, cursorX + PAGE_PAD);
-    cursorY += row.height + VERTICAL_GAP;
-  }
-
-  return {
-    positions,
-    width: totalW,
-    height: cursorY - VERTICAL_GAP + PAGE_PAD,
-  };
-}
-
-interface LayeredResult {
-  positions: Map<string, Position>;
-  centers: Map<string, NodeCenter>;
-  drawable: DrawableEdge[];
-  width: number;
-  height: number;
-}
-
-function layoutLayered(
-  ast: ClassAst,
-  sizes: Map<string, BoxSize>,
-  titleHeight: number,
-  relationships: ClassRelationship[],
-  direction: 'TB' | 'LR' = 'TB',
-): LayeredResult {
-  const nodeIds = ast.classes.map((c) => c.id);
-  const edges = buildLayoutEdges(relationships);
-  removeCycles(nodeIds, edges);
-  const baseLayers = assignLayers(nodeIds, edges);
-
-  const dummy = insertDummies(nodeIds, edges, baseLayers);
-  const initialGroups = groupByLayer(dummy.extendedNodeIds, dummy.layers);
-  const ordered = minimizeCrossings(initialGroups, dummy.segments);
-
-  // In LR mode the rank axis runs left-to-right, so each rank is a column and
-  // the per-rank extent is the column's WIDTH (max node width). In TB mode it
-  // runs top-to-bottom, so each rank is a row and the per-rank extent is the
-  // row's HEIGHT (max node height). Mirrors the usecase layered implementation.
-  const lr = direction === 'LR';
-  const rankExtent = ordered.map((layer) => {
-    let v = 0;
-    for (const id of layer) {
-      if (dummy.dummyIds.has(id)) continue;
-      const sz = sizes.get(id)!;
-      const ext = lr ? sz.w : sz.h;
-      if (ext > v) v = ext;
-    }
-    return v;
-  });
-
-  // In LR mode the within-layer axis is vertical, so widthOf becomes the
-  // per-node HEIGHT (nodes stack vertically within a column).
-  const coords = assignCoordinates({
-    orderedLayers: ordered,
-    segments: dummy.segments,
-    widthOf: (id) => {
-      const sz = sizes.get(id);
-      if (!sz) return 0;
-      return lr ? sz.h : sz.w;
-    },
-    dummyIds: dummy.dummyIds,
-    horizontalGap: HORIZONTAL_GAP,
-    dummyGap: DUMMY_GAP,
-  });
-  const maxInLayer = coords.maxLayerWidth > 0 ? coords.maxLayerWidth : MIN_BOX_W;
-
-  const positions = new Map<string, Position>();
-  const centers = new Map<string, NodeCenter>();
-
-  // `rankCursor` walks along the rank axis (Y for TB, X for LR).
-  let rankCursor = PAGE_PAD + titleHeight;
-  for (let l = 0; l < ordered.length; l++) {
-    const layer = ordered[l]!;
-    const extent = rankExtent[l]!;
-    for (const id of layer) {
-      const inLayer = PAGE_PAD + coords.centerX.get(id)!;
-      const isDummy = dummy.dummyIds.has(id);
-      if (lr) {
-        // LR: rank axis is X, within-layer axis is Y.
-        const cx = rankCursor + extent / 2;
-        const cy = inLayer;
-        if (isDummy) {
-          centers.set(id, { cx, cy });
-        } else {
-          const sz = sizes.get(id)!;
-          positions.set(id, { x: rankCursor + (extent - sz.w) / 2, y: cy - sz.h / 2 });
-          centers.set(id, { cx: rankCursor + extent / 2, cy });
-        }
-      } else {
-        const cx = inLayer;
-        const cy = rankCursor + extent / 2;
-        if (isDummy) {
-          centers.set(id, { cx, cy });
-        } else {
-          const sz = sizes.get(id)!;
-          positions.set(id, { x: cx - sz.w / 2, y: rankCursor });
-          centers.set(id, { cx, cy: rankCursor + sz.h / 2 });
-        }
-      }
-    }
-    rankCursor += extent + LAYER_GAP;
-  }
-
-  const rankSpan = rankCursor - LAYER_GAP + PAGE_PAD;
-  const inLayerSpan = maxInLayer + PAGE_PAD * 2;
-  return {
-    positions,
-    centers,
-    drawable: dummy.drawable,
-    width: lr ? rankSpan : inLayerSpan,
-    height: lr ? inLayerSpan : rankSpan,
-  };
-}
 
 function isCompact(c: ClassDecl, hideEmptyMembers: boolean): boolean {
   if (!hideEmptyMembers) return false;

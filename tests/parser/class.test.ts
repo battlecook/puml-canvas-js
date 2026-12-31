@@ -263,7 +263,7 @@ describe('class parser — members', () => {
     expect(a.direction).toBeUndefined();
   });
 
-  it('parses relationships using non-standard markers as plain-line associations', () => {
+  it('parses the `#`, `x`, `}`, `+` and `^` end markers', () => {
     const a = ast(
       [
         '@startuml',
@@ -282,9 +282,8 @@ describe('class parser — members', () => {
       'Class25', 'Class26', 'Class27', 'Class28',
       'Class29', 'Class30',
     ]);
-    // Unrecognized markers degrade to `none` (rendered as a plain line).
+    expect(a.relationships.map((r) => r.sourceMarker)).toEqual(['square', 'cross', 'crow', 'plus', 'triangle']);
     for (const rel of a.relationships) {
-      expect(rel.sourceMarker).toBe('none');
       expect(rel.targetMarker).toBe('none');
       expect(rel.style).toBe('solid');
     }
