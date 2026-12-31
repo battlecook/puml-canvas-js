@@ -45,6 +45,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - State: entry/exit points, pins, expansion nodes, `<<history*>>`,
     `hide empty description`, `frame`, JSON, `->o`/`x->` ends, `skinparam` and
     `<style>` settings.
+- **Sequence diagrams: rewritten layout** in the current PlantUML look.
+  Columns are as wide as their messages need, texts sit at the tail of the
+  arrow, notes stand next to it, `partition` spans the diagram. Adds nested
+  `box`, `"Name" as X` inside messages, `create control X`, `|||`/`||45||`,
+  `{anchor}` with `{a} <-> {b} : time`, `& A -> B`, half and open heads,
+  circles next to heads, `style strictuml`, `maxMessageSize`,
+  `sequenceMessageAlign`, `responseMessageBelowArrow`, `stereotypePosition`,
+  `guillemet`, `legend`, `caption` and colours and fonts from `skinparam` and
+  `<style>` for every part.
 - `mainframe` in every diagram with a title.
 - `->` and `-left->`/`-right->` place elements side by side, `-up->` above, in
   class, component, deployment and object diagrams.
@@ -86,6 +95,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Text after the colon of a message no longer decides the diagram type:
+  `A -> B : call(x)` was drawn as a use case diagram.
+- `Alice->orders` no longer loses the first letter of `orders`.
+- The space after a styled word (`**1** first`) is kept.
 - The preprocessor warning banner no longer covers the top of the diagram.
 - Class names no longer sit on the divider line below them.
 - `-[hidden]->` edges are no longer drawn in class and state diagrams.

@@ -27,53 +27,15 @@ import type {
   SequenceStatement,
 } from '../../ast/sequence.js';
 import {
-  ACTIVATE,
-  ACTOR_COLON,
-  AUTOACTIVATE,
-  AUTONUMBER,
-  BOX_END,
-  BOX_START,
-  NEWPAGE,
-  DEACTIVATE,
-  DELAY,
-  DESTROY,
-  DIVIDER,
-  FOOTER_BLOCK,
-  FOOTER_END,
-  FOOTER_INLINE,
-  GROUP_ELSE,
-  GROUP_END,
-  GROUP_START,
-  HEADER_BLOCK,
-  HEADER_END,
-  HEADER_INLINE,
-  HIDE,
-  IGNORE_NEWPAGE,
-  LINE_COMMENT,
-  MAINFRAME,
-  MESSAGE,
-  MESSAGE_FROM_LEFT,
-  MESSAGE_FROM_SHORT,
-  MESSAGE_TO_RIGHT,
-  MESSAGE_TO_SHORT,
-  NOTE_ACROSS_BLOCK,
-  NOTE_ACROSS_INLINE,
-  NOTE_END,
-  NOTE_OVER_BLOCK,
-  NOTE_OVER_BLOCK_FIRST_LINE,
-  NOTE_OVER_INLINE,
-  NOTE_SIDE_BLOCK,
-  NOTE_SIDE_INLINE,
-  PARTICIPANT,
-  REF_END,
-  REF_OVER_BLOCK,
-  REF_OVER_INLINE,
-  RETURN,
-  TITLE,
-  WRAPPER,
+  ACTIVATE, ACTOR_COLON, AUTOACTIVATE, AUTONUMBER, BOX_END, BOX_START, CREATE, DEACTIVATE, DELAY, DESTROY, DIVIDER,
+  DURATION, GROUP_ELSE, GROUP_END, GROUP_START, HIDE, IGNORE_NEWPAGE, LINE_COMMENT, MESSAGE, NEWPAGE,
+  NOTE_ACROSS_BLOCK, NOTE_ACROSS_INLINE, NOTE_END, NOTE_OVER_BLOCK, NOTE_OVER_BLOCK_FIRST_LINE, NOTE_OVER_INLINE,
+  NOTE_SIDE_BLOCK, NOTE_SIDE_INLINE, PARTICIPANT, REF_END, REF_OVER_BLOCK, REF_OVER_INLINE, RETURN, SPACE, WRAPPER,
   extractName,
 } from './patterns.js';
-import { extractSkinparams } from '../skinparams.js';
+import { cssColor, stripNonContent } from '../common/source.js';
+import { extractPage } from '../common/page.js';
+import { readSkin } from '../common/skin.js';
 
 interface PendingNote {
   position: NotePosition;
@@ -123,7 +85,8 @@ function parseTargetList(s: string): string[] {
   return out;
 }
 
-export function parseSequence(source: string): SequenceAst {
+/** `styling` is the source with pragmas and styles still in it. */
+export function parseSequence(source: string, styling = source): SequenceAst {
   const ast: SequenceAst = {
     kind: 'sequence',
     title: '',
@@ -133,27 +96,28 @@ export function parseSequence(source: string): SequenceAst {
     statements: [],
   };
   const declared = new Map<string, Participant>();
-  const rawLines = source.split(/\r\n|\r|\n/);
-  const { lines: linesAfterSkin, skin } = extractSkinparams(rawLines);
-  if (Object.keys(skin).length > 0) ast.skin = skin;
-  const { lines, styles } = extractStyleBlocks(linesAfterSkin);
-  if (Object.keys(styles).length > 0) ast.styles = styles;
+  const extracted = extractPage(stripNonContent(source));
+  const { page } = extracted;
+  ast.title = page.title?.text ?? '';
+  ast.header = page.header?.text ?? '';
+  ast.footer = page.footer?.text ?? '';
+  if (page.mainframe) ast.mainframe = page.mainframe.text;
+  if (Object.keys(page).length > 0) ast.page = page;
+  const skin = readSkin(styling);
+  if (skin.rules.length > 0 || skin.globals.size > 0) ast.skin = skin;
+  if (/^\s*!pragma\s+sequenceMessageSpan\s+true\b/im.test(styling)) ast.messageSpan = true;
   let pendingNote: PendingNote | null = null;
   let pendingPartBlock: PendingPartBlock | null = null;
   let pendingRef: PendingRef | null = null;
-  let inBlockComment = false;
   let lastMessage: MessageStmt | null = null;
   // `/` directive — a bare `/` line preceding a note marks the next note for
   // y-alignment with the previously drawn note (side-by-side layout). The flag
   // is consumed by the next NoteStmt produced.
   let nextNoteAlignsToPrev = false;
-  let headerBuf: string[] | null = null;
-  let footerBuf: string[] | null = null;
-  // Active `box ... end box` group. PlantUML rejects nested boxes; we mirror
-  // that by ignoring a second `box` opener until the first is closed. Each
-  // `box` increments boxCounter so reopened boxes get a fresh, unique id.
+  // Innermost open `box ... end box`; boxes nest through `parent`.
   let currentBox: ParticipantBox | null = null;
   let boxCounter = 0;
+  const toCreate = new Set<string>();
 
   const addParticipant = (p: Participant): void => {
     if (declared.has(p.id)) return;
@@ -162,36 +126,8 @@ export function parseSequence(source: string): SequenceAst {
     ast.participants.push(p);
   };
 
-  for (const raw of lines) {
-    const text = raw.trim();
-
-    if (inBlockComment) {
-      if (text.includes("'/")) inBlockComment = false;
-      continue;
-    }
-    if (text.startsWith("/'")) {
-      if (!text.includes("'/", 2)) inBlockComment = true;
-      continue;
-    }
-
-    if (headerBuf !== null) {
-      if (HEADER_END.test(text)) {
-        ast.header = headerBuf.join('\n');
-        headerBuf = null;
-      } else {
-        headerBuf.push(raw);
-      }
-      continue;
-    }
-    if (footerBuf !== null) {
-      if (FOOTER_END.test(text)) {
-        ast.footer = footerBuf.join('\n');
-        footerBuf = null;
-      } else {
-        footerBuf.push(raw);
-      }
-      continue;
-    }
+  for (const raw of extracted.source.split('\n')) {
+    let text = raw.trim();
 
     if (pendingPartBlock !== null) {
       const pb = pendingPartBlock as PendingPartBlock;
@@ -213,6 +149,7 @@ export function parseSequence(source: string): SequenceAst {
           targets: pr.targets,
           text: pr.buffer.join('\n'),
         };
+        for (const id of refStmt.targets) addParticipant({ id, label: id, shape: 'participant' });
         ast.statements.push(refStmt);
         pendingRef = null;
       } else {
@@ -234,6 +171,7 @@ export function parseSequence(source: string): SequenceAst {
         if (pn.color) noteStmt.color = pn.color;
         if (pn.shorthand) noteStmt.shorthand = true;
         if (pn.alignToPrev) noteStmt.alignToPrev = true;
+        for (const id of noteStmt.targets) addParticipant({ id, label: id, shape: 'participant' });
         ast.statements.push(noteStmt);
         pendingNote = null;
       } else {
@@ -245,21 +183,6 @@ export function parseSequence(source: string): SequenceAst {
     if (!text) continue;
     if (LINE_COMMENT.test(text)) continue;
     if (WRAPPER.test(text)) continue;
-
-    const titleMatch = TITLE.exec(text);
-    if (titleMatch) {
-      ast.title = titleMatch[1]!.trim();
-      continue;
-    }
-
-    // `mainframe <label>` — global one-shot directive. Last one wins. The
-    // label keeps inline markup verbatim (e.g. `**bold**`) so the layout can
-    // feed it through the existing markup parser.
-    const mainframeMatch = MAINFRAME.exec(text);
-    if (mainframeMatch) {
-      ast.mainframe = unescapeLabel(mainframeMatch[1]!.trim());
-      continue;
-    }
 
     // `hide unlinked` flips the AST flag so the layout filters out participants
     // never referenced by any statement. Other `hide ...` variants are accepted
@@ -281,53 +204,44 @@ export function parseSequence(source: string): SequenceAst {
       continue;
     }
 
-    const headerInline = HEADER_INLINE.exec(text);
-    if (headerInline) {
-      ast.header = headerInline[1]!.trim();
-      continue;
-    }
-    if (HEADER_BLOCK.test(text)) {
-      headerBuf = [];
-      continue;
-    }
-
-    const footerInline = FOOTER_INLINE.exec(text);
-    if (footerInline) {
-      ast.footer = footerInline[1]!.trim();
-      continue;
-    }
-    if (FOOTER_BLOCK.test(text)) {
-      footerBuf = [];
-      continue;
-    }
-
-    // `box ["Title"] [#Color]` opens a participant-grouping rectangle. The
-    // closing `end box` / `endbox` clears it. PlantUML rejects nested boxes;
-    // we silently ignore a second `box` while one is already open.
     if (BOX_END.test(text)) {
-      currentBox = null;
+      currentBox = (currentBox as ParticipantBox | null)?.parent ?? null;
       continue;
     }
     const boxMatch = BOX_START.exec(text);
     if (boxMatch) {
-      if (currentBox === null) {
-        boxCounter += 1;
-        const box: ParticipantBox = { id: boxCounter };
-        const title = (boxMatch[1] ?? boxMatch[2] ?? '').trim();
-        if (title) box.title = unescapeLabel(title);
-        if (boxMatch[3]) box.color = normalizeColor(boxMatch[3]);
-        currentBox = box;
-      }
+      const box: ParticipantBox = { id: ++boxCounter };
+      const title = (boxMatch[1] ?? boxMatch[2] ?? '').trim();
+      if (title) box.title = unescapeLabel(title);
+      if (boxMatch[3]) box.color = cssColor(boxMatch[3]);
+      if (currentBox) box.parent = currentBox;
+      currentBox = box;
+      continue;
+    }
+
+    const create = CREATE.exec(text);
+    if (create) {
+      // `create Other` / `create control String` — the head is drawn at the
+      // next message sent to the participant.
+      const declaration = create[1] ? text.replace(/^create\s+/i, '') : text.replace(/^create/i, 'participant');
+      const before = ast.participants.length;
+      parseStatement(declaration, addParticipant, () => {}, () => {}, () => {}, null);
+      const id = ast.participants[before]?.id ?? extractName(create[2], create[3]);
+      toCreate.add(id);
       continue;
     }
 
     // Bare `/` directive: align the NEXT note's y to the most recently drawn
     // note's y (PlantUML side-by-side notes). Set a transient flag that the
     // next NoteStmt consumes; non-note statements between `/` and the note
-    // clear it.
+    // clear it. `/ note …` and `& note …` say the same on one line.
     if (/^\/\s*$/.test(text)) {
       nextNoteAlignsToPrev = true;
       continue;
+    }
+    if (/^[/&]\s*[rh]?note\b/i.test(text)) {
+      nextNoteAlignsToPrev = true;
+      text = text.slice(1).trim();
     }
 
     const stmt = parseStatement(
@@ -354,33 +268,25 @@ export function parseSequence(source: string): SequenceAst {
         // onto a later, unrelated note.
         nextNoteAlignsToPrev = false;
       }
+      for (const id of participantsOf(stmt)) addParticipant({ id, label: id, shape: 'participant' });
       ast.statements.push(stmt);
-      if (stmt.type === 'message') lastMessage = stmt;
-    }
-  }
-
-  for (const stmt of ast.statements) {
-    if (stmt.type === 'message') {
-      if (!stmt.fromBoundary && stmt.from) {
-        addParticipant({ id: stmt.from, label: stmt.from, shape: 'participant' });
-      }
-      if (!stmt.toBoundary && stmt.to) {
-        addParticipant({ id: stmt.to, label: stmt.to, shape: 'participant' });
-      }
-    } else if (stmt.type === 'note') {
-      for (const t of stmt.targets) {
-        addParticipant({ id: t, label: t, shape: 'participant' });
-      }
-    } else if (stmt.type === 'activate' || stmt.type === 'deactivate' || stmt.type === 'destroy') {
-      addParticipant({ id: stmt.target, label: stmt.target, shape: 'participant' });
-    } else if (stmt.type === 'ref') {
-      for (const t of stmt.targets) {
-        addParticipant({ id: t, label: t, shape: 'participant' });
+      if (stmt.type === 'message') {
+        lastMessage = stmt;
+        if (toCreate.delete(stmt.to)) stmt.create = true;
       }
     }
   }
 
   return ast;
+}
+
+function participantsOf(stmt: SequenceStatement): string[] {
+  switch (stmt.type) {
+    case 'message': return (stmt.reverse ? [stmt.to, stmt.from] : [stmt.from, stmt.to]).filter(Boolean);
+    case 'note': case 'ref': return stmt.targets;
+    case 'activate': case 'deactivate': case 'destroy': return [stmt.target];
+    default: return [];
+  }
 }
 
 function parseStatement(
@@ -394,22 +300,19 @@ function parseStatement(
   let m: RegExpExecArray | null;
 
   if ((m = PARTICIPANT.exec(text))) {
-    const shape = m[1]!.toLowerCase() as ParticipantShape;
-    const rawQuoted = m[2];
-    const label = unescapeLabel(extractName(rawQuoted, m[3]));
-    const id = m[4] ?? label;
-    const colorRaw = m[5];
-    const stereotypeRaw = m[6];
-    const orderRaw = m[7];
-    const openBracket = m[8];
-    const part: Participant = { id, label, shape };
-    if (colorRaw) part.color = normalizeColor(colorRaw);
-    if (stereotypeRaw) {
-      const st = parseStereotype(stereotypeRaw);
-      if (st) part.stereotype = st;
-    }
-    if (orderRaw !== undefined) part.order = Number(orderRaw);
-    if (openBracket) {
+    const g = m.groups!;
+    // `X as "Long name"` and `"Long name" as X` are the same declaration.
+    const first = extractName(g['quoted'], g['bare']);
+    const [name, id] = g['label'] !== undefined ? [g['label'], first] : [first, g['alias'] ?? unescapeLabel(first)];
+    const part: Participant = {
+      id, label: unescapeLabel(name), shape: g['shape']!.toLowerCase() as ParticipantShape,
+    };
+    const color = g['color'] ?? g['late'];
+    if (color) part.color = cssColor(color);
+    const stereotype = g['stereotype'] ? parseStereotype(g['stereotype']) : null;
+    if (stereotype) part.stereotype = stereotype;
+    if (g['order'] !== undefined) part.order = Number(g['order']);
+    if (g['block']) {
       // Defer registration until `]` is reached so the `sections` field is
       // populated before adding to the diagram. The block-handler in the
       // main loop calls addParticipant when it sees the closing bracket.
@@ -430,7 +333,7 @@ function parseStatement(
     const id = m[2] ?? rawDisplay;
     const colorRaw = m[3];
     const part: Participant = { id, label, shape: 'actor' };
-    if (colorRaw) part.color = normalizeColor(colorRaw);
+    if (colorRaw) part.color = cssColor(colorRaw);
     addParticipant(part);
     return null;
   }
@@ -480,7 +383,7 @@ function parseStatement(
 
   if ((m = ACTIVATE.exec(text))) {
     const stmt: ActivateStmt = { type: 'activate', target: extractName(m[1], m[2]) };
-    if (m[3]) stmt.color = m[3];
+    if (m[3]) stmt.color = cssColor(m[3]);
     return stmt;
   }
 
@@ -537,7 +440,7 @@ function parseStatement(
       targets: [target],
       text: unescapeLabel((m[6] ?? '').trim()),
     };
-    if (colorRaw) stmt.color = normalizeColor(colorRaw);
+    if (colorRaw) stmt.color = cssColor(colorRaw);
     if (!explicit) stmt.shorthand = true;
     return stmt;
   }
@@ -550,7 +453,7 @@ function parseStatement(
     if (!target) return null;
     const colorRaw = m[5];
     const pending: PendingNote = { position: pos, shape, targets: [target], buffer: [] };
-    if (colorRaw) pending.color = normalizeColor(colorRaw);
+    if (colorRaw) pending.color = cssColor(colorRaw);
     if (!explicit) pending.shorthand = true;
     setPendingNote(pending);
     return null;
@@ -569,7 +472,7 @@ function parseStatement(
       targets,
       text: unescapeLabel((m[7] ?? '').trim()),
     };
-    if (colorRaw) stmt.color = normalizeColor(colorRaw);
+    if (colorRaw) stmt.color = cssColor(colorRaw);
     return stmt;
   }
 
@@ -584,7 +487,7 @@ function parseStatement(
       targets: b ? [a, b] : [a],
       buffer: [],
     };
-    if (colorRaw) pending.color = normalizeColor(colorRaw);
+    if (colorRaw) pending.color = cssColor(colorRaw);
     setPendingNote(pending);
     return null;
   }
@@ -616,7 +519,7 @@ function parseStatement(
       targets: [],
       text: unescapeLabel((m[3] ?? '').trim()),
     };
-    if (colorRaw) stmt.color = normalizeColor(colorRaw);
+    if (colorRaw) stmt.color = cssColor(colorRaw);
     return stmt;
   }
 
@@ -629,14 +532,14 @@ function parseStatement(
       targets: [],
       buffer: [],
     };
-    if (colorRaw) pending.color = normalizeColor(colorRaw);
+    if (colorRaw) pending.color = cssColor(colorRaw);
     setPendingNote(pending);
     return null;
   }
 
   if ((m = GROUP_ELSE.exec(text))) {
     const stmt: GroupElseStmt = { type: 'groupElse', label: (m[2] ?? '').trim() };
-    if (m[1]) stmt.branchColor = resolveGroupColor(m[1]);
+    if (m[1]) stmt.branchColor = cssColor(m[1]);
     return stmt;
   }
 
@@ -663,147 +566,80 @@ function parseStatement(
       label,
     };
     if (label2) stmt.label2 = label2;
-    if (m[2]) stmt.tabColor = resolveGroupColor(m[2]);
-    if (m[3]) stmt.branchColor = resolveGroupColor(m[3]);
+    if (m[2]) stmt.tabColor = cssColor(m[2]);
+    if (m[3]) stmt.branchColor = cssColor(m[3]);
     return stmt;
   }
 
-  // Found / lost messages — one end is the diagram boundary. Checked BEFORE
-  // the general MESSAGE pattern because `[`, `]`, and `?` aren't excluded
-  // from the NAME class, so without this branch `Bob ->]` / `[-> Bob` /
-  // `?-> Bob` would otherwise match MESSAGE and create a phantom participant
-  // named `[` / `]` / `?`. The `?` variant denotes a SHORT boundary — the
-  // arrow stub sits just next to the participant's lifeline instead of at
-  // the diagram edge.
-  if ((m = MESSAGE_FROM_LEFT.exec(text))) {
-    const stmt = buildBoundaryMessage(m, /* side */ 'left');
-    return stmt;
-  }
-  if ((m = MESSAGE_TO_RIGHT.exec(text))) {
-    const stmt = buildBoundaryMessage(m, /* side */ 'right');
-    return stmt;
-  }
-  if ((m = MESSAGE_FROM_SHORT.exec(text))) {
-    const stmt = buildBoundaryMessage(m, /* side */ 'short-left');
-    return stmt;
-  }
-  if ((m = MESSAGE_TO_SHORT.exec(text))) {
-    const stmt = buildBoundaryMessage(m, /* side */ 'short-right');
-    return stmt;
+  if ((m = SPACE.exec(text))) return { type: 'space', size: m[1] ? Number(m[1]) : 25 };
+
+  if ((m = DURATION.exec(text))) {
+    return { type: 'duration', from: m[1]!, to: m[2]!, text: unescapeLabel((m[3] ?? '').trim()) };
   }
 
-  if ((m = MESSAGE.exec(text))) {
-    const left = extractName(m[1], m[2]);
-    const arrow = m[3]!;
-    const right = extractName(m[4], m[5]);
-    const suffixes = m[6] ?? '';
-    const txt = unescapeLabel((m[7] ?? '').trim());
-    const info = parseArrow(arrow);
-    if (!info) return null;
-    // For pure backward (no `>` at the right), the visible direction is
-    // right→left, so swap from/to. For bidirectional we keep source order.
-    const useForward = info.bidirectional || !info.reverse;
-    const stmt: MessageStmt = {
-      type: 'message',
-      from: useForward ? left : right,
-      to: useForward ? right : left,
-      text: txt,
-      style: info.dashed ? 'dashed' : 'solid',
-      reverse: info.reverse && !info.bidirectional,
-      // Markers stored relative to the from/to ends: startMarker sits at the
-      // arrow's source ("from") side, endMarker at the target ("to") side.
-      startMarker: useForward ? info.leftMarker : info.rightMarker,
-      endMarker: useForward ? info.rightMarker : info.leftMarker,
-    };
-    if (info.color) stmt.color = info.color;
-    if (info.duration !== undefined) stmt.duration = info.duration;
-    // Trailing target-side directives: `#color` (per-message color, also tints
-    // the autoactivate bar on the receiver), `**` (create target here),
-    // `!!` (destroy target after this message), `++` (activate target on this
-    // message), `--` (deactivate sender on this message). `++` and `--` may
-    // be combined (`++--` / `--++`). `**`/`!!` are mutually exclusive with
-    // `++`/`--` on the same target slot, but the parser captures any present.
-    if (suffixes) {
-      const colorM = /#([A-Za-z0-9]+)/.exec(suffixes);
-      if (colorM && !stmt.color) stmt.color = normalizeColor(`#${colorM[1]}`);
-      if (/\*\*/.test(suffixes)) stmt.create = true;
-      if (/!!/.test(suffixes)) stmt.destroy = true;
-      if (/\+\+/.test(suffixes)) stmt.activateTarget = true;
-      if (/--/.test(suffixes)) stmt.deactivateSource = true;
-    }
-    return stmt;
-  }
-
-  return null;
+  return parseMessage(text, addParticipant);
 }
 
-/**
- * Builds a `MessageStmt` for a found/lost message. `side` identifies which
- * diagram edge is the non-participant end:
- *   - `'left'`        : input was `[ <arrow> NAME [suffix] [: text]`
- *   - `'right'`       : input was `NAME <arrow> ] [suffix] [: text]`
- *   - `'short-left'`  : input was `? <arrow> NAME [suffix] [: text]` — the
- *                       boundary is a short stub just left of NAME's lifeline
- *                       instead of at the diagram edge.
- *   - `'short-right'` : input was `NAME <arrow> ? [suffix] [: text]` — short
- *                       stub just right of NAME's lifeline.
- *
- * Group indices in the regex follow MESSAGE's layout:
- *   left/short-left forms:  m[1]=arrow, m[2]/m[3]=name (quoted/bare), m[4]=suffix, m[5]=text
- *   right/short-right forms: m[1]/m[2]=name (quoted/bare), m[3]=arrow, m[4]=suffix, m[5]=text
- */
-function buildBoundaryMessage(
-  m: RegExpExecArray,
-  side: 'left' | 'right' | 'short-left' | 'short-right',
-): MessageStmt | null {
-  let arrow: string;
-  let name: string;
-  let suffixes: string;
-  let txt: string;
-  const boundaryOnLeftOperand = side === 'left' || side === 'short-left';
-  if (boundaryOnLeftOperand) {
-    arrow = m[1]!;
-    name = extractName(m[2], m[3]);
-    suffixes = m[4] ?? '';
-    txt = unescapeLabel((m[5] ?? '').trim());
-  } else {
-    name = extractName(m[1], m[2]);
-    arrow = m[3]!;
-    suffixes = m[4] ?? '';
-    txt = unescapeLabel((m[5] ?? '').trim());
-  }
-  const info = parseArrow(arrow);
+/** One side of a message: a participant, or an edge of the diagram. */
+interface MessageEnd {
+  name: string;
+  boundary?: NonNullable<MessageStmt['fromBoundary']>;
+}
+
+function parseMessage(text: string, addParticipant: (p: Participant) => void): MessageStmt | null {
+  const m = MESSAGE.exec(text)?.groups;
+  if (!m) return null;
+  const info = parseArrow(m['arrow']!);
   if (!info) return null;
-  const useForward = info.bidirectional || !info.reverse;
-  // Map the parsed arrow back onto from/to. For left-form boundaries the
-  // boundary is the LEFT operand of the arrow; for right-form boundaries
-  // it's the RIGHT operand. `useForward` decides whether left→right matches
-  // from→to or whether they get swapped (for `<-` reversed arrows).
-  const leftSide = boundaryOnLeftOperand ? '' : name;
-  const rightSide = boundaryOnLeftOperand ? name : '';
+
+  const end = (side: 'l' | 'r'): MessageEnd => {
+    const where = m[`${side}edge`];
+    const [far, near] = side === 'l' ? ['left', 'short-left'] as const : ['right', 'short-right'] as const;
+    if (where) return { name: '', boundary: where === '?' ? near : far };
+    const name = extractName(m[`${side}quoted`], m[`${side}bare`]);
+    const aliasLabel = m[`${side}aliasquoted`];
+    const alias = m[`${side}alias`];
+    if (aliasLabel === undefined && alias === undefined) return { name: unescapeLabel(name) };
+    // `"Long name" as X` or `X as "Long name"`.
+    const [id, label] = aliasLabel !== undefined ? [name, aliasLabel] : [alias!, name];
+    addParticipant({ id, label: unescapeLabel(label), shape: 'participant' });
+    return { name: id };
+  };
+  const left = end('l');
+  const right = end('r');
+  // A head on the left only points the message right to left.
+  const forward = !info.reverse || info.bidirectional;
+  const [from, to] = forward ? [left, right] : [right, left];
+  const [tail, tip] = forward ? [info.left, info.right] : [info.right, info.left];
   const stmt: MessageStmt = {
     type: 'message',
-    from: useForward ? leftSide : rightSide,
-    to: useForward ? rightSide : leftSide,
-    text: txt,
+    from: from.name,
+    to: to.name,
+    text: unescapeLabel((m['text'] ?? '').trim()),
     style: info.dashed ? 'dashed' : 'solid',
-    reverse: info.reverse && !info.bidirectional,
-    startMarker: useForward ? info.leftMarker : info.rightMarker,
-    endMarker: useForward ? info.rightMarker : info.leftMarker,
+    reverse: !forward,
+    startMarker: tail.marker,
+    endMarker: tip.marker,
   };
-  // Whichever end ended up as the empty string is the boundary.
-  if (stmt.from === '') stmt.fromBoundary = side;
-  if (stmt.to === '') stmt.toBoundary = side;
+  if (tail.head) stmt.startHead = tail.head;
+  if (tip.head) stmt.endHead = tip.head;
+  if (from.boundary) stmt.fromBoundary = from.boundary;
+  if (to.boundary) stmt.toBoundary = to.boundary;
   if (info.color) stmt.color = info.color;
+  if (info.bold) stmt.bold = true;
+  if (info.hidden) stmt.hidden = true;
   if (info.duration !== undefined) stmt.duration = info.duration;
-  if (suffixes) {
-    const colorM = /#([A-Za-z0-9]+)/.exec(suffixes);
-    if (colorM && !stmt.color) stmt.color = normalizeColor(`#${colorM[1]}`);
-    if (/\*\*/.test(suffixes)) stmt.create = true;
-    if (/!!/.test(suffixes)) stmt.destroy = true;
-    if (/\+\+/.test(suffixes)) stmt.activateTarget = true;
-    if (/--/.test(suffixes)) stmt.deactivateSource = true;
-  }
+  if (m['anchor']) stmt.anchor = m['anchor'];
+  if (m['parallel']) stmt.parallel = true;
+  // `#color` colours the activation bar, `**` creates the target, `!!`
+  // destroys it, `++` activates it and `--` deactivates the sender.
+  const suffixes = m['suffix'] ?? '';
+  const color = /#(\w+)/.exec(suffixes);
+  if (color) stmt.activationColor = cssColor(`#${color[1]}`);
+  if (suffixes.includes('**')) stmt.create = true;
+  if (suffixes.includes('!!')) stmt.destroy = true;
+  if (suffixes.includes('++')) stmt.activateTarget = true;
+  if (suffixes.includes('--')) stmt.deactivateSource = true;
   return stmt;
 }
 
@@ -846,82 +682,59 @@ function parseCreoleLine(text: string): ParticipantLine {
   return { text, style: 'normal' };
 }
 
+interface ArrowEnd {
+  marker: ArrowMarker;
+  /** The head next to a circle, as in `->o`. */
+  head?: ArrowMarker;
+}
+
 interface ArrowInfo {
-  leftMarker: ArrowMarker;
-  rightMarker: ArrowMarker;
+  left: ArrowEnd;
+  right: ArrowEnd;
   dashed: boolean;
   reverse: boolean;
   bidirectional: boolean;
-  color: string | undefined;
-  /**
-   * `A ->(N) B` / `A (N)<- B` — extracted duration (latency) for a "slanted"
-   * timed arrow. Undefined when the arrow has no `(N)` group. The parser
-   * doesn't decide which lifeline gets the slope; layout handles that by
-   * using the message's from/to direction.
-   */
+  color?: string;
+  bold?: boolean;
+  hidden?: boolean;
+  /** `->(10)` / `(10)<-`: how far the far end drops below the near one. */
   duration?: number;
 }
 
-/**
- * Splits a sequence arrow into its visual components.
- *
- * Examples:
- *   `->`     → leftMarker=none, rightMarker=arrow,      forward, solid
- *   `<-`     → leftMarker=arrow, rightMarker=none,      reverse, solid
- *   `<->`    → leftMarker=arrow, rightMarker=arrow,     bidirectional
- *   `->>`    → leftMarker=none, rightMarker=arrow-open, forward
- *   `->x`    → leftMarker=none, rightMarker=x,          forward
- *   `->o`    → leftMarker=none, rightMarker=circle,     forward
- *   `\\-`    → leftMarker=half-up, rightMarker=none,    forward (start marker)
- *   `//--`   → leftMarker=half-down, rightMarker=none,  dashed
- *   `-\`     → leftMarker=none, rightMarker=half-up
- */
+/** Split an arrow such as `o<-[#red,dashed]->>` into its parts. */
 function parseArrow(arrow: string): ArrowInfo | null {
-  // Extract optional `[#color]` directive (e.g. `-[#red]>` → arrow part `->`
-  // with color "red").
-  let color: string | undefined;
-  const colorMatch = /\[#([A-Za-z0-9]+)\]/.exec(arrow);
-  if (colorMatch) {
-    color = normalizeColor(`#${colorMatch[1]}`);
-    arrow = arrow.replace(/\[#[A-Za-z0-9]+\]/, '');
-  }
-  // Extract optional `(N)` slanted-arrow / duration group. PlantUML grammar
-  // places it on the OUTGOING side of the arrow body: just AFTER the dashes
-  // for forward arrows (`->(10)`), or just BEFORE the `<` for reverse arrows
-  // (`(10)<-`). We accept either position and strip it from the arrow text
-  // so the dash/marker classification below sees the bare arrow.
-  let duration: number | undefined;
-  const durationMatch = /\((\d+)\)/.exec(arrow);
-  if (durationMatch) {
-    duration = Number(durationMatch[1]);
-    arrow = arrow.replace(/\(\d+\)/, '');
-  }
-  if (!arrow.includes('-')) return null;
-  const firstDash = arrow.indexOf('-');
-  const lastDash = arrow.lastIndexOf('-');
-  const left = arrow.slice(0, firstDash);
-  const dashes = arrow.slice(firstDash, lastDash + 1);
-  const right = arrow.slice(lastDash + 1);
-  const info: ArrowInfo = {
-    leftMarker: classifyMarker(left),
-    rightMarker: classifyMarker(right),
-    dashed: dashes.length >= 2,
-    reverse: left.includes('<'),
-    bidirectional: left.includes('<') && right.includes('>'),
-    color,
+  const options = /\[([^\]]*)\]/.exec(arrow)?.[1]?.split(',').map((o) => o.trim()) ?? [];
+  const duration = /\((\d+)\)/.exec(arrow)?.[1];
+  const m = /^([^-]*)(-+)([^-]*)$/.exec(arrow.replace(/\[[^\]]*\]/, '').replace(/\(\d+\)/, ''));
+  if (!m) return null;
+  const [left, right] = [classifyEnd(m[1]!, 'left'), classifyEnd(m[3]!, 'right')];
+  const points = (e: ArrowEnd): boolean => /arrow|half/.test(e.head ?? e.marker);
+  const color = options.find((o) => o.startsWith('#'));
+  return {
+    left, right,
+    dashed: m[2]!.length >= 2 || options.some((o) => /^(?:dashed|dotted)$/i.test(o)),
+    reverse: points(left) && !points(right),
+    bidirectional: points(left) && points(right),
+    ...(color ? { color: cssColor(color) } : {}),
+    ...(options.some((o) => /^bold$/i.test(o)) ? { bold: true } : {}),
+    ...(options.some((o) => /^hidden$/i.test(o)) ? { hidden: true } : {}),
+    ...(duration !== undefined ? { duration: Number(duration) } : {}),
   };
-  if (duration !== undefined) info.duration = duration;
-  return info;
 }
 
-function classifyMarker(chars: string): ArrowMarker {
-  if (chars.includes('x')) return 'x';
-  if (chars.includes('o')) return 'circle';
-  if (/>>|<</.test(chars)) return 'arrow-open';
-  if (/[<>]/.test(chars)) return 'arrow';
-  if (chars.includes('\\')) return 'half-up';
-  if (chars.includes('/')) return 'half-down';
-  return 'none';
+function classifyEnd(chars: string, side: 'left' | 'right'): ArrowEnd {
+  if (/x/i.test(chars)) return { marker: 'x' };
+  const slash = /[\\/]+/.exec(chars)?.[0];
+  let head: ArrowMarker = 'none';
+  if (/>>|<</.test(chars)) head = 'arrow-open';
+  else if (/[<>]/.test(chars)) head = 'arrow';
+  else if (slash) {
+    // The barb slopes the way the slash is written.
+    const up = (slash[0] === '\\') === (side === 'right');
+    head = `half-${up ? 'up' : 'down'}${slash.length > 1 ? '-open' : ''}` as ArrowMarker;
+  }
+  if (/o/i.test(chars)) return { marker: 'circle', ...(head !== 'none' ? { head } : {}) };
+  return { marker: head };
 }
 
 /**
@@ -950,7 +763,7 @@ function unescapeLabel(text: string): string {
  *   `<< (C,#ADD1B2) >>`          → { spot: { ... } }
  */
 function parseStereotype(raw: string): ParticipantStereotype | null {
-  const inner = raw.replace(/^<<\s*/, '').replace(/\s*>>$/, '');
+  const inner = raw.replace(/^<<\s*/, '').replace(/\s*>>$/, '').replace(/\s*>>\s*<<\s*/g, '»\n«');
   if (!inner) return null;
   const spotM = /^\(([^,()]),\s*(#[0-9A-Fa-f]{3,8})\)\s*(.*)$/.exec(inner);
   if (spotM) {
@@ -962,162 +775,4 @@ function parseStereotype(raw: string): ParticipantStereotype | null {
     return st;
   }
   return { label: inner.trim() };
-}
-
-/**
- * PlantUML named-color map. Kept intentionally tiny — only names where
- * downstream code (tests, golden output) expects a specific hex value.
- * Looked up case-insensitively. Names not in this table fall through and are
- * emitted bare so SVG can resolve them as standard CSS color names (`red`,
- * `gray`, etc.) directly.
- */
-const NAMED_COLORS: Record<string, string> = {
-  lightblue: '#ADD8E6',
-};
-
-/**
- * PlantUML-named-color → hex map covering only the names actually exercised by
- * tests / failing fixtures. Looked up case-insensitively. Kept separate from
- * the participant-color `NAMED_COLORS` table so callers that want pass-through
- * behaviour (e.g. `actor Bob #red` — which expects the bare string `'red'` in
- * the AST) aren't affected.
- */
-const SKIN_NAMED_COLORS: Record<string, string> = {
-  deepskyblue: '#00BFFF',
-  dodgerblue: '#1E90FF',
-  aqua: '#00FFFF',
-  blue: '#0000FF',
-};
-
-/**
- * Color names accepted in the GROUP/`alt`/`else` tab + branch positions
- * (`alt#Gold #LightBlue ...`). Kept separate from `NAMED_COLORS` so the
- * participant-color path (`actor Bob #red`) still emits bare `'red'` for the
- * AST contract that test goldens rely on. Looked up case-insensitively;
- * unknown names fall through to the bare token so SVG can resolve them as
- * CSS color keywords.
- */
-const GROUP_NAMED_COLORS: Record<string, string> = {
-  gold: '#FFD700',
-  lightblue: '#ADD8E6',
-  pink: '#FFC0CB',
-};
-
-/**
- * Resolves a `#color` token from a group-start / else line. Hex literals
- * (`#RRGGBB`, `#RGB`) keep their leading `#`. Bare names matching
- * `GROUP_NAMED_COLORS` resolve to canonical hex; everything else passes
- * through as the bare name (sans `#`) so SVG can fall back to CSS color
- * resolution.
- */
-function resolveGroupColor(raw: string): string {
-  if (!raw.startsWith('#')) return raw;
-  const rest = raw.slice(1);
-  if (/^[0-9a-fA-F]{3}([0-9a-fA-F]{3})?([0-9a-fA-F]{2})?$/.test(rest)) {
-    return `#${rest}`;
-  }
-  const mapped = GROUP_NAMED_COLORS[rest.toLowerCase()];
-  if (mapped) return mapped;
-  return rest;
-}
-
-/**
- * Resolves a skinparam color value. Hex literals (`#RRGGBB`, `#RGB`) pass
- * through unchanged. Bare names matching `SKIN_NAMED_COLORS` resolve to their
- * canonical hex; all other tokens (unknown names, numbers, font names) pass
- * through verbatim so SVG can fall back to CSS color resolution.
- */
-export function resolveSkinColor(raw: string): string {
-  if (!raw) return raw;
-  if (raw.startsWith('#')) return raw;
-  const key = raw.toLowerCase();
-  return SKIN_NAMED_COLORS[key] ?? raw;
-}
-
-/**
- * Pre-pass: strips `<style> ... </style>` blocks from the line list and
- * collects them into a nested map keyed by lower-cased selector → property →
- * raw value. Grammar (minimal subset):
- *
- *   <style>
- *     selector1 {
- *       Property Value
- *       Property Value
- *     }
- *     selector2 {
- *       Property Value
- *     }
- *   </style>
- *
- * Selectors and property names are stored lower-cased; values are kept as the
- * raw whitespace-separated token tail. Layout reads `linestyle` only this
- * round; other captured properties are intentionally no-ops (the goal here is
- * to absorb the source so it doesn't leak into the message parser as garbage).
- */
-function extractStyleBlocks(
-  rawLines: string[],
-): { lines: string[]; styles: Record<string, Record<string, string>> } {
-  const out: string[] = [];
-  const styles: Record<string, Record<string, string>> = {};
-  let inStyleBlock = false;
-  let currentSelector: string | null = null;
-
-  for (const raw of rawLines) {
-    const text = raw.trim();
-
-    if (!inStyleBlock) {
-      if (/^<style>\s*$/i.test(text)) {
-        inStyleBlock = true;
-        currentSelector = null;
-        continue;
-      }
-      out.push(raw);
-      continue;
-    }
-
-    // Inside <style> ... </style>.
-    if (/^<\/style>\s*$/i.test(text)) {
-      inStyleBlock = false;
-      currentSelector = null;
-      continue;
-    }
-    if (!text) continue;
-
-    if (currentSelector === null) {
-      // Expect a selector opener: `name {` or `name`.
-      const open = /^([A-Za-z_][A-Za-z0-9_-]*)\s*\{?\s*$/.exec(text);
-      if (open) {
-        currentSelector = open[1]!.toLowerCase();
-        if (!styles[currentSelector]) styles[currentSelector] = {};
-      }
-      continue;
-    }
-
-    // Inside a selector body.
-    if (text === '}' || /^\}\s*$/.test(text)) {
-      currentSelector = null;
-      continue;
-    }
-    const prop = /^(\S+)\s+(.+)$/.exec(text);
-    if (prop) {
-      styles[currentSelector]![prop[1]!.toLowerCase()] = prop[2]!.trim();
-    }
-  }
-
-  return { lines: out, styles };
-}
-
-function normalizeColor(raw: string): string {
-  // PlantUML accepts `#red` (named) or `#99FF99` (hex). Hex form keeps the
-  // leading `#`; named-color form is mapped through the small lookup table
-  // above when we know a canonical hex, else it's passed through bare so SVG
-  // can resolve it as a CSS color.
-  if (!raw.startsWith('#')) return raw;
-  const rest = raw.slice(1);
-  if (/^[0-9a-fA-F]{3}([0-9a-fA-F]{3})?([0-9a-fA-F]{2})?$/.test(rest)) {
-    return `#${rest}`;
-  }
-  const mapped = NAMED_COLORS[rest.toLowerCase()];
-  if (mapped) return mapped;
-  return rest;
 }

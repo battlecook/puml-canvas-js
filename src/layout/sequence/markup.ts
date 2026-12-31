@@ -182,6 +182,11 @@ export function parseLabelMarkup(s: string): LabelSpan[] {
     // leading tilde escapes the entire matched creole pair — both the opener
     // AND the next matching closer — so the run renders as raw text. Mirrors
     // PlantUML's behaviour where `~__x__` outputs `__x__` literally.
+    if (s[i] === '~' && s[i + 1] === '<') {
+      buf += '<';
+      i += 2;
+      continue;
+    }
     if (s[i] === '~' && i + 1 < s.length) {
       const next2 = s.substr(i + 1, 2);
       if (next2 === '**' || next2 === '//' || next2 === '""' || next2 === '--' || next2 === '__' || next2 === '~~') {
@@ -288,10 +293,11 @@ export function parseLabelMarkup(s: string): LabelSpan[] {
 
       // Colon-style open: `<font:monospaced>`, `<color:blue>`, `<back:orange>`,
       // `<size:20>`, `<u:red>`, `<s:green>`, `<w>` / `<w:#0000FF>`.
-      const colonOpen = /^<(font|color|back|size|u|s|w)(?::([^>]+))?>/i.exec(rest);
+      // `color`, `back` and `size` also take their value after a space.
+      const colonOpen = /^<(font|color|back|size|u|s|w)(?::([^>]+)|(?<=color|back|size)\s+([^>]+))?>/i.exec(rest);
       if (colonOpen) {
         const tag = colonOpen[1]!.toLowerCase();
-        const val = colonOpen[2];
+        const val = colonOpen[2] ?? colonOpen[3];
         // Only treat <u>/<s> as plain HTML when there's NO colon arg — the
         // generic `<tag>` branch below already handles that. Here we only
         // act on the colon-variant.
@@ -462,11 +468,14 @@ export function drawLabelSpans(
           style: { fill: sp.bgColor, stroke: 'none' },
         });
       }
+      // SVG drops blanks at the start of a text, so they become an offset.
+      const text = sp.text.trimStart();
+      const indent = text && text !== sp.text ? w - spanWidth({ ...sp, text }, FONT_SIZE) : 0;
       out.push({
         type: 'text',
-        x: cursor,
+        x: cursor + indent,
         y,
-        text: sp.text,
+        text: text || sp.text,
         anchor: 'start',
         baseline,
         font: {

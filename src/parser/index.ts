@@ -55,7 +55,7 @@ export function parsePreprocessed(source: string): DiagramAst {
   }
 
   if (detection.kind === 'sequence') {
-    return parseSequence(source);
+    return parseSequence(source, styling);
   }
 
   if (detection.kind === 'class') {

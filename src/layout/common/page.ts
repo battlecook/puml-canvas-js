@@ -49,7 +49,7 @@ export function decoratePage(scene: Scene, page: PageElements | undefined): Scen
           type: 'rect', x: cx - w / 2, y: cy - h / 2, w, h, rx: 7.5, ry: 7.5,
           style: { fill: '#DDDDDD', stroke: '#000', strokeWidth: 1 },
         } satisfies Shape] : []),
-        ...recolor(t.draw(cx, cy, 'middle'), opts.color ?? '#000'),
+        ...recolor(opts.boxed ? t.draw(cx, cy, 'middle') : t.drawCentered(cx, cy), opts.color ?? '#000'),
       ],
     }];
   };

@@ -8,13 +8,14 @@ export const WRAPPER = /^@(start|end)\w+/i;
 export const LINE_COMMENT = /^\s*'/;
 
 export const PARTICIPANT = new RegExp(
-  String.raw`^(participant|actor|boundary|control|entity|database|queue|collections)\s+` +
-    NAME +
-    String.raw`(?:\s+as\s+(\S+))?` +
-    String.raw`(?:\s+(#\S+))?` +
-    String.raw`(?:\s+(<<\s*.*?\s*>>))?` +
-    String.raw`(?:\s+order\s+(\d+))?` +
-    String.raw`\s*(\[)?\s*$`,
+  String.raw`^(?<shape>participant|actor|boundary|control|entity|database|queue|collections)\s+` +
+    String.raw`(?:"(?<quoted>[^"]+)"|(?<bare>[^\s\-<>:,"+!*]+))` +
+    String.raw`(?:\s+as\s+(?:(?<alias>[^\s"<#]+)|"(?<label>[^"]+)"))?` +
+    String.raw`(?:\s+(?<color>#\S+))?` +
+    String.raw`(?:\s*(?<stereotype><<\s*.*?\s*>>(?:\s*<<.*?>>)*))?` +
+    String.raw`(?:\s+(?<late>#\S+))?` +
+    String.raw`(?:\s+order\s+(?<order>\d+))?` +
+    String.raw`\s*(?<block>\[)?\s*$`,
   'i',
 );
 
@@ -53,11 +54,11 @@ export const DESTROY = new RegExp(String.raw`^destroy\s+` + NAME + String.raw`\s
 // `#color` works on every form (block and inline, side and over).
 const NOTE_KW = String.raw`(note|hnote|rnote)`;
 export const NOTE_SIDE_INLINE = new RegExp(
-  String.raw`^` + NOTE_KW + String.raw`\s+(left|right)(?:\s+of\s+` + NAME + String.raw`)?(?:\s+(#\S+))?\s*:\s*(.*)$`,
+  String.raw`^` + NOTE_KW + String.raw`\s+(left|right)(?:\s+(?:of\s+)?` + NAME + String.raw`)?(?:\s+(#\S+))?\s*:\s*(.*)$`,
   'i',
 );
 export const NOTE_SIDE_BLOCK = new RegExp(
-  String.raw`^` + NOTE_KW + String.raw`\s+(left|right)(?:\s+of\s+` + NAME + String.raw`)?(?:\s+(#\S+))?\s*$`,
+  String.raw`^` + NOTE_KW + String.raw`\s+(left|right)(?:\s+(?:of\s+)?` + NAME + String.raw`)?(?:\s+(#\S+))?\s*$`,
   'i',
 );
 export const NOTE_OVER_INLINE = new RegExp(
@@ -138,20 +139,6 @@ export const AUTONUMBER = new RegExp(
   'i',
 );
 
-export const TITLE = /^title\s+(.+)\s*$/i;
-// `mainframe <label>` — wraps the whole diagram in a bordered rectangle with
-// a small folded-corner tab in the top-left containing the label. The label
-// keeps inline markup (`**bold**`, etc.) for the layout pipeline to render.
-// One directive per diagram; later occurrences overwrite earlier ones.
-export const MAINFRAME = /^mainframe\s+(.+?)\s*$/i;
-// Inline `header X` / `footer X` and block forms `header\n…\nendheader`,
-// `footer\n…\nendfooter` (parser handles the block accumulation).
-export const HEADER_INLINE = /^header\s+(.+)\s*$/i;
-export const FOOTER_INLINE = /^footer\s+(.+)\s*$/i;
-export const HEADER_BLOCK = /^header\s*$/i;
-export const FOOTER_BLOCK = /^footer\s*$/i;
-export const HEADER_END = /^end\s*header\s*$/i;
-export const FOOTER_END = /^end\s*footer\s*$/i;
 // `ref over A[, B, ...]` — single-line form ends with `: text`, block form
 // is followed by lines until `end ref`. The target list is captured loosely
 // (commas + names, possibly quoted) and split in the parser.
@@ -169,66 +156,32 @@ export const DIVIDER = /^==\s*(.+?)\s*==\s*$/;
 // The label capture is greedy then has any trailing `...` peeled off.
 export const DELAY = /^\.\.\.\s*(?:(.*?)\s*(?:\.\.\.)?)?\s*$/;
 
-// Permissive arrow: any combination of `<>ox\/-` characters or an inline
-// `[#color]` directive (e.g. `-[#red]>`, `-[#0000FF]->`). The parser validates
-// that the captured string actually contains a dash before treating it as a
-// message, and extracts the color separately.
-// A `(\d+)` group may also appear directly adjacent to the arrow body — on
-// the OUTGOING side — to express a slanted/timed arrow (`A ->(10) B`,
-// `A (10)<- B`). The parser strips it out as `duration` after matching.
-// Trailing suffixes between the target name and the `:` label:
-//   `#RRGGBB` / `#name`   — arrow color (also colors the autoactivate bar)
-//   `**`                  — create the target participant at this message
-//   `!!`                  — destroy the target after this message
-//   `++`                  — activate the target on this message
-//   `--`                  — deactivate the sender on this message
-//   `++--` / `--++`       — both (activate target AND deactivate sender)
-// Suffix tokens may appear in any order, separated by optional whitespace.
+/** `|||` and `||45||`: vertical room, 25 px unless given. */
+export const SPACE = /^\|\|(?:\||(\d+)\|\|)$/;
+/** `{start} <-> {end} : some time`: a dimension line between two anchors. */
+export const DURATION = /^\{(\w+)\}\s*<->\s*\{(\w+)\}\s*(?::\s*(.*))?$/;
+/** `create Other`, `create control String`. */
+export const CREATE = new RegExp(
+  String.raw`^create\s+(?:(participant|actor|boundary|control|entity|database|queue|collections)\s+)?` + NAME, 'i');
+
+const side = (s: 'l' | 'r', edge: string): string =>
+  `(?:(?<${s}edge>[${edge}?])|` +
+  String.raw`(?:"(?<${s}quoted>[^"]+)"|(?<${s}bare>[^\s\-<>:,"+!*]+(?<![\\/])))` +
+  String.raw`(?:\s+as\s+(?:"(?<${s}aliasquoted>[^"]+)"|(?<${s}alias>[^\s\-<>:,"+!*]+)))?)`;
+const HEAD = String.raw`(?:<<|>>|[<>]|\\{1,2}|\/{1,2})`;
+// `o` and `x` only count as heads when they stand apart from the name:
+// `a ->x b`, but `Alice->xavier`.
+const ARROW = String.raw`(?<arrow>(?:(?<=[\s\[?])[ox])?(?:\(\d+\))?${HEAD}?-+(?:\[[^\]]*\]-*)?` +
+  String.raw`(?:\(\d+\))?${HEAD}?(?:\(\d+\))?(?:[ox](?=[\s\]?"]))?)`;
+
+/**
+ * `[{anchor}] [&] FROM ARROW TO SUFFIXES [: text]`, where either end may be an
+ * edge of the diagram: `[` / `]` at its border, `?` close to the participant.
+ */
 export const MESSAGE = new RegExp(
-  String.raw`^` + NAME +
-    String.raw`\s*((?:[<>ox\\\/-]|\[#[A-Za-z0-9]+\]|\(\d+\))+)\s*` +
-    NAME +
-    String.raw`((?:\s*(?:#[A-Za-z0-9]+|\*\*|!!|\+\+--|--\+\+|\+\+|--))*)` +
-    String.raw`\s*(?::\s*(.*))?\s*$`,
-);
-
-// "Found" / "lost" messages — one end is the diagram boundary (`[` left edge
-// or `]` right edge) instead of a participant. The arrow grammar is identical
-// to MESSAGE; the `[#color]` directive is excluded from the boundary marker by
-// requiring the leading `[` to be immediately followed by an arrow character
-// (not `#`). Trailing suffixes / colon-text follow the same shape as MESSAGE.
-export const MESSAGE_FROM_LEFT = new RegExp(
-  String.raw`^\[\s*((?:[<>ox\\\/-]|\[#[A-Za-z0-9]+\]|\(\d+\))+)\s*` +
-    NAME +
-    String.raw`((?:\s*(?:#[A-Za-z0-9]+|\*\*|!!|\+\+--|--\+\+|\+\+|--))*)` +
-    String.raw`\s*(?::\s*(.*))?\s*$`,
-);
-export const MESSAGE_TO_RIGHT = new RegExp(
-  String.raw`^` + NAME +
-    String.raw`\s*((?:[<>ox\\\/-]|\[#[A-Za-z0-9]+\]|\(\d+\))+)\s*\]` +
-    String.raw`((?:\s*(?:#[A-Za-z0-9]+|\*\*|!!|\+\+--|--\+\+|\+\+|--))*)` +
-    String.raw`\s*(?::\s*(.*))?\s*$`,
-);
-
-// "Short" found/lost messages — same as MESSAGE_FROM_LEFT / MESSAGE_TO_RIGHT
-// but the boundary marker is `?` instead of `[` / `]`. The other end is the
-// named participant; the `?` end is drawn as a short stub right next to that
-// participant's lifeline rather than at the diagram edge.
-//   `?-> Alice`    short tail just left of Alice
-//   `?<- Alice`    reversed (head sits to the left of Alice)
-//   `Alice ->?`    short head just right of Alice
-//   `Alice <-?`    reversed
-export const MESSAGE_FROM_SHORT = new RegExp(
-  String.raw`^\?\s*((?:[<>ox\\\/-]|\[#[A-Za-z0-9]+\]|\(\d+\))+)\s*` +
-    NAME +
-    String.raw`((?:\s*(?:#[A-Za-z0-9]+|\*\*|!!|\+\+--|--\+\+|\+\+|--))*)` +
-    String.raw`\s*(?::\s*(.*))?\s*$`,
-);
-export const MESSAGE_TO_SHORT = new RegExp(
-  String.raw`^` + NAME +
-    String.raw`\s*((?:[<>ox\\\/-]|\[#[A-Za-z0-9]+\]|\(\d+\))+)\s*\?` +
-    String.raw`((?:\s*(?:#[A-Za-z0-9]+|\*\*|!!|\+\+--|--\+\+|\+\+|--))*)` +
-    String.raw`\s*(?::\s*(.*))?\s*$`,
+  String.raw`^(?:\{(?<anchor>\w+)\}\s*)?(?<parallel>&\s*)?` +
+    side('l', String.raw`\[`) + String.raw`\s*` + ARROW + String.raw`\s*` + side('r', String.raw`\]`) +
+    String.raw`(?<suffix>(?:\s*(?:#\w+|\*\*|!!|\+\+|--))*)\s*(?::\s*(?<text>.*))?$`,
 );
 
 // `box "Title"? #Color?` — opens a grouping rectangle around the participants

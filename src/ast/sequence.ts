@@ -1,3 +1,6 @@
+import type { PageElements } from '../parser/common/page.js';
+import type { Skin } from '../parser/common/skin.js';
+
 export type ParticipantShape =
   | 'participant'
   | 'actor'
@@ -39,6 +42,8 @@ export interface ParticipantBox {
   title?: string;
   /** Optional background fill (CSS-resolvable color string). */
   color?: string;
+  /** The box this one is nested in. */
+  parent?: ParticipantBox;
 }
 
 export interface Participant {
@@ -67,12 +72,12 @@ export type ArrowStyle = 'solid' | 'dashed';
 /**
  * Marker drawn at either end of a sequence arrow.
  *
- *  - `arrow`       : `>` / `<` filled triangle (default)
- *  - `arrow-open`  : `>>` / `<<` two-stroke open arrow head (async style)
- *  - `half-up`     : `\` upper-only diagonal stroke
- *  - `half-down`   : `/` lower-only diagonal stroke
- *  - `x`           : `x` lost-message cross
- *  - `circle`      : `o` filled circle
+ *  - `arrow`          : `>`  filled barbed head (default)
+ *  - `arrow-open`     : `>>` two strokes
+ *  - `half-up`        : `-\\`  upper half of the filled head (`-/` lower)
+ *  - `half-up-open`   : `-\\\\` upper stroke only (`-//` lower)
+ *  - `x`              : lost-message cross
+ *  - `circle`         : `o` filled circle, optionally next to a head
  */
 export type ArrowMarker =
   | 'none'
@@ -80,6 +85,8 @@ export type ArrowMarker =
   | 'arrow-open'
   | 'half-up'
   | 'half-down'
+  | 'half-up-open'
+  | 'half-down-open'
   | 'x'
   | 'circle';
 
@@ -94,6 +101,17 @@ export interface MessageStmt {
   startMarker?: ArrowMarker;
   /** Marker at the target ("to") side of the arrow. Defaults to 'arrow'. */
   endMarker?: ArrowMarker;
+  /** Heads drawn next to a `circle` marker, as in `->o`. */
+  startHead?: ArrowMarker;
+  endHead?: ArrowMarker;
+  /** `{start} A -> B`: a name for this point in time. */
+  anchor?: string;
+  /** `& A -> B`: drawn at the height of the previous message. */
+  parallel?: boolean;
+  bold?: boolean;
+  hidden?: boolean;
+  /** `A -> B ++ #gold`: fill of the activation bar. */
+  activationColor?: string;
   /** Per-message color from a `[#color]` directive in the arrow. */
   color?: string;
   /** `A -> B **` — B's lifeline starts at this message. */
@@ -324,6 +342,20 @@ export interface NewPageStmt {
   title: string;
 }
 
+/** `|||` / `||45||` — extra vertical room. */
+export interface SpaceStmt {
+  type: 'space';
+  size: number;
+}
+
+/** `{start} <-> {end} : text` — a dimension line between two anchors. */
+export interface DurationStmt {
+  type: 'duration';
+  from: string;
+  to: string;
+  text: string;
+}
+
 export type SequenceStatement =
   | MessageStmt
   | NoteStmt
@@ -338,7 +370,9 @@ export type SequenceStatement =
   | NewPageStmt
   | RefStmt
   | ReturnStmt
-  | AutoActivateStmt;
+  | AutoActivateStmt
+  | SpaceStmt
+  | DurationStmt;
 
 export interface SequenceAst {
   kind: 'sequence';
@@ -349,24 +383,11 @@ export interface SequenceAst {
   footer: string;
   participants: Participant[];
   statements: SequenceStatement[];
-  /**
-   * Skinparam map populated by `skinparam` directives (one-liners and block
-   * form). Keys are lower-cased; group prefixes are dropped, so `skinparam
-   * sequence { ArrowColor red }` lands as `arrowcolor`. Values are kept as the
-   * raw token tail of the source line (e.g. `'DeepSkyBlue'`, `'#EEEBDC'`,
-   * `'17'`, `'true'`, `'Impact'`). Layout resolves named colors at the point
-   * of use via `resolveSkinColor`.
-   */
-  skin?: Record<string, string>;
-  /**
-   * Style map populated by `<style> selector { Property Value ... } </style>`
-   * blocks. Outer key is the selector name lower-cased (`lifeline`, `delay`,
-   * `arrow`, `participant`, ...). Inner key is the property name lower-cased
-   * (`linestyle`, `linecolor`, ...). Value is the raw token tail of the source
-   * line. Only `linestyle` is wired into the renderer this round; other
-   * captured properties are intentionally no-ops.
-   */
-  styles?: Record<string, Record<string, string>>;
+  /** `skinparam` and `<style>` settings. */
+  skin?: Skin;
+  page?: PageElements;
+  /** `!pragma sequenceMessageSpan true`: texts may run across lifelines. */
+  messageSpan?: boolean;
   /**
    * `hide unlinked` — when true, participants that are never referenced by any
    * message / activate / note / ref / create / destroy are filtered out at

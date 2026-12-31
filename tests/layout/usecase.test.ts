@@ -315,7 +315,7 @@ describe('use case layout', () => {
       (s) =>
         s.type === 'polyline' &&
         s.points.length === 3 &&
-        s.style?.stroke === '#A0A088',
+        s.style?.stroke === '#181818',
     );
     expect(foldLines.length).toBe(3);
 

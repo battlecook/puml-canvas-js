@@ -10,6 +10,9 @@ export interface RichText {
   drawCentered(cx: number, cy: number): Shape[];
 }
 
+/** Height of a line with an `<img:…>` in it. */
+const IMAGE_LINE = 44;
+
 /** Multi-line text with inline markup. Empty text measures 0 × 0. */
 export function richText(text: string, size: number, bold = false): RichText {
   if (!text) return { w: 0, h: 0, draw: () => [], drawCentered: () => [] };
@@ -25,7 +28,8 @@ export function richText(text: string, size: number, bold = false): RichText {
       if (bold || heading) for (const s of spans) s.bold = true;
       if (heading) for (const s of spans) s.size ??= size + 5 - heading[1]!.length;
       const max = spans.reduce((m, s) => Math.max(m, s.size ?? size), size);
-      return { spans, h: max * 1.25, w: measureSpansWidth(spans, size) };
+      const h = Math.max(max * 1.25, spans.some((s) => s.imgUrl) ? IMAGE_LINE : 0);
+      return { spans, h, w: measureSpansWidth(spans, size) };
     });
   const h = lines.reduce((s, l) => s + l.h, 0);
   const multi = lines.length > 1;
@@ -52,6 +56,24 @@ export function richText(text: string, size: number, bold = false): RichText {
       return shapes;
     },
   };
+}
+
+/** Apply font settings to text that has no colour or family of its own. */
+export function recolorText(
+  shapes: Shape[], look: { text?: string; fontFamily?: string; fontStyle?: string },
+): Shape[] {
+  if (!look.text && !look.fontFamily && !look.fontStyle) return shapes;
+  return shapes.map((s) => {
+    if (s.type !== 'text') return s;
+    const font = { ...s.font };
+    if (look.text && (!font.color || /^#0{3,6}$/.test(font.color))) font.color = look.text;
+    if (look.fontFamily && (!font.family || font.family === 'sans-serif')) {
+      font.family = `${/\s/.test(look.fontFamily) ? `"${look.fontFamily}"` : look.fontFamily}, sans-serif`;
+    }
+    if (/bold/.test(look.fontStyle ?? '')) font.weight = 'bold';
+    if (/italic/.test(look.fontStyle ?? '')) font.style = 'italic';
+    return { ...s, font };
+  });
 }
 
 const MARKUP = /\n|\\t|\*\*|""|\/\/|~~|\[\[|<\/?(?:b|i|u|s|w|color|size|back|font|strike|plain)\b/i;

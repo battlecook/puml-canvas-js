@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { parseSequence } from '../../src/parser/sequence/index.js';
+import { resolveSkin } from '../../src/parser/common/skin.js';
 
 function ast(src: string) {
   return parseSequence(src);
@@ -137,7 +138,7 @@ describe('sequence parser — participants', () => {
     expect(alice!.box).toBeDefined();
     expect(bob!.box!.id).toBe(alice!.box!.id);
     expect(bob!.box!.title).toBe('Internal Service');
-    expect(bob!.box!.color).toBe('#ADD8E6');
+    expect(bob!.box!.color).toBe('lightblue');
     expect(other!.box).toBeUndefined();
   });
 });
@@ -243,7 +244,7 @@ describe('sequence parser — activations', () => {
     );
     expect(a.statements).toMatchObject([
       { type: 'activate', target: 'A', color: '#FFBBBB' },
-      { type: 'activate', target: 'B', color: '#DarkSalmon' },
+      { type: 'activate', target: 'B', color: 'darksalmon' },
       { type: 'activate', target: 'C' },
     ]);
     // No `color` field on the bare-form activation.
@@ -292,13 +293,13 @@ describe('sequence parser — groups', () => {
     expect(starts[0]).toMatchObject({
       type: 'groupStart',
       kind: 'alt',
-      tabColor: '#FFD700',
-      branchColor: '#ADD8E6',
+      tabColor: 'gold',
+      branchColor: 'lightblue',
       label: 'Successful case',
     });
     expect(elses[0]).toMatchObject({
       type: 'groupElse',
-      branchColor: '#FFC0CB',
+      branchColor: 'pink',
       label: 'Failure',
     });
   });
@@ -322,7 +323,7 @@ describe('sequence parser — groups', () => {
     expect(a.statements[0]).toMatchObject({
       type: 'groupStart',
       kind: 'alt',
-      tabColor: '#FFD700',
+      tabColor: 'gold',
       label: 'sole case',
     });
     expect(
@@ -613,10 +614,10 @@ describe('sequence parser — participants extended', () => {
     expect(msgs[1]).toMatchObject({ startMarker: 'none',   endMarker: 'arrow',      style: 'solid' });
     expect(msgs[2]).toMatchObject({ startMarker: 'none',   endMarker: 'arrow-open', style: 'solid' });
     expect(msgs[3]).toMatchObject({ startMarker: 'none',   endMarker: 'half-up',    style: 'solid' });
-    expect(msgs[4]).toMatchObject({ startMarker: 'half-up',   endMarker: 'none',    style: 'solid' });
-    expect(msgs[5]).toMatchObject({ startMarker: 'half-down', endMarker: 'none',    style: 'dashed' });
-    expect(msgs[6]).toMatchObject({ startMarker: 'none',   endMarker: 'circle',     style: 'solid' });
-    expect(msgs[7]).toMatchObject({ startMarker: 'circle', endMarker: 'none',       style: 'dashed' });
+    expect(msgs[4]).toMatchObject({ startMarker: 'none', endMarker: 'half-down-open', style: 'solid' });
+    expect(msgs[5]).toMatchObject({ startMarker: 'none', endMarker: 'half-up-open', style: 'dashed' });
+    expect(msgs[6]).toMatchObject({ startMarker: 'none',   endMarker: 'circle', endHead: 'arrow', style: 'solid' });
+    expect(msgs[7]).toMatchObject({ startMarker: 'none', endMarker: 'circle', endHead: 'half-down-open', style: 'dashed' });
     expect(msgs[8]).toMatchObject({ startMarker: 'arrow',  endMarker: 'arrow',      style: 'solid' });
     expect(msgs[9]).toMatchObject({ startMarker: 'arrow',  endMarker: 'circle',     style: 'solid' });
   });
@@ -1018,7 +1019,7 @@ describe('sequence parser — participants extended', () => {
     expect(msgs[0]).toMatchObject({ from: 'alice', to: 'bob', activateTarget: true });
     expect(msgs[1]).toMatchObject({ from: 'bob', to: 'bob', activateTarget: true });
     expect(msgs[2]).toMatchObject({
-      from: 'bob', to: 'bib', activateTarget: true, color: '#005500',
+      from: 'bob', to: 'bib', activateTarget: true, activationColor: '#005500',
     });
     expect(msgs[3]).toMatchObject({ from: 'bob', to: 'george', create: true });
     expect(msgs[3].activateTarget).toBeUndefined();
@@ -1102,7 +1103,7 @@ describe('sequence parser — participants extended', () => {
     const msgs = a.statements.filter((s) => s.type === 'message') as Array<{
       from: string; to: string; color?: string; create?: boolean; destroy?: boolean;
     }>;
-    expect(msgs[2]).toMatchObject({ from: 'bill', to: 'bob', color: '#005500' });
+    expect(msgs[2]).toMatchObject({ from: 'bill', to: 'bob', activationColor: '#005500' });
     expect(msgs[3]).toMatchObject({ from: 'bob', to: 'george', create: true });
     expect(msgs[4]).toMatchObject({ from: 'bob', to: 'george', destroy: true });
     const returns = a.statements.filter((s) => s.type === 'return') as Array<{ text: string }>;
@@ -1313,23 +1314,16 @@ describe('sequence parser — skinparam', () => {
     '@enduml',
   ].join('\n');
 
-  it('captures one-liner + block skinparam values into ast.skin (lower-cased keys)', () => {
+  it('captures one-liner + block skinparam values into ast.skin', () => {
     const a = ast(fullSource);
     expect(a.skin).toBeDefined();
     const skin = a.skin!;
-    // One-liner forms.
-    expect(skin['backgroundcolor']).toBe('#EEEBDC');
-    expect(skin['handwritten']).toBe('true');
-    // Block-form values are stored with the group name as a dotted prefix
-    // (`sequence.<prop>`) so they don't conflate with same-named top-level
-    // one-liners. The sequence layout reader prefers the prefixed key but
-    // falls back to the unprefixed one for top-level one-liners.
-    expect(skin['sequence.arrowcolor']).toBe('DeepSkyBlue');
-    expect(skin['sequence.participantfontname']).toBe('Impact');
-    expect(skin['sequence.actorfontsize']).toBe('17');
-    expect(skin['sequence.actorbackgroundcolor']).toBe('aqua');
-    expect(skin['sequence.lifelinebordercolor']).toBe('blue');
-    expect(skin['sequence.lifelinebackgroundcolor']).toBe('#A9DCDF');
+    expect(skin.globals.get('backgroundcolor')).toBe('#EEEBDC');
+    expect(skin.globals.get('handwritten')).toBe('true');
+    expect(resolveSkin(skin, 'arrow', [])).toEqual({ stroke: 'deepskyblue' });
+    expect(resolveSkin(skin, 'participant', [])).toMatchObject({ fill: 'dodgerblue', fontFamily: 'Impact', fontSize: 17 });
+    expect(resolveSkin(skin, 'actor', [])).toMatchObject({ fill: 'aqua', fontSize: 17 });
+    expect(resolveSkin(skin, 'lifeline', [])).toEqual({ stroke: 'blue', fill: '#A9DCDF' });
   });
 
   it('strips skinparam lines from downstream parsing — participants/messages survive intact', () => {
@@ -1359,7 +1353,7 @@ describe('sequence parser — skinparam', () => {
 
   it('parses a one-liner `skinparam` independently of the block form', () => {
     const a = ast('@startuml\nskinparam backgroundColor #ABCDEF\nA -> B\n@enduml');
-    expect(a.skin).toMatchObject({ backgroundcolor: '#ABCDEF' });
+    expect(a.skin!.globals.get('backgroundcolor')).toBe('#ABCDEF');
     // The message survives.
     expect(a.statements.map((s) => s.type)).toEqual(['message']);
   });
@@ -1382,11 +1376,10 @@ describe('sequence parser — `<style>` blocks', () => {
     '@enduml',
   ].join('\n');
 
-  it('captures `<style>` selectors and properties into ast.styles (lower-cased keys)', () => {
+  it('captures `<style>` selectors and properties into ast.skin', () => {
     const a = ast(STYLE_SRC);
-    expect(a.styles).toBeDefined();
-    expect(a.styles!['lifeline']!['linestyle']).toBe('0');
-    expect(a.styles!['delay']!['linestyle']).toBe('1-4');
+    expect(resolveSkin(a.skin!, 'lifeline', [])).toEqual({ lineStyle: 'solid' });
+    expect(resolveSkin(a.skin!, 'delay', [])).toEqual({ lineStyle: 'dashed', dash: '1,4' });
   });
 
   it('strips style-block lines so downstream parsing sees only the diagram body', () => {
@@ -1404,7 +1397,7 @@ describe('sequence parser — `<style>` blocks', () => {
     expect(delays[0]!.kind).toBe('delay');
   });
 
-  it('captures non-LineStyle properties too (silently — they are no-ops in render)', () => {
+  it('captures colours and dashes', () => {
     const a = ast(
       [
         '@startuml',
@@ -1418,10 +1411,7 @@ describe('sequence parser — `<style>` blocks', () => {
         '@enduml',
       ].join('\n'),
     );
-    expect(a.styles!['arrow']).toEqual({
-      linecolor: 'red',
-      linestyle: '5',
-    });
+    expect(resolveSkin(a.skin!, 'arrow', [])).toEqual({ stroke: 'red', lineStyle: 'dashed', dash: '5' });
   });
 });
 
@@ -1494,5 +1484,57 @@ describe('sequence parser — standalone `destroy` directive', () => {
     expect(types).toEqual(['message', 'message', 'destroy']);
     expect((a.statements[1] as { destroy?: boolean }).destroy).toBe(true);
     expect(a.statements[2]).toMatchObject({ type: 'destroy', target: 'C' });
+  });
+});
+
+describe('sequence parser — names, anchors and spacing', () => {
+  const parse = (...lines: string[]) => ast(['@startuml', ...lines, '@enduml'].join('\n'));
+
+  it('declares an alias inside a message', () => {
+    const a = parse('Alice -> "Bob()" : Hello', '"Bob()" -> "This is very\\nlong" as Long', 'Long --> Kim as "Kim B." : ok');
+    expect(a.participants.map((p) => [p.id, p.label])).toEqual([
+      ['Alice', 'Alice'], ['Bob()', 'Bob()'], ['Long', 'This is very\nlong'], ['Kim', 'Kim B.'],
+    ]);
+    expect(a.statements[1]).toMatchObject({ from: 'Bob()', to: 'Long' });
+  });
+
+  it('accepts `participant X as "Long name"`', () => {
+    expect(parse('participant X as "Long name"').participants[0]).toMatchObject({ id: 'X', label: 'Long name' });
+  });
+
+  it('does not eat the first letter of names that start with o or x', () => {
+    const a = parse('Alice->orders: a', 'orders->xavier: b', 'Alice ->o orders: c');
+    expect(a.participants.map((p) => p.id)).toEqual(['Alice', 'orders', 'xavier']);
+    expect(a.statements[2]).toMatchObject({ to: 'orders', endMarker: 'circle', endHead: 'arrow' });
+  });
+
+  it('reads anchors, the duration between them and parallel messages', () => {
+    const a = parse('{start} A -> B : go', '& B -> C : too', '{end} B -> A : done', '{start} <-> {end} : some time');
+    expect(a.statements).toMatchObject([
+      { type: 'message', anchor: 'start', from: 'A' }, { type: 'message', parallel: true },
+      { type: 'message', anchor: 'end' }, { type: 'duration', from: 'start', to: 'end', text: 'some time' },
+    ]);
+  });
+
+  it('reads spacers', () => {
+    expect(parse('|||', '||45||').statements).toEqual([{ type: 'space', size: 25 }, { type: 'space', size: 45 }]);
+  });
+
+  it('creates a participant with the next message to it', () => {
+    const a = parse('A -> B', 'create control String', 'A -> String', 'create Other', 'A -> Other');
+    expect(a.participants.map((p) => [p.id, p.shape])).toEqual([
+      ['A', 'participant'], ['B', 'participant'], ['String', 'control'], ['Other', 'participant'],
+    ]);
+    expect(a.statements).toMatchObject([{}, { create: true }, { create: true }]);
+  });
+
+  it('nests boxes', () => {
+    const a = parse('box "Outer"', 'participant A', 'box "Inner"', 'participant B', 'end box', 'participant C', 'end box');
+    expect(a.participants.map((p) => [p.box?.title, p.box?.parent?.title]))
+      .toEqual([['Outer', undefined], ['Inner', 'Outer'], ['Outer', undefined]]);
+  });
+
+  it('reads several options in an arrow', () => {
+    expect(parse('A -[#red,dashed,bold]> B').statements[0]).toMatchObject({ color: 'red', style: 'dashed', bold: true });
   });
 });

@@ -9,11 +9,15 @@ export interface SkinProps {
   stroke?: string;
   text?: string;
   lineStyle?: 'solid' | 'dashed' | 'dotted' | 'bold';
+  /** Dash pattern of a numeric `LineStyle 1-4`. */
+  dash?: string;
   lineWidth?: number;
   round?: number;
   header?: string;
   /** `ArrowColor` set inside an element block. */
   arrow?: string;
+  /** `actorStyle awesome` / `hollow`. */
+  figure?: 'awesome' | 'hollow';
   fontFamily?: string;
   fontSize?: number;
   fontStyle?: string;
@@ -34,7 +38,7 @@ export interface Skin {
 
 const KINDS = 'actor|agent|artifact|boundary|card|circle|cloud|collections|component|control|database|entity|' +
   'file|folder|frame|hexagon|interface|label|map|node|object|package|person|port|process|action|queue|rectangle|' +
-  'stack|storage|usecase|arrow|note|class|state';
+  'stack|storage|usecase|arrow|note|class|state|participant|lifeline|delay|reference|divider|box|group';
 const KIND_PREFIX = new RegExp(`^(${KINDS})(?=[A-Z]|$|<<)`, 'i');
 const PROPERTY = /^(background|headerbackground|arrow|line|border|font|text)?(color|style|thickness)$/i;
 
@@ -58,14 +62,19 @@ function property(name: string, value: string): SkinProps | null {
     if (what === 'background') return { fill: c };
     if (what === 'headerbackground') return { header: c };
     if (what === 'arrow') return { arrow: c };
-    if (what === 'line' || what === 'border') return { stroke: c };
+    // `ArrowColor` arrives here as the `Color` of kind `arrow`.
+    if (what === 'line' || what === 'border' || !what) return { stroke: c };
     return what === 'font' || what === 'text' ? { text: c } : null;
   }
-  if (what !== 'line' && what !== 'border') return null;
+  if (how === 'style' && /^(?:awesome|hollow)$/i.test(v)) return { figure: v.toLowerCase() as 'awesome' };
+  if (what && what !== 'line' && what !== 'border' && what !== 'arrow') return null;
   if (how === 'thickness') return { lineWidth: Number(v) || 1 };
   const style = v.toLowerCase();
   // `<style>` writes dashes as a length: `LineStyle 5`.
-  if (/^\d/.test(style)) return { lineStyle: parseFloat(style) > 0 ? 'dashed' : 'solid' };
+  if (/^\d/.test(style)) {
+    if (!(parseFloat(style) > 0)) return { lineStyle: 'solid' };
+    return { lineStyle: 'dashed', dash: style.includes('-') ? style.replace(/-/g, ',') : style.replace(/;/g, ',') };
+  }
   return ['solid', 'dashed', 'dotted', 'bold'].includes(style)
     ? { lineStyle: style as NonNullable<SkinProps['lineStyle']> } : null;
 }
@@ -92,7 +101,8 @@ export function readSkin(source: string): Skin {
       const open = /^skinparam\s*([^{]*)\{$/i.exec(text);
       if (open) {
         const stereo = /<<\s*([^>]+?)\s*>>/.exec(open[1]!);
-        scope = { kind: open[1]!.replace(/<<.*/, '').trim() || undefined, stereotype: stereo?.[1] };
+        const kind = open[1]!.replace(/<<.*/, '').trim();
+        scope = { kind: /^sequence$/i.test(kind) ? undefined : kind || undefined, stereotype: stereo?.[1] };
         continue;
       }
       const one = /^skinparam\s+(.*)$/i.exec(text);
@@ -102,7 +112,8 @@ export function readSkin(source: string): Skin {
     const m = /^(\w+)\s*(?:<<\s*([^>]+?)\s*>>)?\s*(\w+)?\s+(\S.*)$/.exec(text)
       ?? /^(\w+)\s*(?:<<\s*([^>]+?)\s*>>)?()\s*(\S.*)$/.exec(text);
     if (!m) continue;
-    let name = m[1]!;
+    // Sequence settings may carry the diagram's name: `sequenceArrowColor`.
+    let name = m[1]!.replace(/^sequence(?=[A-Z])/, '');
     let value = m[4]!;
     // `rectangle<<x>>FontColor red` puts the property after the stereotype.
     if (m[2] && m[3]) name += m[3];
@@ -122,7 +133,7 @@ export function readSkin(source: string): Skin {
   // `<style>` blocks: the innermost selector decides what a rule applies to.
   for (const block of source.matchAll(/<style>([\s\S]*?)<\/style>/gi)) {
     const path: string[] = [];
-    for (const line of block[1]!.split(/\r\n|\r|\n|;/)) {
+    for (const line of block[1]!.replace(/\{/g, '{\n').replace(/\}/g, '\n}\n').split(/\r\n|\r|\n|;/)) {
       const text = line.trim();
       const open = /^([^{]+)\{$/.exec(text);
       if (open) path.push(open[1]!.trim());

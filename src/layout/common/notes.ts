@@ -4,14 +4,14 @@ import type { DiagramNote, NoteSide } from '../../parser/common/source.js';
 import { drawLabelSpans, measureSpansWidth, parseLabelMarkup, type LabelSpan } from '../sequence/markup.js';
 import { fitCanvas, pathPoints, shapeBounds, type Rect } from './shapes.js';
 
-const FONT = 12;
+const FONT = 13;
 const LINE_H = 16;
 const RULE_H = 8;
-const PAD_X = 8;
-const PAD_Y = 6;
-const FOLD = 9;
+const PAD_X = 6;
+const PAD_Y = 5;
+const FOLD = 10;
 const FILL = '#FEFFDD';
-const STROKE = '#A0A088';
+const STROKE = '#181818';
 const GAP = 20;
 const CLEARANCE = 6;
 /** Beyond this distance a dashed line reads better than a long spike. */
@@ -22,54 +22,74 @@ type Row = { rule: 1 | 2 } | { spans: LabelSpan[]; height: number };
 export interface NoteBox {
   w: number;
   h: number;
-  draw(x: number, y: number, tip?: { x: number; y: number }): Shape[];
+  /** `width` stretches the box, keeping the text block centred. */
+  draw(x: number, y: number, tip?: { x: number; y: number }, width?: number): Shape[];
+}
+
+export interface NoteLook {
+  /** Folded sheet, hexagon (`hnote`) or plain rectangle (`rnote`). */
+  shape?: 'note' | 'hnote' | 'rnote';
+  stroke?: string;
 }
 
 /** Measure a note and return a drawer; `tip` adds the callout spike. */
-export function buildNote(text: string, color?: string): NoteBox {
+export function buildNote(text: string, color?: string, look: NoteLook = {}): NoteBox {
+  const { shape = 'note', stroke = STROKE } = look;
+  const [padX, padY] = shape === 'note' ? [PAD_X, PAD_Y] : shape === 'hnote' ? [12, 4] : [4, 4];
+  const fold = shape === 'note' ? FOLD : 0;
   const rows: Row[] = text.split('\n').map((line) => {
     if (/^\s*(?:-{4,}|\.{4,}|_{4,})\s*$/.test(line)) return { rule: 1 };
     if (/^\s*={4,}\s*$/.test(line)) return { rule: 2 };
     const spans = parseLabelMarkup(line.replace(/^\s*\*+\s+/, '• '));
     const size = spans.reduce((mx, s) => Math.max(mx, s.size ?? FONT), FONT);
-    return { spans, height: Math.max(LINE_H, size * 1.3) };
+    return { spans, height: Math.max(LINE_H, size * 1.3, spans.some((s) => s.imgUrl) ? 44 : 0) };
   });
-  let w = 40;
-  let h = PAD_Y * 2;
+  let w = padX * 2 + fold;
+  let h = padY * 2;
   for (const r of rows) {
     if ('rule' in r) h += RULE_H;
     else {
-      w = Math.max(w, measureSpansWidth(r.spans, FONT) + PAD_X * 2 + FOLD);
+      w = Math.max(w, measureSpansWidth(r.spans, FONT) + padX * 2 + fold);
       h += r.height;
     }
   }
-  const style = { fill: color ?? FILL, stroke: STROKE, strokeWidth: 1 };
+  const natural = w;
+  const style = { fill: color ?? FILL, stroke, strokeWidth: 0.5 };
 
   return {
     w,
     h,
-    draw(x, y, tip) {
-      const shapes: Shape[] = [
-        { type: 'polygon', points: outline(x, y, w, h, tip), style },
-        {
-          type: 'polyline',
-          points: [[x + w - FOLD, y], [x + w - FOLD, y + FOLD], [x + w, y + FOLD]],
-          style: { stroke: STROKE, strokeWidth: 1, fill: 'none' },
-        },
-      ];
-      let cy = y + PAD_Y;
+    draw(x, y, tip, width = natural) {
+      const w = Math.max(natural, width);
+      const textX = x + padX + (w - natural) / 2;
+      const shapes: Shape[] = shape === 'rnote'
+        ? [{ type: 'rect', x, y, w, h, style }]
+        : shape === 'hnote'
+          ? [{
+            type: 'polygon', style,
+            points: [[x + 10, y], [x + w - 10, y], [x + w, y + h / 2], [x + w - 10, y + h], [x + 10, y + h], [x, y + h / 2]],
+          }]
+          : [
+            { type: 'polygon', points: outline(x, y, w, h, tip), style },
+            {
+              type: 'polyline',
+              points: [[x + w - FOLD, y], [x + w - FOLD, y + FOLD], [x + w, y + FOLD]],
+              style: { stroke, strokeWidth: 0.5, fill: 'none' },
+            },
+          ];
+      let cy = y + padY;
       for (const r of rows) {
         if ('rule' in r) {
           const ys = r.rule === 1 ? [cy + RULE_H / 2] : [cy + RULE_H / 2 - 1, cy + RULE_H / 2 + 1];
           for (const ly of ys) {
             shapes.push({
               type: 'line', x1: x, y1: ly, x2: x + w, y2: ly,
-              style: { stroke: STROKE, strokeWidth: 1 },
+              style: { stroke: STROKE, strokeWidth: 0.5 },
             });
           }
           cy += RULE_H;
         } else {
-          shapes.push(...drawLabelSpans(r.spans, x + PAD_X, cy + r.height / 2, 'start', 'middle', FONT));
+          shapes.push(...drawLabelSpans(r.spans, textX, cy + r.height / 2, 'start', 'middle', FONT));
           cy += r.height;
         }
       }

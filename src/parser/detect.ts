@@ -115,6 +115,25 @@ function isBracketedName(tokens: Token[], i: number): boolean {
   return false;
 }
 
+/**
+ * Tokens without the text of messages and relations: in `A -> B : call(x)`
+ * nothing after the colon says anything about the kind of diagram.
+ */
+function withoutLabels(tokens: Token[], from: number, to: number): Token[] {
+  const out: Token[] = [];
+  const end = to === -1 ? tokens.length : to;
+  for (let i = from; i < end; i++) {
+    const line: Token[] = [];
+    while (i < end && tokens[i]!.kind !== 'Newline') line.push(tokens[i++]!);
+    // The colon of a label follows an arrow; `:Name: -> x` starts with one.
+    const colon = line.findIndex((t, k) => k > 1 && t.kind === 'Colon' && line[0]!.kind !== 'Colon'
+      && line.slice(0, k).some((u) => u.kind === 'Symbol' && /[-.=~]/.test(u.value)));
+    out.push(...(colon < 0 ? line : line.slice(0, colon)));
+    if (i < end) out.push(tokens[i]!);
+  }
+  return out;
+}
+
 /** `[Name]` at the start of a line or right after an arrow. */
 function hasComponentBrackets(tokens: Token[], from: number, to: number): boolean {
   const end = to === -1 ? tokens.length : to;
@@ -276,9 +295,10 @@ export function detectKind(tokens: Token[]): DetectionResult {
   // Only upgrades a weak `sequence` guess (or unclassified) so it doesn't
   // override activity diagrams whose `if (cond)` / `while (cond)` also have
   // parentheses — those commit to `activity` via the `start` keyword above.
+  const structure = withoutLabels(tokens, startIdx, endIdx);
   if (
     (weakKind === null || weakKind === 'sequence') &&
-    hasUseCaseSignal(tokens, startIdx, endIdx)
+    hasUseCaseSignal(structure, 0, -1)
   ) {
     return { kind: 'usecase', wrapperStartIndex: startIdx, wrapperEndIndex: endIdx };
   }
@@ -301,7 +321,7 @@ export function detectKind(tokens: Token[]): DetectionResult {
     return { kind: 'activity', wrapperStartIndex: startIdx, wrapperEndIndex: endIdx };
   }
 
-  if (weakKind === null && hasClassArrow(tokens, startIdx, endIdx)) {
+  if (weakKind === null && hasClassArrow(structure, 0, -1)) {
     return { kind: 'class', wrapperStartIndex: startIdx, wrapperEndIndex: endIdx };
   }
 

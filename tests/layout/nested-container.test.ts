@@ -427,7 +427,7 @@ describe('component diagram — attached notes around a single component', () =>
     interface PolyLine { type: 'polyline'; points: Array<[number, number]>; style?: { stroke?: string } }
     const isPolyline = (s: Shape): s is PolyLine & Shape => s.type === 'polyline';
     const foldLines = findShape(scene, isPolyline).filter(
-      (p) => p.points.length === 3 && p.style?.stroke === '#A0A088',
+      (p) => p.points.length === 3 && p.style?.stroke === '#181818',
     );
     expect(foldLines).toHaveLength(4);
 

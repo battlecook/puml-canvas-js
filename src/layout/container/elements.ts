@@ -259,7 +259,9 @@ function actorFigure(kind: 'awesome' | 'hollow', cx: number, y: number, style: S
   ];
 }
 
-function symbol(node: ContainerNode, cx: number, y: number, style: Style): Shape[] {
+export function symbol(
+  node: Pick<ContainerNode, 'nodeKind' | 'actorStyle' | 'business'>, cx: number, y: number, style: Style,
+): Shape[] {
   const line: Style = { ...style, fill: 'none' };
   const seg = (x1: number, y1: number, x2: number, y2: number): Shape => ({ type: 'line', x1, y1, x2, y2, style: line });
   switch (node.nodeKind) {
@@ -287,7 +289,7 @@ function symbol(node: ContainerNode, cx: number, y: number, style: Style): Shape
     default: return [{ type: 'circle', cx, cy: y + 9, r: 8, style }];
   }
 }
-const symbolHeight = (n: ContainerNode): number => (n.nodeKind === 'actor'
+export const symbolHeight = (n: Pick<ContainerNode, 'nodeKind' | 'actorStyle'>): number => (n.nodeKind === 'actor'
   ? n.actorStyle === 'awesome' ? 64 : n.actorStyle === 'hollow' ? 36 : 58 : n.nodeKind === 'interface' ? 19 : 28);
 
 // --- elements ----------------------------------------------------------------
