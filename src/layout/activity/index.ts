@@ -16,6 +16,7 @@ import type {
 } from '../../ast/activity.js';
 import type { Scene, Shape, Style } from '../../scene/types.js';
 import { buildNote } from '../common/notes.js';
+import { decoratePage } from '../common/page.js';
 import { fitCanvas } from '../common/shapes.js';
 import { richText, type RichText } from '../common/text.js';
 import { actionShape } from './shapes.js';
@@ -1127,5 +1128,5 @@ export function layoutActivity(ast: ActivityAst): Scene {
   shapes.push(...builder.gotoLines());
 
   const size = fitCanvas(shapes, width, bottom + PAGE_PAD, PAGE_PAD);
-  return { ...size, background: '#fff', children: shapes };
+  return decoratePage({ ...size, background: '#fff', children: shapes }, ast.page);
 }

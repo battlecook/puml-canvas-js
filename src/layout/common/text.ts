@@ -1,5 +1,6 @@
 import type { Shape } from '../../scene/types.js';
-import { drawLabelSpans, measureSpansWidth, parseLabelMarkup } from '../sequence/markup.js';
+import { TABLE, creoleBlock, wrap, type CreoleBlock } from './block.js';
+import { drawLabelSpans, measureSpansWidth, parseLabelMarkup, type LabelSpan } from '../sequence/markup.js';
 
 export interface RichText {
   w: number;
@@ -10,6 +11,8 @@ export interface RichText {
   drawCentered(cx: number, cy: number): Shape[];
 }
 
+/** How much larger than the text `=`, `==`, … are. */
+const HEADING = [0, 4, 2, 1, 0];
 /** Height of a line with an `<img:…>` in it. */
 const IMAGE_LINE = 44;
 
@@ -18,20 +21,30 @@ export const plainLinks = (text: string): string =>
   text.replace(/\[\[(\S+?)(?:\s+([^\]]+))?\]\]/g, (_, url: string, label?: string) => label ?? url);
 
 /** Multi-line text with inline markup. Empty text measures 0 × 0. */
-export function richText(text: string, size: number, bold = false): RichText {
+export function richText(text: string, size: number, bold = false, maxWidth = 0): RichText {
   if (!text) return { w: 0, h: 0, draw: () => [], drawCentered: () => [] };
   const lines = plainLinks(text)
     .replace(/\\t/g, '    ')
     .split('\n')
-    .map((line) => {
+    .flatMap((line, i, all): Array<{ spans: LabelSpan[]; h: number; w: number; table?: CreoleBlock }> => {
+      if (TABLE.test(line)) {
+        if (i > 0 && TABLE.test(all[i - 1]!)) return [];
+        const end = all.findIndex((l, k) => k > i && !TABLE.test(l));
+        const table = creoleBlock(all.slice(i, end < 0 ? undefined : end).join('\n'), { size, ruleColor: '#000' });
+        return [{ spans: [], h: table.h, w: table.w, table }];
+      }
       const heading = /^\s*(={1,4})\s+(.*)$/.exec(line);
       const spans = parseLabelMarkup(heading ? heading[2]! : line.replace(/^\s*\*+\s+/, '• '));
       if (bold || heading) for (const s of spans) s.bold = true;
-      if (heading) for (const s of spans) s.size ??= size + 5 - heading[1]!.length;
-      const max = spans.reduce((m, s) => Math.max(m, s.size ?? size), size);
-      const art = Math.max(0, ...spans.map((s) => s.art?.(s.size ?? size)?.h ?? 0));
-      const h = Math.max(max * 1.25, art && art + 2, spans.some((s) => s.imgUrl) ? IMAGE_LINE : 0);
-      return { spans, h, w: measureSpansWidth(spans, size) };
+      if (heading) for (const s of spans) s.size ??= size + HEADING[heading[1]!.length]!;
+      return (maxWidth > 0 ? wrap(spans, size, maxWidth) : [spans]).map((part) => {
+        // A line that is small as a whole is a low line.
+        const max = part.length > 0 && part.every((s) => s.size !== undefined)
+          ? Math.max(...part.map((s) => s.size!)) : part.reduce((m, s) => Math.max(m, s.size ?? size), size);
+        const art = Math.max(0, ...part.map((s) => s.art?.(s.size ?? size)?.h ?? 0));
+        const h = Math.max(max * 1.25, art && art + 2, part.some((s) => s.imgUrl) ? IMAGE_LINE : 0);
+        return { spans: part, h, w: measureSpansWidth(part, size) };
+      });
     });
   const h = lines.reduce((s, l) => s + l.h, 0);
   const multi = lines.length > 1;
@@ -42,6 +55,7 @@ export function richText(text: string, size: number, bold = false): RichText {
       let y = cy - h / 2;
       return lines.flatMap((l) => {
         y += l.h;
+        if (l.table) return l.table.draw(cx - l.w / 2, y - l.h);
         return drawLabelSpans(l.spans, cx, y - l.h / 2, 'middle', 'middle', size);
       });
     },
@@ -51,7 +65,8 @@ export function richText(text: string, size: number, bold = false): RichText {
       const left = anchor === 'middle' ? x - w / 2 : anchor === 'end' ? x - w : x;
       let y = cy - h / 2;
       for (const l of lines) {
-        shapes.push(...drawLabelSpans(
+        if (l.table) shapes.push(...l.table.draw(left, y));
+        else shapes.push(...drawLabelSpans(
           l.spans, multi ? left : x, y + l.h / 2, multi ? 'start' : anchor, 'middle', size));
         y += l.h;
       }

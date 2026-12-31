@@ -55,6 +55,8 @@ function tint(shapes: Shape[], node: ContainerNode): Shape[] {
   }
   if (!node.textColor) return shapes;
   return shapes.map((s) => {
+    // Icons and sprites are as black as the text by default.
+    if (s.type === 'path' && s.style?.fill === '#000') return { ...s, style: { ...s.style, fill: node.textColor! } };
     if (s.type === 'text' && s.font && (!s.font.color || /^#0{3,6}$/.test(s.font.color))) {
       return { ...s, font: { ...s.font, color: node.textColor! } };
     }
@@ -62,12 +64,19 @@ function tint(shapes: Shape[], node: ContainerNode): Shape[] {
   });
 }
 
+/** The lines of a table have the colour of its text. */
+const ink = (shapes: Shape[], node: ContainerNode): Shape[] => (!node.textColor ? shapes : shapes.map((s) =>
+  (s.type === 'rect' && s.style?.stroke === '#000' ? { ...s, style: { ...s.style, stroke: node.textColor! } } : s)));
+
+const isPlain = (node: ContainerNode): boolean => /plain|normal/.test(node.fontStyle ?? '');
 const italic = (shapes: Shape[]): Shape[] => shapes.map((s) =>
   (s.type === 'text' && s.font ? { ...s, font: { ...s.font, style: 'italic' as const } } : s));
 
 function stereoText(node: ContainerNode, showStereotypes: boolean): RichText {
   const names = node.stereotype?.split(', ') ?? [];
-  return richText(showStereotypes ? names.map((s) => `«${s}»`).join('\n') : '', STEREO_FONT);
+  const text = richText(showStereotypes ? names.map((s) => `«${s}»`).join('\n') : '', node.stereoSize ?? STEREO_FONT);
+  // One that is transparent still takes its room.
+  return node.stereoColor === 'none' ? { ...text, w: 0, draw: () => [], drawCentered: () => [] } : text;
 }
 
 // --- outlines ----------------------------------------------------------------
@@ -205,6 +214,11 @@ function outline(kind: ContainerNode['nodeKind'], x: number, y: number, w: numbe
   }
 }
 
+const octagon = (x: number, y: number, w: number, h: number, c: number, style: Style): Shape => ({
+  type: 'polygon', style,
+  points: [[x + c, y], [x + w - c, y], [x + w, y + c], [x + w, y + h - c], [x + w - c, y + h], [x + c, y + h], [x, y + h - c], [x, y + c]],
+});
+
 function componentIcon(x: number, y: number, style: Style): Shape[] {
   return [
     { type: 'rect', x, y, w: 15, h: 10, style },
@@ -303,6 +317,7 @@ export interface Element {
 export interface ElementOptions {
   componentStyle?: string | undefined;
   hideStereotypes?: boolean | undefined;
+  wrapWidth?: number | undefined;
 }
 
 export function buildElement(node: ContainerNode, opts: ElementOptions = {}): Element {
@@ -322,7 +337,7 @@ export function buildElement(node: ContainerNode, opts: ElementOptions = {}): El
     };
   }
 
-  const body = node.labelBlocks ? buildBlocks(node) : richText(node.name, NAME_FONT);
+  const body = node.labelBlocks ? buildBlocks(node) : richText(node.name, NAME_FONT, false, opts.wrapWidth);
   if (SYMBOLS.has(node.nodeKind)) {
     const top = symbolHeight(node);
     const w = Math.max(node.nodeKind === 'interface' ? 18 : 40, body.w, stereo.w);
@@ -351,16 +366,18 @@ export function buildElement(node: ContainerNode, opts: ElementOptions = {}): El
     draw: ({ x, y }) => {
       const cx = kind === 'usecase' ? x + w / 2 : x + pad.l + (w - pad.l - pad.r) / 2;
       const top = kind === 'usecase' ? y + (h - body.h - stereo.h) / 2 : y + pad.t;
-      const shapes = outline(kind, x, y, w, h, styleOf(node, FILL, 0.5), node.round ?? (kind === 'component' || kind === 'rectangle' ? 2.5 : 0));
+      const cut = Math.min(node.diagonal ?? 0, w / 2, h / 2);
+      const shapes = cut > 0 && kind === 'rectangle' ? [octagon(x, y, w, h, cut, styleOf(node, FILL, 0.5))]
+        : outline(kind, x, y, w, h, styleOf(node, FILL, 0.5), node.round ?? (kind === 'component' || kind === 'rectangle' ? 2.5 : 0));
       if (kind === 'usecase' && node.business) {
         shapes.push({ type: 'line', ...businessChord(x, y, w, h), style: styleOf(node, FILL, 0.5) });
       }
       return tint([
         ...shapes,
-        ...italic(stereo.drawCentered(cx, top + stereo.h / 2)),
+        ...(isPlain(node) ? (all: Shape[]): Shape[] => all : italic)(stereo.drawCentered(cx, top + stereo.h / 2)),
         ...(node.labelBlocks
           ? (body as BlockText).drawIn(x, w, pad, top + stereo.h)
-          : body.drawCentered(cx, top + stereo.h + body.h / 2)),
+          : ink(body.drawCentered(cx, top + stereo.h + body.h / 2), node)),
       ], node);
     },
   };
@@ -483,8 +500,10 @@ function buildTable(node: ContainerNode, opts: ElementOptions): Element {
 /** Frame of an element that contains others. */
 export function elementFrame(node: ContainerNode, opts: ElementOptions = {}): ClusterFrame {
   const kind = node.nodeKind === 'component' && opts.componentStyle === 'rectangle' ? 'rectangle' : node.nodeKind;
-  const title = richText(node.name, NAME_FONT, true);
+  const plain = isPlain(node);
+  const title = richText(node.name, NAME_FONT, !plain, opts.wrapWidth);
   const stereo = stereoText(node, !opts.hideStereotypes);
+  const slant = plain ? (all: Shape[]): Shape[] => all : italic;
   const tabbed = kind === 'folder' || kind === 'package';
   const lead = kind === 'database' ? 22 : kind === 'node' ? 12 : kind === 'cloud' ? 10 : kind === 'person' ? 34 : 4;
   // Ports sit on the top border; keep the title clear of them.
@@ -504,18 +523,18 @@ export function elementFrame(node: ContainerNode, opts: ElementOptions = {}): Cl
           { type: 'polygon', points: [[x, y], [x + tab, y], [x + tab + 7, y + tabH], [x + w, y + tabH], [x + w, y + h], [x, y + h]], style },
           { type: 'line', x1: x, y1: y + tabH, x2: x + tab + 7, y2: y + tabH, style: line },
           ...title.draw(x + 6, y + tabH / 2, 'start'),
-          ...italic(stereo.drawCentered(x + w / 2, y + tabH + 3 + stereo.h / 2)));
+          ...slant(stereo.drawCentered(x + w / 2, y + tabH + 3 + stereo.h / 2)));
       } else if (kind === 'frame') {
         const tab = title.w + 14;
         shapes.push(...outline('rectangle', x, y, w, h, style, node.round ?? 0),
           { type: 'polyline', points: [[x, y + tabH], [x + tab - 8, y + tabH], [x + tab, y + tabH - 8], [x + tab, y]], style: line },
           ...title.draw(x + 6, y + tabH / 2, 'start'),
-          ...italic(stereo.drawCentered(x + w / 2, y + tabH + 3 + stereo.h / 2)));
+          ...slant(stereo.drawCentered(x + w / 2, y + tabH + 3 + stereo.h / 2)));
       } else {
         const cx = x + (kind === 'node' ? w - 10 : w) / 2;
         shapes.push(...outline(kind === 'usecase' ? 'rectangle' : kind, x, y, w, h, style, node.round ?? 0),
-          ...italic(stereo.drawCentered(cx, y + lead + ports + stereo.h / 2)),
-          ...title.drawCentered(cx, y + lead + ports + stereo.h + title.h / 2));
+          ...slant(stereo.drawCentered(cx, y + lead + ports + stereo.h / 2)),
+          ...ink(title.drawCentered(cx, y + lead + ports + stereo.h + title.h / 2), node));
       }
       return tint(shapes, node);
     },

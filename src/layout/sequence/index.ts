@@ -156,6 +156,7 @@ export function layoutSequence(ast: SequenceAst): Scene {
 
   const arrowSkin = resolveSkin(skin, 'arrow', []);
   const arrowDash = arrowSkin.dash ?? '2,2';
+  const centered = setting('defaulttextalignment') === 'center';
   const maxText = Number(setting('maxmessagesize') ?? setting('wrapwidth')) || 0;
 
   const message = (m: MessageStmt, i: number): void => {
@@ -291,7 +292,7 @@ export function layoutSequence(ast: SequenceAst): Scene {
       [start, end] = source ? [near, far] : [far, near];
     }
 
-    const align = setting('messagealign');
+    const align = setting('messagealign') ?? (centered ? 'center' : undefined);
     items.push(() => {
       const [xs, xe] = [start(), end()];
       const heads = [hasHead(ends.start, ends.startHead), hasHead(ends.end, ends.endHead)] as const;
@@ -304,7 +305,8 @@ export function layoutSequence(ast: SequenceAst): Scene {
       const at = side === 'middle' ? (lo + hi) / 2 : side === 'end' ? hi : lo;
       return paint([
         ...drawArrow([[xs, y1], [xe, y2]], ends, look),
-        ...text.draw(at, below ? y1 + 2 + text.h / 2 : y1 - 4 - text.h / 2, side),
+        ...(side === 'middle' && centered ? text.drawCentered(at, below ? y1 + 2 + text.h / 2 : y1 - 4 - text.h / 2)
+          : text.draw(at, below ? y1 + 2 + text.h / 2 : y1 - 4 - text.h / 2, side)),
       ]);
     });
     if (headAt !== undefined) {
@@ -627,7 +629,8 @@ export function layoutSequence(ast: SequenceAst): Scene {
   for (const b of boxes) {
     const [x0, x1] = boxSpan(b);
     const boxY = headTop - (depth - b.level) * boxRow + 1;
-    const look = resolveSkin(skin, 'box', []);
+    const names = b.box.stereotypes ?? [];
+    const look = { ...resolveSkin(skin, 'box', names), ...resolveSkin(skin, 'sequencebox', names) };
     const title = boxTitles.get(b);
     shapes.push(
       {

@@ -1,4 +1,4 @@
-import type { Rect } from './look.js';
+import type { Rect } from './shapes.js';
 
 type Vec = { x: number; y: number };
 

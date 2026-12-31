@@ -109,6 +109,8 @@ export type RelationKind =
 export type EndMarker =
   | 'none'
   | 'arrow'
+  /** A plain triangle (`->>`). */
+  | 'arrow-closed'
   /** An arrow head that ends on a small circle (`->o`). */
   | 'arrow-circle'
   /** A crossed circle, the start of a lost or found transition (`x->` between states). */

@@ -81,6 +81,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   arrows, dashes, round corners, colour codes, the tags `{c}` `{d}` `{io}` `{mo}`
   `{o}` `{s}` `{tr}`, bullets, and the options `-E`, `-S`, `-r`, `-T`, `scale=`.
   Drawn as vectors, where PlantUML returns a PNG.
+- **C4 diagrams**: C4-PlantUML 2.14.0 (MIT) comes along, for `!include <C4/C4_Container>`
+  and the like. With it come `wrapWidth`, `defaultTextAlignment center`,
+  `DiagonalCorner`, `StereotypeFontColor`, `skinparam arrow` and `legend`, arrows with
+  a stereotype (`A --> B <<async>>`), the closed heads of `->>`, and tables in names.
 - **Formulas** in AsciiMath (`@startmath`, `<math>…</math>` in labels) and LaTeX
   (`@startlatex`, `<latex>…</latex>`): fractions, roots, scripts and limits,
   growing brackets, matrices, `cases`, `aligned`, accents, braces, colours.
@@ -157,6 +161,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `legend` was dropped from sequence, class, component, deployment, object, use
+  case, state and activity diagrams; activity and component diagrams also lost
+  `header`, `caption` and `mainframe`.
+- Fields such as `title : String` in a class are no longer taken for the title.
+- `roundCorner` in component and deployment diagrams was twice as round.
+- Lines between containers go round the elements in their way.
+- Preprocessor: all CSS colour names, bare words in comparisons, and
+  `%function_exists` of built-in functions.
 - The text of a note over several lines (a table, `start`, `class …`) no longer
   decides what kind of diagram it is in.
 - Labels of close messages in timing diagrams no longer cover each other.

@@ -6,7 +6,7 @@ PlantUML text and render to SVG directly.
 
 - **15 diagram types** supported (Sequence, Class, Activity, Use case, State,
   Component, Deployment, Object, Mindmap, WBS, Gantt, JSON, YAML, EBNF, Regex, DOT, Ditaa, Math, Chronology).
-- **Zero runtime dependencies**. About 220 KB gzipped.
+- **Zero runtime dependencies**. About 240 KB gzipped.
 - **MIT licensed**. Independent re-implementation — does not embed or derive
   from the upstream PlantUML project (GPL-3.0-licensed).
 - Works in any DOM-capable environment (browser, jsdom).
@@ -70,6 +70,13 @@ the source win over the theme.
 `<$name>` and `<<$name>>` draw pictures defined with `sprite` (hexadecimal rows,
 compressed `[16x16/16z]` data or inline `<svg>`).
 
+## C4 diagrams
+
+[C4-PlantUML](https://github.com/plantuml-stdlib/C4-PlantUML) comes along, so
+`!include <C4/C4_Container>` works without setup, and so do includes of its files
+by their address on GitHub. All of its files are there: context, container,
+component, deployment, dynamic and sequence.
+
 ## Dark theme
 
 Pass `theme: 'dark'` to render a dark-mode variant. `'light'` (the default)
@@ -129,6 +136,7 @@ source → lexer → parser → AST → layout → scene → renderer
 | DOT              | `@startdot`      | Graphviz graphs: clusters, records, HTML-like tables, ports         |
 | Ditaa            | `@startditaa`    | character drawings: boxes, lines, colours, tags, all documented options |
 | Math             | `@startmath`, `@startlatex` | AsciiMath and LaTeX formulas, also as `<math>` and `<latex>` in labels |
+| C4               | `@startuml`      | `!include <C4/C4_Context>` and the others of C4-PlantUML             |
 | Chronology       | `@startchronology` | `[Name] happens on …`; look of our own, PlantUML dropped the kind |
 
 ## Why a native JS port
@@ -137,7 +145,7 @@ The official `plantuml.js` is the Java implementation transpiled via TeaVM:
 the bundle is several megabytes, slow to boot, and ships a JVM subset to
 the browser. This project is a from-scratch implementation:
 
-- About 220 KB gzipped instead of megabytes
+- About 240 KB gzipped instead of megabytes
 - Idiomatic, debuggable TypeScript
 - Tree-shakable
 - No Java/JVM baggage
@@ -156,7 +164,7 @@ The following are recognized but not yet implemented:
 - in formulas: LaTeX macros (`\newcommand`) and packages; signs come from the
   serif fonts of the viewer, so they look a little different from PlantUML's
 - in DOT: other engines than `dot` (`layout=neato`), Brewer colour schemes, images
-- C4 model extension keywords
+- other libraries of PlantUML (`<awslib/…>`, `<tupadr3/…>`), unless passed as `includes`
 
 Layout caveats: text width comes from a built-in Helvetica-like width table, so
 box sizes are approximate for other fonts. Deeply nested deployment diagrams use straight-line
@@ -229,6 +237,7 @@ Issues and pull requests welcome. Before submitting:
 This project is an **independent re-implementation** of PlantUML's public
 syntax specification. No code, assets, fonts, or sprites are derived from
 the upstream PlantUML project (GPL-3.0-licensed). The icons are Open Iconic,
-© 2014 Waybury, MIT License (see `src/icons/open-iconic.ts`). PlantUML is a trademark
+© 2014 Waybury, MIT License (see `src/icons/open-iconic.ts`). C4 diagrams use C4-PlantUML, © Ricardo Niepel, kirchsth
+and contributors, MIT License (see `src/stdlib/c4.ts`). PlantUML is a trademark
 of Arnaud Roques; this project is not affiliated with or endorsed by
 the PlantUML team.

@@ -11,15 +11,25 @@ export interface PageText {
   align?: HorizontalSide;
 }
 
+/** `skinparam LegendBackgroundColor` and the like. */
+export interface LegendLook {
+  fill?: string;
+  stroke?: string;
+  text?: string;
+}
+
 export interface PageElements {
   title?: PageText;
   header?: PageText;
   footer?: PageText;
   caption?: PageText;
-  legend?: PageText & { top?: boolean };
+  legend?: PageText & { top?: boolean; look?: LegendLook };
   /** Frame around the whole diagram, with this label. */
   mainframe?: PageText;
 }
+
+/** Bodies whose rows may start with `title` or `header` themselves. */
+const BODY = /^\s*(?:(?:abstract\s+)?(?:class|interface|enum|annotation|entity|struct|record|protocol|exception|metaclass|abstract)|object|map|json|table)\b.*\{\s*$/i;
 
 const TITLE = /^(title|caption|mainframe)(?:\s*:\s*|\s+)(\S.*)$/i;
 const EDGE = /^(?:(left|right|center)\s+)?(header|footer)(?:\s*:\s*|\s+)(\S.*)$/i;
@@ -37,6 +47,13 @@ export function extractPage(source: string): { page: PageElements; source: strin
   };
   for (let i = 0; i < lines.length; i++) {
     const text = lines[i]!.trim();
+    if (BODY.test(text)) {
+      for (let depth = 1; depth > 0 && i + 1 < lines.length;) {
+        const row = lines[++i]!.trim();
+        depth += (row.match(/\{/g) ?? []).length - (row.match(/\}/g) ?? []).length;
+      }
+      continue;
+    }
     const legend = LEGEND.exec(text);
     const block = legend ?? BLOCK.exec(text);
     if (block) {

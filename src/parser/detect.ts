@@ -190,6 +190,18 @@ function blankJsonBodies(tokens: Token[], from: number): boolean {
   return found;
 }
 
+/** Behind the line at `from`, or behind the label `[ … ]` that opens at its end. */
+function skipBracket(tokens: Token[], from: number): number {
+  const next = skipToNextLine(tokens, from);
+  let last = next - 1;
+  while (last > from && tokens[last]!.kind === 'Newline') last--;
+  if (tokens[last]!.value !== '[') return next;
+  for (let i = next; i < tokens.length && tokens[i]!.kind !== 'WrapperEnd'; i++) {
+    if (tokens[i]!.value === ']' && tokens[i - 1]!.kind === 'Newline') return skipToNextLine(tokens, i);
+  }
+  return next;
+}
+
 /** Behind the text of a note over several lines, or behind the line at `from`. */
 function skipNote(tokens: Token[], from: number): number {
   const next = skipToNextLine(tokens, from);
@@ -256,7 +268,7 @@ export function detectKind(source: Token[]): DetectionResult {
       const weak = WEAK_KEYWORD_TO_KIND[lower];
       if (weak !== undefined) {
         if (weakKind === null) weakKind = weak;
-        i = skipToNextLine(tokens, i);
+        i = skipBracket(tokens, i);
         continue;
       }
       const k = UML_KEYWORD_TO_KIND[lower];

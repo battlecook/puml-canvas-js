@@ -213,7 +213,9 @@ export function parseSequence(source: string, styling = source): SequenceAst {
       const box: ParticipantBox = { id: ++boxCounter };
       const title = (boxMatch[1] ?? boxMatch[2] ?? '').trim();
       if (title) box.title = unescapeLabel(title);
-      if (boxMatch[3]) box.color = cssColor(boxMatch[3]);
+      const stereotypes = [...boxMatch[3]!.matchAll(/<<\s*([^<>]+?)\s*>>/g)].flatMap((m) => m[1]!.split(/,\s*/));
+      if (stereotypes.length > 0) box.stereotypes = stereotypes;
+      if (boxMatch[4]) box.color = cssColor(boxMatch[4]);
       if (currentBox) box.parent = currentBox;
       currentBox = box;
       continue;

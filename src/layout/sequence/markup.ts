@@ -325,7 +325,7 @@ export function parseLabelMarkup(s: string): LabelSpan[] {
         // generic `<tag>` branch below already handles that. Here we only
         // act on the colon-variant.
         if (tag === 'font' && val) { flush(); family = normaliseFamily(val); i += colonOpen[0].length; continue; }
-        if (tag === 'color' && val) { flush(); color = val.trim(); i += colonOpen[0].length; continue; }
+        if (tag === 'color' && val) { flush(); color = /^#(?![0-9a-f]{3,8}$)\w/i.test(val.trim()) ? val.trim().slice(1) : val.trim(); i += colonOpen[0].length; continue; }
         if (tag === 'back' && val) { flush(); bgColor = val.trim(); i += colonOpen[0].length; continue; }
         if (tag === 'size' && val) {
           const n = parseFloat(val);

@@ -17,7 +17,6 @@
  *     and strip the `$` of `<<$name>>` stereotypes that name such a sprite.
  *   - Drop the `listsprite` line — PlantUML emits a sprite-listing helper;
  *     we render nothing.
- *   - Drop `legend [left|right|center] ... endlegend` blocks entirely.
  *   - Drop `skinparam <key>(<<stereo>>)? { ... }` blocks (the body is a
  *     property map we don't honour). One-liner skinparams pass through
  *     unchanged for the existing parsers to ignore.
@@ -39,8 +38,6 @@ const SKIP_DIRECTIVE_RE =
 
 const SPRITE_DECL_RE = /^\s*sprite\s+\$?\S+/i;
 const LISTSPRITE_RE = /^\s*listsprite\s*$/i;
-const LEGEND_OPEN_RE = /^\s*legend(?:\s+(?:left|right|center|top|bottom))?\s*$/i;
-const LEGEND_CLOSE_RE = /^\s*end\s*legend\s*$/i;
 // Stereotype-scoped `skinparam X<<stereo>> { ... }` block. The unscoped form
 // (`skinparam sequence { ... }`) is left intact so the existing per-kind
 // `extractSkinparams` pass can still pick up its body. We only swallow the
@@ -173,17 +170,12 @@ function expandMacro(name: string, args: string[]): string | null {
 export function preprocessArchimateSource(source: string, sprites: Sprites = {}): string {
   const lines = source.split(/\r\n|\r|\n/);
   const out: string[] = [];
-  let inLegend = false;
   let inSkinBlock = 0; // depth in case of nested braces inside the block
 
   for (let i = 0; i < lines.length; i++) {
     const raw = lines[i]!;
     const text = raw.trim();
 
-    if (inLegend) {
-      if (LEGEND_CLOSE_RE.test(text)) inLegend = false;
-      continue;
-    }
     if (inSkinBlock > 0) {
       // Count braces so a body line containing `{` keeps us in the block.
       for (const c of text) {
@@ -194,10 +186,6 @@ export function preprocessArchimateSource(source: string, sprites: Sprites = {})
       continue;
     }
 
-    if (LEGEND_OPEN_RE.test(text)) {
-      inLegend = true;
-      continue;
-    }
     if (SKINPARAM_BLOCK_OPEN_RE.test(text)) {
       inSkinBlock = 1;
       // A `{ ... }` body on the same line as the opener still gets handled by

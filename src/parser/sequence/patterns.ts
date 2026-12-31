@@ -187,7 +187,7 @@ export const MESSAGE = new RegExp(
 // `box "Title"? #Color?` — opens a grouping rectangle around the participants
 // declared inside it. Both the title (quoted, or bare word) and the trailing
 // color are optional. `end box` (or `endbox`) closes the group.
-export const BOX_START = /^box(?:\s+(?:"([^"]*)"|([^\s#][^\s]*?)))?\s*(?:(#\S+))?\s*$/i;
+export const BOX_START = /^box(?:\s+(?:"([^"]*)"|([^\s#<][^\s]*?)))?\s*((?:<<[^<>]+>>\s*)*)(?:(#\S+))?\s*$/i;
 export const BOX_END = /^end\s*box\s*$/i;
 
 export const AUTOACTIVATE = /^autoactivate(?:\s+(on|off))?\s*$/i;

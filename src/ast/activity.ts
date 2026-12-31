@@ -1,3 +1,5 @@
+import type { PageElements } from '../parser/common/page.js';
+
 export interface ActionNode {
   type: 'action';
   text: string;
@@ -174,6 +176,8 @@ export interface Swimlane {
 export interface ActivityAst {
   kind: 'activity';
   title: string;
+  /** Header, footer, caption and legend; the title is `title`. */
+  page?: PageElements;
   body: ActivityNode[];
   /** Lanes in order of first appearance; absent when none are declared. */
   swimlanes?: Swimlane[];

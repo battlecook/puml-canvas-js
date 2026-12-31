@@ -169,7 +169,7 @@ export function plainLink(source: string, target: string, arrow: string): ClassR
 }
 
 export function parseRelationship(input: string): ClassRelationship | null {
-  const { line, style: impliedStyle } = normalizeArrow(input);
+  const { line, style: impliedStyle, closed } = normalizeArrow(input);
   // Order matters: excise the inline style bracket (`-[#red,dashed]->`) FIRST,
   // because a direction word can sit immediately before it (`-left[...]->`)
   // with no dash in between, which would otherwise hide the direction hint.
@@ -236,6 +236,9 @@ export function parseRelationship(input: string): ClassRelationship | null {
     label,
     labelDirection,
   };
+  // `->>` ends in a plain triangle.
+  if (closed?.right && rel.targetMarker === 'arrow') rel.targetMarker = 'arrow-closed';
+  if (closed?.left && rel.sourceMarker === 'arrow') rel.sourceMarker = 'arrow-closed';
   if (leftQualifier) rel.sourceQualifier = leftQualifier[2]!;
   if (rightQualifier) rel.targetQualifier = rightQualifier[1]!;
   if (inline) applyInlineStyle(inline[2]!, rel);

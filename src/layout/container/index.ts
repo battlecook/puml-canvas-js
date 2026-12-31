@@ -17,10 +17,11 @@ import { buildElement, elementFrame, isPort, type Element } from './elements.js'
 export function layoutContainer(ast: ContainerAst): Scene {
   if (ast.nodes.length === 0) return emptyScene(ast.kind);
   const edgeStyle: EdgeStyle = {
-    color: ast.arrowColor ?? '#181818', fontFamily: 'sans-serif', labelFontSize: 13, labelBeside: true,
+    color: ast.arrowColor ?? '#181818', fontFamily: 'sans-serif', labelFontSize: ast.arrowFontSize ?? 13, labelBeside: true,
+    ...(ast.arrowTextColor ? { labelColor: ast.arrowTextColor } : {}), ...(ast.centered ? { labelCentered: true } : {}),
     ...(ast.arrowColor ? { markerColor: ast.arrowColor } : {}),
   };
-  const opts = { componentStyle: ast.componentStyle, hideStereotypes: ast.hideStereotypes };
+  const opts = { componentStyle: ast.componentStyle, hideStereotypes: ast.hideStereotypes, wrapWidth: ast.wrapWidth };
 
   // Flatten the tree; elements with children become clusters.
   const items: Array<{ id: string; parentId?: string | undefined }> = [];
@@ -73,6 +74,11 @@ export function layoutContainer(ast: ContainerAst): Scene {
   }
 
   const attached = notes.map((n) => toNote(n, ast.relationships, keyOf));
+  /** Whether an element is the end `key` of an edge, or in it. */
+  const within = (id: string, key: string): boolean => {
+    for (let at: string | undefined = id; at !== undefined; at = parentOf.get(at)) if (at === key || packageKey(at) === key) return true;
+    return false;
+  };
   const level = layoutClusters({
     order,
     margins: noteMargins(attached),
@@ -97,10 +103,12 @@ export function layoutContainer(ast: ContainerAst): Scene {
   const drawable = level.drawable;
   const placedLabels: Rect[] = [];
   const offsets = computeLateralOffsets(drawable);
+  const solid = [...elements.keys()].map((id): [string, Rect] => [id, { ...positions.get(id)!, ...sizes.get(id)! }]);
   for (const edge of drawable) {
     shapes.push(...drawLayeredEdge({
       ...edge, positions, sizes, centers: placed.centers!, style: edgeStyle, lateralOffset: offsets.get(edge) ?? 0,
       curve: 'bezier', placedLabels, ellipses: usecases,
+      obstacles: solid.filter(([id]) => !within(id, edge.fromId) && !within(id, edge.toId)).map(([, r]) => r), lr: ast.direction === 'LR',
     }));
   }
   for (const r of loops) {

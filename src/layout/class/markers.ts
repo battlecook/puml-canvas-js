@@ -9,6 +9,8 @@ const ARROW_LEN = 9;
 const ARROW_HALF = 4;
 /** The arrow head is notched: the line ends inside it, short of the tip. */
 const ARROW_NOTCH = 5;
+/** Length of the head of `->>`, and half its width. */
+const CLOSED = [8, 3] as const;
 const SQUARE = 10;
 const CROW = 8;
 const PLUS_R = 8;
@@ -31,6 +33,7 @@ export function markerLength(m: EndMarker): number {
     case 'plus':           return PLUS_R * 2;
     case 'crow':           return CROW;
     case 'arrow':          return ARROW_NOTCH;
+    case 'arrow-closed':   return CLOSED[0];
     case 'arrow-circle':   return ARROW_NOTCH + RING * 2;
     case 'circle-cross':   return PLUS_R;
     case 'cross':          return 0;
@@ -54,6 +57,13 @@ export function drawMarker(m: EndMarker, end: Vec, prev: Vec, colorOverride?: st
       return {
         type: 'polygon',
         points: [end, a1, notch, a2].map((v): [number, number] => [v.x, v.y]),
+        style: { stroke: color, strokeWidth: 1, fill: color },
+      };
+    }
+    case 'arrow-closed': {
+      const back = sub(end, scale(dir, CLOSED[0]));
+      return {
+        type: 'polygon', points: [end, add(back, scale(p, CLOSED[1])), sub(back, scale(p, CLOSED[1]))].map((v): [number, number] => [v.x, v.y]),
         style: { stroke: color, strokeWidth: 1, fill: color },
       };
     }

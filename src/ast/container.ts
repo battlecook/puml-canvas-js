@@ -117,6 +117,13 @@ export interface ContainerNode {
   /** Font of the name, e.g. from `skinparam ActorFontName`. */
   fontFamily?: string;
   lineWidth?: number;
+  /** From `StereotypeFontColor` and `StereotypeFontSize`; `none` hides it. */
+  stereoColor?: string;
+  stereoSize?: number;
+  /** `FontStyle`, e.g. `plain` for a name that is not bold. */
+  fontStyle?: string;
+  /** `DiagonalCorner`: how much is cut off the corners. */
+  diagonal?: number;
   /** Corner radius from `skinparam roundCorner`. */
   round?: number;
 }
@@ -136,6 +143,7 @@ export interface ContainerRelationship {
   lineStyle?: ContainerLineStyle | 'hidden';
   lineWidth?: number;
   textColor?: string;
+  stereotype?: string;
 }
 
 export interface ContainerAst {
@@ -145,6 +153,13 @@ export interface ContainerAst {
   page?: PageElements;
   background?: string;
   arrowColor?: string;
+  /** `skinparam arrow { FontColor … FontSize … }`. */
+  arrowTextColor?: string;
+  arrowFontSize?: number;
+  /** `skinparam wrapWidth`: texts are broken into lines of this width. */
+  wrapWidth?: number;
+  /** `skinparam defaultTextAlignment center`. */
+  centered?: boolean;
   nodes: ContainerNode[];
   relationships: ContainerRelationship[];
   /** Optional bottom footer text. Supports Creole markup (`//italic//`,

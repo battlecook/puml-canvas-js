@@ -28,6 +28,8 @@ import { extractMath, parseMath } from './math/index.js';
 import { isDitaa, parseDitaa } from './ditaa/index.js';
 import { OPEN_ICONIC } from '../icons/open-iconic.js';
 import { extractEmbedded } from './common/embedded.js';
+import { extractPage } from './common/page.js';
+import { readSkin, resolveSkin } from './common/skin.js';
 import { extractSprites } from './common/sprites.js';
 import { isTheme, themeSkinparams } from '../theme/index.js';
 import type { Sprite } from '../scene/sprite.js';
@@ -54,12 +56,22 @@ export function parsePreprocessed(source: string): DiagramAst {
     return '';
   });
   const ast = parseDiagram(plain, sprites, theme ? themeSkinparams(theme) : '');
+  dressLegend(ast, plain);
   if (theme) ast.theme = theme;
   const scale = readScale(plain);
   // `scale` means something else in a timing diagram.
   if (scale && !(ast.kind === 'timing' && ast.scale)) (ast as DiagramExtras).scale = scale;
   if (Object.keys(sprites).length > 0) ast.sprites = sprites;
   return ast;
+}
+
+/** The colours of `skinparam legend…`, whatever kind of diagram it is. */
+function dressLegend(ast: DiagramAst, source: string): void {
+  const legend = 'page' in ast ? ast.page?.legend : undefined;
+  if (!legend || !/^\s*skinparam\s*legend/im.test(source)) return;
+  const skin = readSkin(source);
+  const { fill, stroke, text } = resolveSkin(skin, 'legend', []);
+  legend.look = { ...(fill ? { fill } : {}), ...(stroke ? { stroke } : {}), ...(text ? { text } : {}) };
 }
 
 function readScale(source: string): DiagramExtras['scale'] {
@@ -106,7 +118,8 @@ function parseDiagram(source: string, sprites: Record<string, Sprite>, themed: s
   if (isLegacyActivity(plain)) {
     return parseState(legacyToState(plain), styling);
   }
-  const detection = detectKind(tokenize(source));
+  // The text of a title or legend says nothing about the kind.
+  const detection = detectKind(tokenize(extractPage(source).source));
 
   if (detection.kind === 'unknown') {
     return { kind: 'unknown', reason: 'No @start... wrapper found' };

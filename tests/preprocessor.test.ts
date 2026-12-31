@@ -104,7 +104,7 @@ describe('preprocessor: include', () => {
     expect(run('!include f.puml!TWO', { includes })).toBe('z');
   });
   it('reports what was not supplied, on the diagram too', () => {
-    expect(warn('!include <C4/C4_Context>')).toEqual(['!include <C4/C4_Context>']);
+    expect(warn('!include <aws/common>')).toEqual(['!include <aws/common>']);
     const texts = compile('@startuml\n!include x.puml\nA -> B\n@enduml').children
       .map((s) => (s.type === 'text' ? s.text : ''));
     expect(texts.some((t) => t.includes('!include x.puml'))).toBe(true);

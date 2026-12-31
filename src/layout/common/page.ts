@@ -1,4 +1,4 @@
-import type { HorizontalSide, PageElements } from '../../parser/common/page.js';
+import type { HorizontalSide, LegendLook, PageElements } from '../../parser/common/page.js';
 import type { Scene, Shape } from '../../scene/types.js';
 import { creoleBlock } from './block.js';
 import { translateShapes } from './shapes.js';
@@ -37,11 +37,11 @@ export function decoratePage(scene: Scene, page: PageElements | undefined): Scen
   type Band = { w: number; h: number; align: HorizontalSide; draw(cx: number, cy: number): Shape[] };
   const band = (
     item: { text: string; align?: HorizontalSide } | undefined, size: number, align: HorizontalSide,
-    opts: { bold?: boolean; color?: string; boxed?: boolean } = {},
+    opts: { bold?: boolean; color?: string; boxed?: boolean; look?: LegendLook | undefined } = {},
   ): Band[] => {
     if (!item?.text) return [];
     // Tables, lists and rules in a legend.
-    const block = opts.boxed && /^\s*(?:\|.*\||[*#]+\s+\S.*|-{4,}|={4,})\s*$/m.test(item.text) ? creoleBlock(item.text, { size }) : undefined;
+    const block = opts.boxed && /^\s*(?:(?:<#[^>|]*>)?\|.*\||[*#]+\s+\S.*|-{4,}|={4,})\s*$/m.test(item.text) ? creoleBlock(item.text, { size, ...(opts.look?.text ? { color: opts.look.text } : {}) }) : undefined;
     const t = block ?? richText(item.text, size, opts.bold);
     const pad = opts.boxed ? 7 : 0;
     const [w, h] = [t.w + pad * 2, t.h + pad * 2];
@@ -50,14 +50,14 @@ export function decoratePage(scene: Scene, page: PageElements | undefined): Scen
       draw: (cx, cy) => [
         ...(opts.boxed ? [{
           type: 'rect', x: cx - w / 2, y: cy - h / 2, w, h, rx: 7.5, ry: 7.5,
-          style: { fill: '#DDDDDD', stroke: '#000', strokeWidth: 1 },
+          style: { fill: opts.look?.fill ?? '#DDDDDD', stroke: opts.look?.stroke ?? '#000', strokeWidth: 1 },
         } satisfies Shape] : []),
-        ...recolor('drawCentered' in t ? (opts.boxed ? t.draw(cx, cy, 'middle') : t.drawCentered(cx, cy))
-          : t.draw(cx - t.w / 2, cy - t.h / 2), opts.color ?? '#000'),
+        ...(block && opts.look?.text ? (shapes: Shape[]): Shape[] => shapes : (shapes: Shape[]): Shape[] => recolor(shapes, opts.color ?? opts.look?.text ?? '#000'))('drawCentered' in t ? (opts.boxed ? t.draw(cx, cy, 'middle') : t.drawCentered(cx, cy))
+          : t.draw(cx - t.w / 2, cy - t.h / 2)),
       ],
     }];
   };
-  const legend = band(page.legend, 14, 'center', { boxed: true });
+  const legend = band(page.legend, 14, 'center', { boxed: true, look: page.legend?.look });
   const above = [
     ...band(page.header, 10, 'right', { color: '#888888' }),
     ...band(page.title, 14, 'center', { bold: true }),

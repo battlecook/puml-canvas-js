@@ -50,6 +50,10 @@ const RULES: Array<[RegExp, Rule]> = [
   [/^\s*\.{4,}\s*$|^\s*\.\.(.+)\.\.\s*$/, 'dotted'],
 ];
 
+/** A row of a table, on its first line perhaps with `<#background,#lines>`. */
+export const TABLE = /^\s*(?:<(#\w+)(?:,\s*(#\w+))?>)?\|(.*)\|\s*$/;
+const paint = (token: string): string => (/^#?transparent$/i.test(token) ? 'none' : cssColor(token));
+
 export function ruleShapes(kind: Rule | 'thick', x1: number, x2: number, y: number, stroke: string): Shape[] {
   if (x2 <= x1) return [];
   return (kind === 'double' ? [y - 1, y + 1] : [y]).map((at): Shape => ({
@@ -59,7 +63,7 @@ export function ruleShapes(kind: Rule | 'thick', x1: number, x2: number, y: numb
 }
 
 /** Break spans at blanks into lines no wider than `max`. */
-function wrap(spans: LabelSpan[], size: number, max: number): LabelSpan[][] {
+export function wrap(spans: LabelSpan[], size: number, max: number): LabelSpan[][] {
   const lines: LabelSpan[][] = [[]];
   let used = 0;
   for (const span of spans) {
@@ -152,16 +156,20 @@ export function creoleBlock(text: string, look: BlockLook): CreoleBlock {
       continue;
     }
 
-    if (/^\s*\|.*\|\s*$/.test(line)) {
+    if (TABLE.test(line)) {
+      let [fill, border]: Array<string | undefined> = [undefined, undefined];
       const cells: Array<Array<{ block: Row; head: boolean; fill?: string }>> = [];
-      for (; i < source.length && /^\s*\|.*\|\s*$/.test(source[i]!); i++) {
-        cells.push(source[i]!.trim().slice(1, -1).split('|').map((raw) => {
+      for (; i < source.length && TABLE.test(source[i]!); i++) {
+        const [, own, edge, row] = TABLE.exec(source[i]!)!;
+        if (own) fill = paint(own);
+        if (edge) border = paint(edge);
+        cells.push(row!.split('|').map((raw) => {
           const m = /^(=?)\s*(?:<(#\w+)>)?\s*(.*?)\s*$/.exec(raw)!;
-          return { block: textRow(dress(parseLabelMarkup(m[3]!), m[1] === '=')), head: m[1] === '=', ...(m[2] ? { fill: cssColor(m[2]) } : {}) };
+          return { block: textRow(dress(parseLabelMarkup(m[3]!), m[1] === '=')), head: m[1] === '=', ...(m[2] ? { fill: paint(m[2]) } : fill ? { fill } : {}) };
         }));
       }
       i--;
-      rows.push(tableRow(cells, look.color ?? ruleColor));
+      rows.push(tableRow(cells, border ?? look.color ?? ruleColor));
       continue;
     }
 

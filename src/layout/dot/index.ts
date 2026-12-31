@@ -12,7 +12,7 @@ import { drawHead, headLength, readHead } from './arrow.js';
 import { expand, htmlLabel, textLabel, type Label } from './label.js';
 import { colorOf, fillOf, flag, fontOf, num, penOf, str, styles, type Rect } from './look.js';
 import { buildNode, type Point } from './node.js';
-import { around } from './route.js';
+import { around } from '../common/route.js';
 
 type Vec = { x: number; y: number };
 

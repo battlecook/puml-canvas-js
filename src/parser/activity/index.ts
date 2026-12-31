@@ -13,11 +13,11 @@ import type {
   SwitchNode,
   WhileNode,
 } from '../../ast/activity.js';
+import { extractPage } from '../common/page.js';
 import { cssColor, expandNewlines, stripNonContent } from '../common/source.js';
 
 const WRAPPER = /^@(start|end)\w+/i;
 const LINE_COMMENT = /^\s*'/;
-const TITLE = /^title\s+(.+)\s*$/i;
 const IGNORED = /^(?:!|skinparam\b|scale\b|hide\b)/i;
 
 // Extension: `- Some text` lines are treated as action steps, equivalent to
@@ -84,7 +84,10 @@ interface Ctx {
 
 export function parseActivity(source: string): ActivityAst {
   const ast: ActivityAst = { kind: 'activity', title: '', body: [] };
-  const rawLines = stripNonContent(source, { keepStyle: true }).split('\n');
+  const { page: { title, ...page }, source: content } = extractPage(stripNonContent(source, { keepStyle: true }));
+  if (title) ast.title = title.text;
+  if (Object.keys(page).length > 0) ast.page = page;
+  const rawLines = content.split('\n');
   const { lines: afterStyle, styles } = extractStyleBlocks(rawLines);
   if (Object.keys(styles).length > 0) ast.styles = styles;
 
@@ -95,11 +98,6 @@ export function parseActivity(source: string): ActivityAst {
     if (LINE_COMMENT.test(t)) continue;
     if (WRAPPER.test(t)) continue;
     if (IGNORED.test(t)) continue;
-    const tm = TITLE.exec(t);
-    if (tm) {
-      ast.title = expandNewlines(tm[1]!.trim());
-      continue;
-    }
     lines.push(t);
   }
 

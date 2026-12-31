@@ -42,6 +42,7 @@ export interface ParticipantBox {
   title?: string;
   /** Optional background fill (CSS-resolvable color string). */
   color?: string;
+  stereotypes?: string[];
   /** The box this one is nested in. */
   parent?: ParticipantBox;
 }

@@ -17,7 +17,14 @@ const TAILS: Record<string, string> = {
 };
 const DIRECTIONS: Record<string, string> = { l: 'left', r: 'right', u: 'up', d: 'down' };
 
-export function normalizeArrow(line: string): { line: string; style?: 'bold' | 'dotted' } {
+export interface PlainArrow {
+  line: string;
+  style?: 'bold' | 'dotted';
+  /** Ends written `<<` or `>>`. */
+  closed?: { left: boolean; right: boolean };
+}
+
+export function normalizeArrow(line: string): PlainArrow {
   TOKEN.lastIndex = 0;
   let t: RegExpExecArray | null;
   while ((t = TOKEN.exec(line)) !== null) {
@@ -38,7 +45,8 @@ export function normalizeArrow(line: string): { line: string; style?: 'bold' | '
     const arrow = (HEADS[m[1]?.toLowerCase() ?? ''] ?? '') + left + dir + (m[4] ?? '') + right +
       (TAILS[m[7]?.toLowerCase() ?? ''] ?? '');
     const out = line.slice(0, t.index) + arrow + line.slice(t.index + t[0].length);
-    return style ? { line: out, style } : { line: out };
+    const closed = { left: m[1] === '<<', right: m[7] === '>>' };
+    return { line: out, ...(style ? { style } : {}), ...(closed.left || closed.right ? { closed } : {}) };
   }
   return { line };
 }

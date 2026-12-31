@@ -1,4 +1,5 @@
 import { isDitaa } from '../parser/ditaa/index.js';
+import { bundled } from '../stdlib/index.js';
 import { isTheme } from '../theme/index.js';
 import { builtin, NEWLINE, type Host } from './builtins.js';
 import {
@@ -13,7 +14,7 @@ export type IncludeResolver =
 export interface PreprocessOptions {
   /**
    * Sources for `!include`, either a map from path to text or a synchronous
-   * lookup. Nothing is ever fetched: a path that is not provided is reported
+   * lookup. C4-PlantUML comes along. Nothing is ever fetched: another path that is not provided is reported
    * as a warning and skipped. Paths appear as written, e.g. `common.puml`,
    * `<C4/C4_Container>` or a full URL.
    */
@@ -332,12 +333,12 @@ class Preprocessor implements Env, Host {
 
   readFile(path: string): string | undefined {
     const { includes } = this.options;
-    if (!includes) return undefined;
     const get = (p: string): string | undefined => {
+      if (!includes) return undefined;
       if (typeof includes === 'function') return includes(p);
       return Object.prototype.hasOwnProperty.call(includes, p) ? includes[p] : undefined;
     };
-    return (this.dir ? get(join(this.dir, path)) : undefined) ?? get(path);
+    return (this.dir ? get(join(this.dir, path)) : undefined) ?? get(path) ?? bundled(path);
   }
 
   private include(path: string, how: { sub?: string; block?: string | undefined; many?: boolean }): void {

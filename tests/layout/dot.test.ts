@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { compile } from '../../src/index.js';
 import type { Scene, Shape } from '../../src/scene/types.js';
 import { colorOf } from '../../src/layout/dot/look.js';
-import { around } from '../../src/layout/dot/route.js';
+import { around } from '../../src/layout/common/route.js';
 
 type Of<T extends Shape['type']> = Extract<Shape, { type: T }>;
 const all = <T extends Shape['type']>(scene: Scene, type: T): Array<Of<T>> => scene.children.filter((s): s is Of<T> => s.type === type);

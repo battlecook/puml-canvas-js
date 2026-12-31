@@ -81,6 +81,9 @@ export interface EdgeStyle {
    * the (recolored) line stroke.
    */
   markerColor?: string;
+  labelColor?: string;
+  /** Lines of a label one below the other's middle. */
+  labelCentered?: boolean;
   /** Put labels next to the line instead of on top of it. */
   labelBeside?: boolean;
 }

@@ -22,6 +22,9 @@ export interface SkinProps {
   fontFamily?: string;
   fontSize?: number;
   fontStyle?: string;
+  stereoColor?: string;
+  stereoSize?: number;
+  diagonal?: number;
 }
 
 interface Rule {
@@ -39,7 +42,7 @@ export interface Skin {
 
 const KINDS = 'actor|agent|artifact|boundary|card|circle|cloud|collections|component|control|database|entity|' +
   'file|folder|frame|hexagon|interface|label|map|node|object|package|person|port|process|action|queue|rectangle|' +
-  'stack|storage|usecase|arrow|note|class|state|participant|lifeline|delay|reference|divider|box|group|diamond';
+  'sequencebox|legend|stack|storage|usecase|arrow|note|class|state|participant|lifeline|delay|reference|divider|box|group|diamond';
 const KIND_PREFIX = new RegExp(`^(${KINDS})(?=[A-Z]|$|<<)`, 'i');
 const PROPERTY = /^(background|headerbackground|headerfont|arrow|line|border|font|text)?(color|style|thickness)$/i;
 
@@ -48,11 +51,26 @@ const color = (v: string): string | undefined =>
 
 function property(name: string, value: string): SkinProps | null {
   const v = value.trim();
+  // `Color orange;text:red;line.dashed` says it all at once.
+  if (/^color$/i.test(name) && v.includes(';')) {
+    return Object.assign({}, ...v.split(';').map((part) => {
+      const line = /^line\.(\w+)$/i.exec(part);
+      const text = /^text:(.+)$/i.exec(part);
+      return (line ? property('LineStyle', line[1]!) : text ? property('FontColor', text[1]!) : part ? property('Color', part.replace(/^line:/i, '')) : null) ?? {};
+    })) as SkinProps;
+  }
   if (/^round\s*corner$/i.test(name)) return { round: Number(v) || 0 };
+  if (/^diagonal\s*corner$/i.test(name)) return { diagonal: Number(v) || 0 };
   const font = /^font(name|size|style)$/i.exec(name)?.[1]?.toLowerCase();
   if (font === 'name') return { fontFamily: v.replace(/["<>]/g, '') };
   if (font === 'size') return Number(v) > 0 ? { fontSize: Number(v) } : null;
   if (font === 'style') return { fontStyle: v.toLowerCase() };
+  const stereo = /^stereotypefont(color|size)$/i.exec(name)?.[1]?.toLowerCase();
+  if (stereo === 'color') {
+    const c = color(v);
+    return c ? { stereoColor: c } : null;
+  }
+  if (stereo === 'size') return Number(v) > 0 ? { stereoSize: Number(v) } : null;
   const m = PROPERTY.exec(name);
   if (!m) return null;
   const what = (m[1] ?? '').toLowerCase();

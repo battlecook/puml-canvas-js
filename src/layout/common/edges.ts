@@ -1,5 +1,7 @@
 import type { Shape, Style } from '../../scene/types.js';
+import { around } from './route.js';
 import type { Rect } from './shapes.js';
+import { richText } from './text.js';
 import { measureText } from '../sequence/measure.js';
 import { drawMarker, markerLength, shortenPolyline, type Vec } from '../class/markers.js';
 import type {
@@ -45,6 +47,9 @@ export function drawLayeredEdge(
     /** Elements drawn as ellipses; edges end on the curve. */
     ellipses?: ReadonlySet<string>;
     diamonds?: ReadonlySet<string>;
+    /** Boxes the line has to go round; `lr` if it mostly runs to the right. */
+    obstacles?: Rect[];
+    lr?: boolean;
   },
 ): Shape[] {
   const { fromId, toId, waypoints, rel, positions, sizes, centers, style } = params;
@@ -69,6 +74,8 @@ export function drawLayeredEdge(
     .filter((c): c is NodeCenter => c !== undefined)
     .map((c) => ({ x: c.cx, y: c.cy }));
   if (alongLine({ x: sCx, y: sCy }, wpVec, { x: tCx, y: tCy })) wpVec.length = 0;
+  // A line with bends of its own was led round them already.
+  if (params.obstacles && wpVec.length === 0) wpVec.splice(0, Infinity, ...around([{ x: sCx, y: sCy }, ...wpVec, { x: tCx, y: tCy }], params.obstacles, params.lr ?? false).slice(1, -1));
 
   const firstNext = wpVec[0] ?? { x: tCx, y: tCy };
   const lastPrev = wpVec[wpVec.length - 1] ?? { x: sCx, y: sCy };
@@ -184,11 +191,15 @@ export function drawLayeredEdge(
       labelPlacement.y = flat ? mid.y - (lines.length * style.labelFontSize * 1.2) / 2 - 3 : mid.y;
       labelPlacement.anchor = flat ? 'middle' : 'start';
     }
-    const labelColor = rel.textColor ?? '#000';
+    const labelColor = rel.textColor ?? style.labelColor ?? '#000';
     if (lines.length > 1) {
       const lineHeight = style.labelFontSize * 1.2;
       const totalH = lineHeight * lines.length;
       const startY = labelPlacement.y - totalH / 2 + lineHeight / 2;
+      if (style.labelCentered && labelPlacement.anchor === 'start') {
+        labelPlacement.anchor = 'middle';
+        labelPlacement.x += Math.max(...lines.map((l) => richText(l, style.labelFontSize).w)) / 2;
+      }
       for (let i = 0; i < lines.length; i++) {
         shapes.push({
           type: 'text',

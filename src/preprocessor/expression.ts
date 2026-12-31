@@ -179,6 +179,8 @@ export function evaluate(source: string, env: Env): Value {
     if (name === 'true') return true;
     if (name === 'false') return false;
     if (name === 'null') return null;
+    // A bare word stands for itself in a comparison: `!if (type != "")`.
+    if (/^\s*[!=]=/.test(source.slice(pos)) || /[!=]=\s*$/.test(source.slice(0, pos - name.length))) return name;
     throw new ExpressionError(`unknown name ${name}`);
   };
 

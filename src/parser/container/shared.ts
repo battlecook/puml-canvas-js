@@ -8,18 +8,14 @@ import type {
 import type { LabelBlock } from '../../ast/usecase.js';
 import { parseRelationship } from '../class/relationships.js';
 import { readSkin, resolveSkin, type Skin } from '../common/skin.js';
-import { parseNoteAt, stripNonContent } from '../common/source.js';
+import { extractPage } from '../common/page.js';
+import { cssColor, parseNoteAt, stripNonContent } from '../common/source.js';
 import { jsonTextRows } from '../common/json-rows.js';
 
 export const WRAPPER = /^@(start|end)\w+/i;
 export const LINE_COMMENT = /^\s*'/;
-export const TITLE = /^title\s+(.+)\s*$/i;
 export const NAME = String.raw`(?:"([^"]+)"|([^\s,"<>{}]+))`;
 export const BLOCK_CLOSE = /^\}\s*$/;
-// `footer <text>` — single-line diagram footer. Stored verbatim on the AST
-// root; layout passes it through the shared Creole markup parser so styles
-// like `//italic//` and `**bold**` render correctly.
-export const FOOTER_INLINE = /^footer\s+(.+?)\s*$/i;
 // `remove <id>` — drops the named node (by id) from the rendered diagram.
 // Mirrors the class-diagram form added in Task #30 so component / deployment /
 // object diagrams support the same statement. Silently ignored when the id
@@ -46,7 +42,7 @@ export function unescapeNoteBody(text: string): string {
  * so layout can split on `\n` to produce one rendered row per segment.
  */
 export function unescapeLabel(text: string): string {
-  return text.replace(/\\n/g, '\n');
+  return text.replace(/\\[nlr]/g, '\n');
 }
 
 /**
@@ -284,7 +280,11 @@ export function runContainerParser(source: string, opts: ContainerParserOptions,
   let anonymous = 0;
   let last: string | undefined;
 
-  const { lines: withoutBodies, bodies } = extractBodies(stripNonContent(source));
+  const { page: { title, footer, ...page }, source: content } = extractPage(stripNonContent(source));
+  if (title) ast.title = title.text;
+  if (footer) ast.footer = footer.text;
+  if (Object.keys(page).length > 0) ast.page = page;
+  const { lines: withoutBodies, bodies } = extractBodies(content);
   const lines = splitBraceBoundaries(joinBracketContinuations(withoutBodies));
 
   const siblings = (parent: ContainerNode | undefined): ContainerNode[] => parent?.children ?? ast.nodes;
@@ -349,6 +349,9 @@ export function runContainerParser(source: string, opts: ContainerParserOptions,
 
   const relate = (text: string): boolean => {
     // `() Name` as an end: the name alone identifies the interface.
+    // `A --> B <<async>> : label`.
+    const tagged = /^((?:"[^"]*"|[^":])*?\S)\s*<<\s*([^<>]+?)\s*>>\s*(:.*)?$/s.exec(text);
+    if (tagged) text = `${tagged[1]!} ${tagged[3] ?? ''}`.trim();
     const rel = parseRelationship(text.replace(/(^|\s)\(\)\s*(?=["\w])/g, '$1'));
     if (!rel) return false;
     const out: ContainerRelationship = {
@@ -367,6 +370,7 @@ export function runContainerParser(source: string, opts: ContainerParserOptions,
     if (rel.textColor) out.textColor = rel.textColor;
     if (rel.lineWidth) out.lineWidth = rel.lineWidth;
     if (rel.lineStyle) out.lineStyle = rel.lineStyle;
+    if (tagged) out.stereotype = tagged[2]!;
     ast.relationships.push(out);
     return true;
   };
@@ -422,20 +426,6 @@ export function runContainerParser(source: string, opts: ContainerParserOptions,
     }
 
     let m: RegExpExecArray | null;
-    if ((m = TITLE.exec(text))) {
-      ast.title = unescapeLabel(m[1]!.trim());
-      continue;
-    }
-    if (/^title$/i.test(text)) {
-      const body: string[] = [];
-      while (++i < lines.length && !/^end\s*title$/i.test(lines[i]!.trim())) body.push(lines[i]!.trim());
-      ast.title = body.join('\n');
-      continue;
-    }
-    if ((m = FOOTER_INLINE.exec(text))) {
-      ast.footer = m[1]!.trim();
-      continue;
-    }
     if ((m = REMOVE_STMT.exec(text))) {
       removed.add(m[1]!);
       continue;
@@ -494,7 +484,22 @@ export function runContainerParser(source: string, opts: ContainerParserOptions,
 /** Fill in style fields the source did not set on the element itself. */
 export function applySkin(ast: ContainerAst, skin: Skin): void {
   if (skin.globals.get('componentstyle')) ast.componentStyle = skin.globals.get('componentstyle')!.toLowerCase();
+  const wrap = Number(skin.globals.get('wrapwidth'));
+  if (wrap > 0) ast.wrapWidth = wrap;
+  if (skin.globals.get('defaulttextalignment')?.toLowerCase() === 'center') ast.centered = true;
   if (skin.rules.length === 0) return;
+  const arrow = resolveSkin(skin, 'arrow', []);
+  if (arrow.stroke && arrow.stroke !== 'none') ast.arrowColor = cssColor(arrow.stroke);
+  if (arrow.text) ast.arrowTextColor = arrow.text;
+  if (arrow.fontSize) ast.arrowFontSize = arrow.fontSize;
+  for (const r of ast.relationships) {
+    if (!r.stereotype) continue;
+    const own = resolveSkin(skin, 'arrow', r.stereotype.split(',').map((s) => s.trim()));
+    if (own.stroke && own.stroke !== 'none') r.lineColor ??= own.stroke;
+    if (own.text) r.textColor ??= own.text;
+    if (own.lineStyle) r.lineStyle ??= own.lineStyle;
+    if (own.lineWidth) r.lineWidth ??= own.lineWidth;
+  }
   const visit = (n: ContainerNode): void => {
     n.children.forEach(visit);
     const props = resolveSkin(skin, n.nodeKind, n.stereotype?.split(',') ?? []);
@@ -503,7 +508,11 @@ export function applySkin(ast: ContainerAst, skin: Skin): void {
     if (props.text && !n.textColor) n.textColor = props.text;
     if (props.lineStyle && !n.lineStyle) n.lineStyle = props.lineStyle;
     if (props.lineWidth) n.lineWidth = props.lineWidth;
-    if (props.round !== undefined) n.round = props.round;
+    if (props.round !== undefined) n.round = props.round / 2;
+    if (props.diagonal) n.diagonal = props.diagonal;
+    if (props.stereoColor) n.stereoColor = props.stereoColor;
+    if (props.stereoSize) n.stereoSize = props.stereoSize;
+    if (props.fontStyle) n.fontStyle = props.fontStyle;
   };
   ast.nodes.forEach(visit);
 }
