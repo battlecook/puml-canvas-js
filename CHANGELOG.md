@@ -77,6 +77,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   without Graphviz: the whole DOT grammar, clusters, `rank=same`, all four
   `rankdir`, some 40 node shapes, records with ports, HTML-like labels with
   tables, arrow heads, styles, X11 colours, `splines=ortho`, `compound`.
+- **Ditaa** (`@startditaa`, or `ditaa` first in `@startuml`): boxes, lines and
+  arrows, dashes, round corners, colour codes, the tags `{c}` `{d}` `{io}` `{mo}`
+  `{o}` `{s}` `{tr}`, bullets, and the options `-E`, `-S`, `-r`, `-T`, `scale=`.
+  Drawn as vectors, where PlantUML returns a PNG.
 - **Chronology** (`@startchronology`): events on a scale of time. PlantUML no
   longer documents or draws this kind, so the look is our own.
 - **EBNF and regex: rewritten parsers and layout** in the current PlantUML look,

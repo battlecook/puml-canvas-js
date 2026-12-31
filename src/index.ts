@@ -60,6 +60,7 @@ export {
   parseTiming,
   parseDot,
   parseChronology,
+  parseDitaa,
 } from './parser/index.js';
 export { layout } from './layout/index.js';
 export { SvgRenderer } from './render/svg/index.js';
@@ -142,6 +143,7 @@ export type {
   DotNode,
   ChronologyAst,
   ChronologyEvent,
+  DitaaAst,
 } from './ast/index.js';
 export type { Scene, Shape } from './scene/types.js';
 export type { Renderer } from './render/renderer.js';

@@ -21,6 +21,7 @@ import { SAMPLES_JSON_LIST } from './json-samples.js';
 import { SAMPLES_YAML_LIST } from './yaml-samples.js';
 import { SAMPLES_DOT_LIST } from './dot-samples.js';
 import { SAMPLES_CHRONOLOGY_LIST } from './chronology-samples.js';
+import { SAMPLES_DITAA_LIST } from './ditaa-samples.js';
 
 interface Sample {
   readonly title: string;
@@ -55,6 +56,7 @@ const KIND_ORDER: ReadonlyArray<KindEntry> = [
   { kind: 'yaml',       label: 'YAML',       list: SAMPLES_YAML_LIST },
   { kind: 'dot',        label: 'DOT',        list: SAMPLES_DOT_LIST },
   { kind: 'chronology', label: 'Chronology', list: SAMPLES_CHRONOLOGY_LIST },
+  { kind: 'ditaa',      label: 'Ditaa',      list: SAMPLES_DITAA_LIST },
 ];
 
 const sidebarEl = document.getElementById('kinds-sidebar') as HTMLElement;

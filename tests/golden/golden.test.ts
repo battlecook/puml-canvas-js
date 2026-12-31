@@ -476,6 +476,14 @@ describe('golden — dot', () => {
   });
 });
 
+describe('golden — ditaa', () => {
+  it('renders boxes, tags, colours and lines', () => {
+    expectGolden('ditaa/basic', [
+      '@startditaa', '+------+   /------\\', '| cBLU +-->|  {s} |', '| Web  |   | Data |', '+--+---+   \\--=---/', '   :', '   *--- o note', '@endditaa',
+    ].join('\n'));
+  });
+});
+
 describe('golden — chronology', () => {
   it('renders events on a scale', () => {
     expectGolden('chronology/basic', [

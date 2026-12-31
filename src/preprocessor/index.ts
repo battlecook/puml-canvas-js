@@ -1,3 +1,4 @@
+import { isDitaa } from '../parser/ditaa/index.js';
 import { isTheme } from '../theme/index.js';
 import { builtin, NEWLINE, type Host } from './builtins.js';
 import {
@@ -73,7 +74,8 @@ function needsWork(source: string, options: PreprocessOptions): boolean {
 }
 
 export function preprocess(source: string, options: PreprocessOptions = {}): PreprocessResult {
-  if (!needsWork(source, options)) return { source, warnings: [] };
+  // Every character counts in a drawing.
+  if (isDitaa(source) || !needsWork(source, options)) return { source, warnings: [] };
   return new Preprocessor(options).run(source);
 }
 

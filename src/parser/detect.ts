@@ -15,6 +15,7 @@ const WRAPPER_TO_KIND: Record<string, DiagramKind> = {
   nwdiag: 'nwdiag',
   dot: 'dot',
   chronology: 'chronology',
+  ditaa: 'ditaa',
 };
 
 const NON_DISCRIMINATING = new Set([
