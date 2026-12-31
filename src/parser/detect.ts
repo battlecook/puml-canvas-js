@@ -16,6 +16,8 @@ const WRAPPER_TO_KIND: Record<string, DiagramKind> = {
   dot: 'dot',
   chronology: 'chronology',
   ditaa: 'ditaa',
+  math: 'math',
+  latex: 'math',
 };
 
 const NON_DISCRIMINATING = new Set([
@@ -188,6 +190,18 @@ function blankJsonBodies(tokens: Token[], from: number): boolean {
   return found;
 }
 
+/** Behind the text of a note over several lines, or behind the line at `from`. */
+function skipNote(tokens: Token[], from: number): number {
+  const next = skipToNextLine(tokens, from);
+  if (tokens.slice(from, next).some((t) => t.kind === 'Colon' || t.kind === 'String')) return next;
+  for (let i = next; i < tokens.length && tokens[i]!.kind !== 'WrapperEnd'; i++) {
+    if (tokens[i]!.kind !== 'Identifier' || tokens[i - 1]!.kind !== 'Newline') continue;
+    const word = tokens[i]!.value.toLowerCase();
+    if (word === 'endnote' || (word === 'end' && tokens[i + 1]?.value.toLowerCase() === 'note')) return skipToNextLine(tokens, i);
+  }
+  return next;
+}
+
 export function detectKind(source: Token[]): DetectionResult {
   const tokens = [...source];
   let startIdx = -1;
@@ -236,7 +250,7 @@ export function detectKind(source: Token[]): DetectionResult {
         return { kind: 'nwdiag', wrapperStartIndex: startIdx, wrapperEndIndex: endIdx };
       }
       if (NON_DISCRIMINATING.has(lower)) {
-        i = skipToNextLine(tokens, i);
+        i = lower === 'note' ? skipNote(tokens, i) : skipToNextLine(tokens, i);
         continue;
       }
       const weak = WEAK_KEYWORD_TO_KIND[lower];

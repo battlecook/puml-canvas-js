@@ -17,6 +17,7 @@ import { layoutSalt } from './salt/index.js';
 import { layoutDot } from './dot/index.js';
 import { layoutChronology } from './chronology/index.js';
 import { layoutDitaa } from './ditaa/index.js';
+import { layoutMath } from './math/index.js';
 import { applyPalette } from '../theme/index.js';
 import { translateShapes } from './common/shapes.js';
 import { withSprites } from './common/art.js';
@@ -74,6 +75,7 @@ function layoutDiagram(ast: DiagramAst): Scene {
     case 'dot':        return layoutDot(ast);
     case 'chronology': return layoutChronology(ast);
     case 'ditaa':      return layoutDitaa(ast);
+    case 'math':       return layoutMath(ast);
     case 'unknown':
     case 'placeholder': return layoutPlaceholder(ast);
   }

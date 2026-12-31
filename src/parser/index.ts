@@ -24,6 +24,7 @@ import { parseNwdiag } from './nwdiag/index.js';
 import { parseSalt } from './salt/index.js';
 import { isDot, parseDot } from './dot/index.js';
 import { parseChronology } from './chronology/index.js';
+import { extractMath, parseMath } from './math/index.js';
 import { isDitaa, parseDitaa } from './ditaa/index.js';
 import { OPEN_ICONIC } from '../icons/open-iconic.js';
 import { extractEmbedded } from './common/embedded.js';
@@ -38,8 +39,12 @@ export function parse(source: string, options?: PreprocessOptions): DiagramAst {
 /** Parse a source whose preprocessor directives were already executed. */
 export function parsePreprocessed(source: string): DiagramAst {
   if (isDitaa(source)) return parseDitaa(source);
-  const embedded = extractEmbedded(source);
+  const isMath = /^\s*@start(?:math|latex)\b/im.test(source);
+  // First of all, since a formula may have anything in it.
+  const formulas = isMath ? { source, sprites: {} } : extractMath(source);
+  const embedded = extractEmbedded(formulas.source);
   const { source: text, sprites } = extractSprites(embedded.source);
+  Object.assign(sprites, formulas.sprites);
   for (const [name, diagram] of Object.entries(embedded.diagrams)) {
     sprites[name] = { w: 0, h: 0, diagram: parsePreprocessed(diagram) };
   }
@@ -175,6 +180,10 @@ function parseDiagram(source: string, sprites: Record<string, Sprite>, themed: s
     return parseNwdiag(plain);
   }
 
+  if (detection.kind === 'math') {
+    return parseMath(plain);
+  }
+
   if (detection.kind === 'chronology') {
     return parseChronology(plain, styling);
   }
@@ -212,3 +221,4 @@ export { parseSalt } from './salt/index.js';
 export { parseDot } from './dot/index.js';
 export { parseChronology } from './chronology/index.js';
 export { parseDitaa } from './ditaa/index.js';
+export { parseMath } from './math/index.js';

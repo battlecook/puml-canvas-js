@@ -731,3 +731,9 @@ describe('golden — state', () => {
     );
   });
 });
+
+describe('golden — math', () => {
+  it('basic', () => {
+    expectGolden('math/basic', ['@startlatex', '\\sum_{i=0}^{n} \\frac{a_i}{\\sqrt{2}} = \\left(\\int_0^1 f(x)\\,dx\\right)', '@endlatex'].join('\n'));
+  });
+});

@@ -22,6 +22,7 @@ import { SAMPLES_YAML_LIST } from './yaml-samples.js';
 import { SAMPLES_DOT_LIST } from './dot-samples.js';
 import { SAMPLES_CHRONOLOGY_LIST } from './chronology-samples.js';
 import { SAMPLES_DITAA_LIST } from './ditaa-samples.js';
+import { SAMPLES_MATH_LIST } from './math-samples.js';
 
 interface Sample {
   readonly title: string;
@@ -57,6 +58,7 @@ const KIND_ORDER: ReadonlyArray<KindEntry> = [
   { kind: 'dot',        label: 'DOT',        list: SAMPLES_DOT_LIST },
   { kind: 'chronology', label: 'Chronology', list: SAMPLES_CHRONOLOGY_LIST },
   { kind: 'ditaa',      label: 'Ditaa',      list: SAMPLES_DITAA_LIST },
+  { kind: 'math',       label: 'Math',       list: SAMPLES_MATH_LIST },
 ];
 
 const sidebarEl = document.getElementById('kinds-sidebar') as HTMLElement;

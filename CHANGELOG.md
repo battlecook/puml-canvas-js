@@ -81,6 +81,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   arrows, dashes, round corners, colour codes, the tags `{c}` `{d}` `{io}` `{mo}`
   `{o}` `{s}` `{tr}`, bullets, and the options `-E`, `-S`, `-r`, `-T`, `scale=`.
   Drawn as vectors, where PlantUML returns a PNG.
+- **Formulas** in AsciiMath (`@startmath`, `<math>…</math>` in labels) and LaTeX
+  (`@startlatex`, `<latex>…</latex>`): fractions, roots, scripts and limits,
+  growing brackets, matrices, `cases`, `aligned`, accents, braces, colours.
+  Without a library; commands that are not known are shown in red.
 - **Chronology** (`@startchronology`): events on a scale of time. PlantUML no
   longer documents or draws this kind, so the look is our own.
 - **EBNF and regex: rewritten parsers and layout** in the current PlantUML look,
@@ -153,6 +157,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The text of a note over several lines (a table, `start`, `class …`) no longer
+  decides what kind of diagram it is in.
 - Labels of close messages in timing diagrams no longer cover each other.
 - Control characters in JSON texts no longer make the SVG invalid.
 - `;` inside a quoted EBNF terminal is no longer dropped.

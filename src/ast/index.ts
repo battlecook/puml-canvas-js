@@ -19,7 +19,8 @@ export type DiagramKind =
   | 'nwdiag'
   | 'dot'
   | 'chronology'
-  | 'ditaa';
+  | 'ditaa'
+  | 'math';
 
 export interface UnknownAst {
   kind: 'unknown';
@@ -64,6 +65,7 @@ export type DiagramAst = DiagramExtras & (
   | import('./dot.js').DotAst
   | import('./chronology.js').ChronologyAst
   | import('./ditaa.js').DitaaAst
+  | import('./math.js').MathAst
 );
 
 export type {
@@ -185,3 +187,4 @@ export type { SaltWidget, SaltAst } from './salt.js';
 export type { DotAst, DotAttrs, DotCluster, DotEdge, DotHtml, DotNode } from './dot.js';
 export type { ChronologyAst, ChronologyEvent } from './chronology.js';
 export type { DitaaAst } from './ditaa.js';
+export type { MathAst, MathClass, MathFont, MathNode } from './math.js';

@@ -1,5 +1,6 @@
 /** Pictures inside a line of text: `<&icon>` and `<$sprite>`. */
 import { OPEN_ICONIC } from '../../icons/open-iconic.js';
+import { mathArt } from '../math/index.js';
 import { translateShapes } from './shapes.js';
 import { transformPath } from '../../scene/path.js';
 import type { Sprite, Sprites } from '../../scene/sprite.js';
@@ -69,6 +70,7 @@ const lookup = (name: string): Sprite | undefined => {
 export function spriteArt(name: string, scale = 1): Art | null {
   const sprite = lookup(name);
   if (!sprite) return null;
+  if (sprite.math) return mathArt(sprite.math, scale);
   return {
     w: sprite.w * scale, h: sprite.h * scale,
     draw(x, y, color) {
