@@ -65,7 +65,7 @@ const italic = (shapes: Shape[]): Shape[] => shapes.map((s) =>
   (s.type === 'text' && s.font ? { ...s, font: { ...s.font, style: 'italic' as const } } : s));
 
 function stereoText(node: ContainerNode, showStereotypes: boolean): RichText {
-  const names = node.stereotype?.split(', ').filter((s) => !s.startsWith('$')) ?? [];
+  const names = node.stereotype?.split(', ') ?? [];
   return richText(showStereotypes ? names.map((s) => `«${s}»`).join('\n') : '', STEREO_FONT);
 }
 

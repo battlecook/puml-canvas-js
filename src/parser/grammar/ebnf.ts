@@ -4,6 +4,11 @@ const WRAPPER = /^@(start|end)\w+/i;
 const LINE_COMMENT = /^\s*\(\*/;
 const TITLE = /^title\s+(.+)\s*$/i;
 
+/** Split on `;`, which may also occur inside a quoted terminal or `? … ?`. */
+function splitRules(body: string): string[] {
+  return body.match(/(?:"[^"]*"|'[^']*'|\?[^?]*\?|[^;])+/g) ?? [];
+}
+
 export function parseEbnf(source: string): EbnfAst {
   const ast: EbnfAst = { kind: 'ebnf', title: '', rules: [] };
   const lines: string[] = [];
@@ -25,7 +30,7 @@ export function parseEbnf(source: string): EbnfAst {
   const body = lines.join(' ').replace(/\s+/g, ' ').trim();
   if (!body) return ast;
 
-  const ruleTexts = body.split(';').map((s) => s.trim()).filter(Boolean);
+  const ruleTexts = splitRules(body).map((s) => s.trim()).filter(Boolean);
   for (const ruleText of ruleTexts) {
     const eqIdx = ruleText.indexOf('=');
     if (eqIdx === -1) continue;

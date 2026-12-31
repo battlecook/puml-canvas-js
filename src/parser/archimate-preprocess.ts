@@ -13,10 +13,8 @@
  *     `!procedure`, `!endprocedure`, `!log`, `!assert`. The top-level
  *     compile() banner still surfaces these as "Preprocessor not supported"
  *     so users know the input contained directives.
- *   - Drop `sprite $name <data>` declarations (single-line jar references).
- *     We do not render the sprite image; the reference itself in a
- *     `<<$name>>` stereotype is simplified by stripping the `$` so the
- *     parser sees a regular stereotype.
+ *   - Drop `sprite $name jar:…` declarations, whose pictures are not bundled,
+ *     and strip the `$` of `<<$name>>` stereotypes that name such a sprite.
  *   - Drop the `listsprite` line — PlantUML emits a sprite-listing helper;
  *     we render nothing.
  *   - Drop `legend [left|right|center] ... endlegend` blocks entirely.
@@ -33,6 +31,8 @@
  *     single-stereotype-slot decl regex in the container parser still
  *     matches.
  */
+
+import type { Sprites } from '../scene/sprite.js';
 
 const SKIP_DIRECTIVE_RE =
   /^\s*!(?:define(?:long)?|include(?:url|sub|_many)?|pragma|option|undef|if|elseif|else|endif|while|endwhile|foreach|endfor|function|endfunction|procedure|endprocedure|log|assert|theme|import)\b/i;
@@ -150,8 +150,11 @@ function expandMacro(name: string, args: string[]): string | null {
     const label = args[1] !== undefined ? unquote(args[1]) : id;
     return `rectangle "${label}" as ${id} <<${elem.stereotype}>> #${elem.layer}`;
   }
-  const rel = REL_MACROS[name];
-  if (rel) {
+  // `Rel_Composition_Down`: the relation, then where it leads.
+  const [, base, direction] = /^(\w+?)(?:_(Down|Up|Left|Right))?$/i.exec(name)!;
+  const shaft = REL_MACROS[base!];
+  if (shaft) {
+    const rel = direction ? shaft.replace(/([-.])\1/, `$1${direction.toLowerCase()}$1`) : shaft;
     const src = args[0];
     const tgt = args[1];
     if (!src || !tgt) return null;
@@ -167,7 +170,7 @@ function expandMacro(name: string, args: string[]): string | null {
  * original line ordering (and therefore declaration order in the AST) is
  * preserved.
  */
-export function preprocessArchimateSource(source: string): string {
+export function preprocessArchimateSource(source: string, sprites: Sprites = {}): string {
   const lines = source.split(/\r\n|\r|\n/);
   const out: string[] = [];
   let inLegend = false;
@@ -208,8 +211,6 @@ export function preprocessArchimateSource(source: string): string {
     }
     if (LISTSPRITE_RE.test(text)) continue;
     if (SPRITE_DECL_RE.test(text)) {
-      // `sprite $name [48x48/16] {` is followed by rows of pixels up to `}`.
-      if (text.endsWith('{')) while (i + 1 < lines.length && lines[++i]!.trim() !== '}');
       continue;
     }
     if (SKIP_DIRECTIVE_RE.test(text)) continue;
@@ -217,7 +218,7 @@ export function preprocessArchimateSource(source: string): string {
     // Stereotype rewrites: `<<$name>>` → `<<name>>`; adjacent `<<a>><<b>>`
     // collapsed into a single `<<a, b>>` slot so the container decl regex
     // (which captures one `<<…>>`) keeps the combined stereotype text.
-    let rewritten = raw.replace(/<<\$([^>]+)>>/g, '<<$1>>');
+    let rewritten = raw.replace(/<<\$([^>]+)>>/g, (all, name: string) => (sprites[name.toLowerCase()] ? all : `<<${name}>>`));
     rewritten = rewritten.replace(/<<([^<>]+)>>\s*<<([^<>]+)>>/g, '<<$1, $2>>');
 
     // Macro expansion: only attempt for lines that look like a function-call

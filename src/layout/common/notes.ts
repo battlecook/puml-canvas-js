@@ -42,7 +42,7 @@ export function buildNote(text: string, color?: string, look: NoteLook = {}): No
     if (/^\s*={4,}\s*$/.test(line)) return { rule: 2 };
     const spans = parseLabelMarkup(line.replace(/^\s*\*+\s+/, '• '));
     const size = spans.reduce((mx, s) => Math.max(mx, s.size ?? FONT), FONT);
-    return { spans, height: Math.max(LINE_H, size * 1.3, spans.some((s) => s.imgUrl) ? 44 : 0) };
+    return { spans, height: Math.max(LINE_H, size * 1.3, ...spans.map((s) => s.art?.(s.size ?? FONT)?.h ?? 0), spans.some((s) => s.imgUrl) ? 44 : 0) };
   });
   let w = padX * 2 + fold;
   let h = padY * 2;

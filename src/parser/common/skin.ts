@@ -14,6 +14,7 @@ export interface SkinProps {
   lineWidth?: number;
   round?: number;
   header?: string;
+  headerText?: string;
   /** `ArrowColor` set inside an element block. */
   arrow?: string;
   /** `actorStyle awesome` / `hollow`. */
@@ -38,9 +39,9 @@ export interface Skin {
 
 const KINDS = 'actor|agent|artifact|boundary|card|circle|cloud|collections|component|control|database|entity|' +
   'file|folder|frame|hexagon|interface|label|map|node|object|package|person|port|process|action|queue|rectangle|' +
-  'stack|storage|usecase|arrow|note|class|state|participant|lifeline|delay|reference|divider|box|group';
+  'stack|storage|usecase|arrow|note|class|state|participant|lifeline|delay|reference|divider|box|group|diamond';
 const KIND_PREFIX = new RegExp(`^(${KINDS})(?=[A-Z]|$|<<)`, 'i');
-const PROPERTY = /^(background|headerbackground|arrow|line|border|font|text)?(color|style|thickness)$/i;
+const PROPERTY = /^(background|headerbackground|headerfont|arrow|line|border|font|text)?(color|style|thickness)$/i;
 
 const color = (v: string): string | undefined =>
   (/^(?:transparent|none)$/i.test(v.replace(/^#/, '')) ? 'none' : cssColor(v.replace(/^#(?=#)/, '')) || undefined);
@@ -61,6 +62,7 @@ function property(name: string, value: string): SkinProps | null {
     if (!c) return null;
     if (what === 'background') return { fill: c };
     if (what === 'headerbackground') return { header: c };
+    if (what === 'headerfont') return { headerText: c };
     if (what === 'arrow') return { arrow: c };
     // `ArrowColor` arrives here as the `Color` of kind `arrow`.
     if (what === 'line' || what === 'border' || !what) return { stroke: c };

@@ -29,7 +29,15 @@ export interface PlaceholderAst {
   label: string;
 }
 
-export type DiagramAst =
+/** What every kind of diagram may carry. */
+export interface DiagramExtras {
+  /** Pictures defined with `sprite`, by lower-cased name. */
+  sprites?: Readonly<Record<string, import('../scene/sprite.js').Sprite>>;
+  /** Name given to `!theme`. */
+  theme?: string;
+}
+
+export type DiagramAst = DiagramExtras & (
   | UnknownAst
   | PlaceholderAst
   | import('./sequence.js').SequenceAst
@@ -47,7 +55,8 @@ export type DiagramAst =
   | import('./grammar.js').RegexAst
   | import('./timing.js').TimingAst
   | import('./nwdiag.js').NwdiagAst
-  | import('./salt.js').SaltAst;
+  | import('./salt.js').SaltAst
+);
 
 export type {
   ParticipantShape,

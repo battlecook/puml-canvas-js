@@ -1,0 +1,13 @@
+import type { Shape } from './types.js';
+
+/** A picture defined with `sprite`, usable in every label as `<$name>`. */
+export interface Sprite {
+  w: number;
+  h: number;
+  /** Rows of grey levels, 0 (background) to 1. */
+  pixels?: number[][];
+  /** Drawing of an SVG sprite. Shapes without a colour of their own use `currentColor`. */
+  shapes?: Shape[];
+}
+
+export type Sprites = Readonly<Record<string, Sprite>>;

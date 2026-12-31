@@ -15,8 +15,15 @@ import { layoutEbnf, layoutRegex } from './grammar/index.js';
 import { layoutTiming } from './timing/index.js';
 import { layoutNwdiag } from './nwdiag/index.js';
 import { layoutSalt } from './salt/index.js';
+import { applyPalette } from '../theme/index.js';
+import { withSprites } from './common/art.js';
 
 export function layout(ast: DiagramAst): Scene {
+  const scene = withSprites(ast.sprites, () => layoutDiagram(ast));
+  return ast.theme ? applyPalette(scene, ast.theme, ast.kind, 'title' in ast ? ast.title : '') : scene;
+}
+
+function layoutDiagram(ast: DiagramAst): Scene {
   switch (ast.kind) {
     case 'sequence':   return layoutSequence(ast);
     case 'class':      return layoutClass(ast);

@@ -11,14 +11,11 @@ describe('parseLabelMarkup — PlantUML extensions', () => {
     expect(joined).not.toContain('<U+');
   });
 
-  it('maps known OpenIconic names and falls back to a glyph for unknown', () => {
-    const known = parseLabelMarkup('<&account-login>');
-    expect(known[0]!.text.length).toBeGreaterThan(0);
-    expect(known[0]!.text).not.toContain('<');
-
-    const unknown = parseLabelMarkup('<&this-icon-does-not-exist>');
-    expect(unknown[0]!.text).not.toContain('<');
-    expect(unknown[0]!.text.length).toBeGreaterThan(0);
+  it('draws Open Iconic icons and nothing for unknown names', () => {
+    const [icon] = parseLabelMarkup('<&account-login>');
+    expect(icon!.art!(12)).toMatchObject({ w: 10, h: 8 });
+    const [unknown] = parseLabelMarkup('<&this-icon-does-not-exist>');
+    expect(unknown!.art!(12)).toBeNull();
   });
 
   it('maps known emoji names and falls back to [name] for unknown', () => {

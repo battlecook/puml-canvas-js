@@ -40,6 +40,7 @@ export function expandNewlines(s: string): string {
  * `#FFF` / `FFF` → `#FFF`, `#red/white` → a gradient (see `scene/paint.ts`).
  */
 export function cssColor(raw: string): string {
+  if (raw.startsWith('gradient(')) return raw;
   const one = (token: string): string => {
     const body = token.trim().replace(/^#/, '');
     return /^(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(body) ? `#${body}` : body.toLowerCase();

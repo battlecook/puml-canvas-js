@@ -21,6 +21,9 @@ import { parseRegex } from './grammar/regex.js';
 import { parseTiming } from './timing/index.js';
 import { parseNwdiag } from './nwdiag/index.js';
 import { parseSalt } from './salt/index.js';
+import { extractSprites } from './common/sprites.js';
+import { isTheme, themeSkinparams } from '../theme/index.js';
+import type { Sprite } from '../scene/sprite.js';
 
 export function parse(source: string, options?: PreprocessOptions): DiagramAst {
   return parsePreprocessed(preprocess(source, options).source);
@@ -28,26 +31,32 @@ export function parse(source: string, options?: PreprocessOptions): DiagramAst {
 
 /** Parse a source whose preprocessor directives were already executed. */
 export function parsePreprocessed(source: string): DiagramAst {
-  // Pre-pass: strip preprocessor directives we cannot honour (`!define`,
-  // `!include`, sprite/legend/listsprite, stereotype-scoped skinparam blocks)
-  // and expand the small set of hard-coded Archimate `Layer_Element(…)` /
-  // `Rel_…(…)` macros into plain PlantUML the diagram parsers already
-  // accept. Strips the `$` sigil from sprite-referencing stereotypes
-  // (`<<$bProcess>>` → `<<bProcess>>`) and merges adjacent stereotype tags so
-  // the existing single-stereotype regex still matches.
-  // Detect a standalone `listsprite` directive before preprocessing strips it.
-  // PlantUML renders a list of bundled sprites here; we don't bundle any, so
-  // surface a placeholder text rather than letting the diagram collapse to
-  // empty after the directive is removed.
-  if (/^\s*listsprite\s*$/im.test(source)) {
+  const { source: text, sprites } = extractSprites(source);
+  let theme: string | undefined;
+  const plain = text.replace(/^[ \t]*!theme[ \t]+(\S+).*$/gim, (_, name: string) => {
+    if (isTheme(name)) theme = name.toLowerCase() === '_none_' ? undefined : name.toLowerCase();
+    return '';
+  });
+  const ast = parseDiagram(plain, sprites, theme ? themeSkinparams(theme) : '');
+  if (theme) ast.theme = theme;
+  if (Object.keys(sprites).length > 0) ast.sprites = sprites;
+  return ast;
+}
+
+function parseDiagram(source: string, sprites: Record<string, Sprite>, themed: string): DiagramAst {
+  // The pictures `listsprite` would list are not bundled; say so instead of
+  // drawing an empty diagram.
+  if (/^\s*listsprites?\s*$/im.test(source)) {
     return {
       kind: 'placeholder',
       detected: 'component',
       label: '(sprite list — no sprites bundled)',
     };
   }
-  const styling = source;
-  source = preprocessArchimateSource(source);
+  const plain = source;
+  // The settings of a theme come first, so that those of the source win.
+  const styling = themed ? `${themed}\n${source}` : source;
+  source = preprocessArchimateSource(source, sprites);
   const detection = detectKind(tokenize(source));
 
   if (detection.kind === 'unknown') {
@@ -63,7 +72,7 @@ export function parsePreprocessed(source: string): DiagramAst {
   }
 
   if (detection.kind === 'usecase') {
-    return parseUseCase(source);
+    return parseUseCase(themed ? source.replace(/^\s*@startuml\b.*$/im, `$&\n${themed}`) : source);
   }
 
   if (detection.kind === 'state') {
@@ -115,11 +124,11 @@ export function parsePreprocessed(source: string): DiagramAst {
   }
 
   if (detection.kind === 'timing') {
-    return parseTiming(styling);
+    return parseTiming(plain);
   }
 
   if (detection.kind === 'nwdiag') {
-    return parseNwdiag(styling);
+    return parseNwdiag(plain);
   }
 
   if (detection.kind === 'salt') {

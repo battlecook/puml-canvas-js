@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { compile } from '../../src/index.js';
+import { shapeBounds } from '../../src/layout/common/shapes.js';
 import type { Shape } from '../../src/scene/types.js';
 
 const src = (lines: string[]): string => lines.join('\n');
@@ -397,6 +398,24 @@ describe('timing layout', () => {
       const scene = draw(body);
       expect(scene.children.length, body).toBeLessThan(30000);
       expect(JSON.stringify(scene)).not.toContain('null');
+    }
+  });
+});
+
+describe('timing layout — message labels', () => {
+  it('keeps the labels of close messages apart', () => {
+    const scene = compile([
+      '@startuml', 'concise "Client" as C', 'concise "Server" as S', '@0', 'C is a', 'S is b',
+      '@150', 'C is c', 'C -> S@+25 : GET\\nIf-Modified-Since: 150', '@+25', 'S is d',
+      '@200', 'S is e', 'S -> C@+25 : 304 Not Modified', '@+25', 'C is f', '@enduml'].join('\n'));
+    const labels = scene.children.filter((s) => s.type === 'text' && s.font?.color === '#00008B').map((s) => shapeBounds(s)!);
+    expect(labels).toHaveLength(3);
+    for (const [i, a] of labels.entries()) {
+      for (const b of labels.slice(i + 1)) {
+        const [w, h] = [Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x), Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y)];
+        // Leading may touch, letters may not.
+        expect(w > 0 && h > a.h * 0.3).toBe(false);
+      }
     }
   });
 });

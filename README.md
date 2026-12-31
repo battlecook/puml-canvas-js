@@ -55,9 +55,20 @@ render(source, {
 });
 ```
 
-Includes that were not supplied, and `!theme`, are skipped and reported in a
-banner on the diagram. `preprocess(source, options)` returns the expanded source
+Includes that were not supplied are skipped and reported in a banner on the
+diagram. `preprocess(source, options)` returns the expanded source
 and the list of warnings.
+
+## Themes, icons and sprites
+
+`!theme name` works with the names PlantUML ships (`cerulean`, `blueprint`,
+`sketchy`, …). The palettes were measured from rendered diagrams, so colours
+match closely while shadows and hand-drawn outlines are left out. Settings in
+the source win over the theme.
+
+`<&icon>` draws the icons of [Open Iconic](https://github.com/iconic/open-iconic),
+`<$name>` and `<<$name>>` draw pictures defined with `sprite` (hexadecimal rows,
+compressed `[16x16/16z]` data or inline `<svg>`).
 
 ## Dark theme
 
@@ -120,7 +131,7 @@ The official `plantuml.js` is the Java implementation transpiled via TeaVM:
 the bundle is several megabytes, slow to boot, and ships a JVM subset to
 the browser. This project is a from-scratch implementation:
 
-- Around a hundred KB instead of megabytes
+- About 165 KB gzipped instead of megabytes
 - Idiomatic, debuggable TypeScript
 - Tree-shakable
 - No Java/JVM baggage
@@ -133,8 +144,10 @@ extension or edge case.
 
 The following are recognized but not yet implemented:
 
-- most `skinparam` settings — consumed silently; `!theme` — skipped with a banner
-- PlantUML sprites and OpenIconic icon sets (GPL assets, cannot reuse)
+- some `skinparam` settings — consumed silently
+- inline markup and icons in mind map, WBS, Gantt, JSON, YAML and salt texts
+- `!theme … from …` and themes of your own
+- sprite libraries bundled with PlantUML (`jar:archimate/…`, `listsprites`)
 - Salt (wireframe), Ditaa, Chronology, Math, DOT diagrams (placeholder)
 - YAML diagram (placeholder; JSON is functional)
 - C4 model extension keywords
@@ -201,6 +214,7 @@ Issues and pull requests welcome. Before submitting:
 
 This project is an **independent re-implementation** of PlantUML's public
 syntax specification. No code, assets, fonts, or sprites are derived from
-the upstream PlantUML project (GPL-3.0-licensed). PlantUML is a trademark
+the upstream PlantUML project (GPL-3.0-licensed). The icons are Open Iconic,
+© 2014 Waybury, MIT License (see `src/icons/open-iconic.ts`). PlantUML is a trademark
 of Arnaud Roques; this project is not affiliated with or endorsed by
 the PlantUML team.

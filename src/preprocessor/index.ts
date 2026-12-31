@@ -1,3 +1,4 @@
+import { isTheme } from '../theme/index.js';
 import { builtin, NEWLINE, type Host } from './builtins.js';
 import {
   ExpressionError, NAME, evaluate, readArguments, toBool, toText, access,
@@ -313,7 +314,9 @@ class Preprocessor implements Env, Host {
     } else if (/^!exit\b/i.test(line)) {
       throw new Exit();
     } else if ((m = /^!theme\b\s*(\S*)/i.exec(line))) {
-      this.warnings.add(`!theme ${m[1]}`.trim());
+      const name = this.expand(m[1]!);
+      if (isTheme(name)) this.emit(`!theme ${name}`); // applied by the parser and the layout
+      else this.warnings.add(`!theme ${name}`.trim());
     } else if (/^!(?:pragma|option)\b/i.test(line)) {
       this.emit(raw); // consumed by individual diagram parsers
     } else if (!/^!(?:log|dump_memory|startsub|endsub|end\w*|else)\b/i.test(line)) {

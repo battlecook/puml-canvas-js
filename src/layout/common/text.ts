@@ -19,8 +19,6 @@ export function richText(text: string, size: number, bold = false): RichText {
   const lines = text
     .replace(/\[\[(\S+?)(?:\s+([^\]]+))?\]\]/g, (_, url: string, label?: string) => label ?? url)
     .replace(/\\t/g, '    ')
-    // Sprites are not bundled; a reference to one draws nothing.
-    .replace(/<\$[^>\n]*>\n?/g, '')
     .split('\n')
     .map((line) => {
       const heading = /^\s*(={1,4})\s+(.*)$/.exec(line);
@@ -28,7 +26,8 @@ export function richText(text: string, size: number, bold = false): RichText {
       if (bold || heading) for (const s of spans) s.bold = true;
       if (heading) for (const s of spans) s.size ??= size + 5 - heading[1]!.length;
       const max = spans.reduce((m, s) => Math.max(m, s.size ?? size), size);
-      const h = Math.max(max * 1.25, spans.some((s) => s.imgUrl) ? IMAGE_LINE : 0);
+      const art = Math.max(0, ...spans.map((s) => s.art?.(s.size ?? size)?.h ?? 0));
+      const h = Math.max(max * 1.25, art && art + 2, spans.some((s) => s.imgUrl) ? IMAGE_LINE : 0);
       return { spans, h, w: measureSpansWidth(spans, size) };
     });
   const h = lines.reduce((s, l) => s + l.h, 0);
@@ -64,6 +63,8 @@ export function recolorText(
 ): Shape[] {
   if (!look.text && !look.fontFamily && !look.fontStyle) return shapes;
   return shapes.map((s) => {
+    // Icons and sprites take the colour of the text around them.
+    if (s.type === 'path' && look.text && s.style?.fill === '#000') return { ...s, style: { ...s.style, fill: look.text } };
     if (s.type !== 'text') return s;
     const font = { ...s.font };
     if (look.text && (!font.color || /^#0{3,6}$/.test(font.color))) font.color = look.text;
@@ -76,7 +77,7 @@ export function recolorText(
   });
 }
 
-const MARKUP = /\n|\\t|\*\*|""|\/\/|~~|\[\[|<\/?(?:b|i|u|s|w|color|size|back|font|strike|plain)\b/i;
+const MARKUP = /\n|<[&$:]\w|«\s*\$|\\t|\*\*|""|\/\/|~~|\[\[|<\/?(?:b|i|u|s|w|color|size|back|font|strike|plain)\b/i;
 
 /**
  * Replace text shapes that contain line breaks or inline markup with properly

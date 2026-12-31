@@ -548,7 +548,8 @@ function parseStatement(
     return stmt;
   }
 
-  if ((m = GROUP_START.exec(text))) {
+  // `Par -> A` is a message of somebody called Par.
+  if ((m = GROUP_START.exec(text)) && !MESSAGE.test(text)) {
     const rawLabel = (m[4] ?? '').trim();
     // Trailing `[secondary]` after the primary label splits into two fields
     // so the layout can render the bracketed text as a separate annotation

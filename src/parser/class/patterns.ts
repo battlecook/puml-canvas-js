@@ -8,7 +8,7 @@
 // separator tokens (default `.`, or any single-char custom token) are split
 // out of the matched name in code; the matcher just needs to keep them in
 // the same capture group.
-const CLASS_NAME = String.raw`(?:"([^"]+)"|([A-Za-z_$][\w$.]*(?:::[A-Za-z_$][\w$.]*)*(?:<(?:[^<>]|<[^<>]*>)*>)?))`;
+const CLASS_NAME = String.raw`(?:"([^"]+)"|([A-Za-z_$][\w$.]*(?:::[A-Za-z_$][\w$.]*)*(?:<(?!<)(?:[^<>]|<[^<>]*>)*>)?))`;
 
 // `set separator <token>` — change the namespace separator used to split
 // class names into a package chain + class name. `none` disables auto

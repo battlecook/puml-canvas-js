@@ -1,3 +1,4 @@
+import { shapeBounds, type Rect } from '../common/shapes.js';
 import type { TimingAst, TimingMeasurement, TimingTrack } from '../../ast/timing.js';
 import type { Scene, Shape, Style } from '../../scene/types.js';
 import { buildNote, type NoteBox } from '../common/notes.js';
@@ -142,6 +143,10 @@ export function layoutTiming(ast: TimingAst): Scene {
 
   const as = ast.styles?.['arrow'] ?? {};
   const arrowColor = as.stroke ?? MESSAGE;
+  const labels: Shape[] = [];
+  /** Where the labels of earlier messages are. */
+  const taken: Rect[] = [];
+  const signals = textRects(shapes);
   for (const m of ast.messages ?? []) {
     const [from, to] = [laneOf.get(m.from)!, laneOf.get(m.to)!];
     let best: [number, number] = [0, Infinity];
@@ -162,9 +167,15 @@ export function layoutTiming(ast: TimingAst): Scene {
     const lean = Math.abs(x2 - x1) < 1 ? 0 : Math.sign((x2 - x1) * (y2 - y1)) * -(label.h / 2);
     // Keep off the signals at either end when the gap allows it.
     const room = Math.max(0, Math.abs(y2 - y1) / 2 - 14 - label.h / 2);
-    const ly = (y1 + y2) / 2 + Math.max(-room, Math.min(room, lean));
-    shapes.push(...paint(label.draw((x1 + x2) / 2 + 3, ly, 'start'), as.text ?? arrowColor, as.fontFamily));
+    const middle: Rect = {
+      x: (x1 + x2) / 2 + 3, y: (y1 + y2) / 2 + Math.max(-room, Math.min(room, lean)) - label.h / 2, w: label.w, h: label.h,
+    };
+    const at = label.w > 0 ? freeSpot(middle, [x1, y1, x2, y2], label, taken, signals, right) : middle;
+    const drawn = label.draw(at.x, at.y + at.h / 2, 'start');
+    taken.push(...textRects(drawn));
+    labels.push(...paint(drawn, as.text ?? arrowColor, as.fontFamily));
   }
+  shapes.push(...labels);
 
   let height = bottom;
   if (!ast.hideTimeAxis) {
@@ -191,6 +202,45 @@ export function layoutTiming(ast: TimingAst): Scene {
     }
   }
   return decoratePage(scene, { ...ast.page, ...(ast.title ? { title: { text: ast.title } } : {}) });
+}
+
+const overlap = (a: Rect, b: Rect): number =>
+  Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+
+/** Where there is text; every line has a box of its own. */
+const textRects = (shapes: Shape[]): Rect[] => shapes.flatMap((s) => {
+  const b = s.type === 'text' ? shapeBounds(s) : null;
+  // Without the leading, which may overlap.
+  return b ? [{ ...b, y: b.y + b.h * 0.15, h: b.h * 0.7 }] : [];
+});
+
+/**
+ * `spot`, or when another label is in the way the place along the message, on
+ * either side of it, that covers the least of the labels and the `signals`.
+ */
+function freeSpot(
+  spot: Rect, [x1, y1, x2, y2]: [number, number, number, number], label: RichText, taken: Rect[], signals: Rect[], right: number,
+): Rect {
+  const covered = (r: Rect, others: Rect[]): number => {
+    const own = textRects(label.draw(r.x, r.y + r.h / 2, 'start'));
+    return own.reduce((sum, a) => sum + others.reduce((n, b) => n + overlap(a, b), 0), 0);
+  };
+  if (covered(spot, taken) === 0) return spot;
+  const cost = (r: Rect): number => covered(r, taken) * 20 + covered(r, signals);
+  let best = spot;
+  let least = cost(spot);
+  for (const t of [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8, 0.1, 0.9]) {
+    const [px, py] = [x1 + (x2 - x1) * t, y1 + (y2 - y1) * t];
+    for (const x of [px + 3, px - 3 - spot.w]) {
+      if (x < PAD || x + spot.w > Math.max(right, spot.x + spot.w)) continue;
+      for (const y of [py - spot.h / 2, py - spot.h, py]) {
+        const r = { ...spot, x, y };
+        const c = cost(r);
+        if (c < least) [best, least] = [r, c];
+      }
+    }
+  }
+  return best;
 }
 
 function errorScene(message: string): Scene {

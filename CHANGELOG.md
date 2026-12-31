@@ -54,6 +54,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `sequenceMessageAlign`, `responseMessageBelowArrow`, `stereotypePosition`,
   `guillemet`, `legend`, `caption` and colours and fonts from `skinparam` and
   `<style>` for every part.
+- **`!theme`** with the 43 themes PlantUML ships, in every kind of diagram.
+- **Sprites**: `sprite $name { … }`, compressed `[WxH/16z]` data and inline
+  SVG, used as `<$name>`, `<$name{scale=2,color=red}>` and `<<$name>>`.
+- `<&icon>` draws the Open Iconic outline instead of an emoji.
+- `nwdiag { … }` inside `@startuml`.
 - `mainframe` in every diagram with a title.
 - `->` and `-left->`/`-right->` place elements side by side, `-up->` above, in
   class, component, deployment and object diagrams.
@@ -95,6 +100,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Labels of close messages in timing diagrams no longer cover each other.
+- `;` inside a quoted EBNF terminal is no longer dropped.
+- A diagram with nothing but a `json` element is no longer empty.
+- ArchiMate relations with a direction (`Rel_Composition_Down`) are drawn.
+- A participant called `Par` or `Alt` can send messages.
+- `class Foo<<Bar>>` without a space keeps its stereotype.
 - Text after the colon of a message no longer decides the diagram type:
   `A -> B : call(x)` was drawn as a use case diagram.
 - `Alice->orders` no longer loses the first letter of `orders`.

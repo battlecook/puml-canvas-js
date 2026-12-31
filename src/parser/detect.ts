@@ -163,7 +163,30 @@ function hasStateDeclaration(tokens: Token[], from: number, to: number): boolean
   return false;
 }
 
-export function detectKind(tokens: Token[]): DetectionResult {
+/** Hide the content of `json X { … }` elements; tells whether there are any. */
+function blankJsonBodies(tokens: Token[], from: number): boolean {
+  let found = false;
+  for (let i = from + 1; i < tokens.length; i++) {
+    const t = tokens[i]!;
+    const next = tokens[i + 1];
+    if (tokens[i - 1]!.kind === 'WrapperStart' || t.kind !== 'Identifier' || t.value.toLowerCase() !== 'json'
+      || tokens[i - 1]!.kind !== 'Newline' || (next?.kind !== 'Identifier' && next?.kind !== 'String')) continue;
+    while (i < tokens.length && tokens[i]!.kind !== 'Newline' && tokens[i]!.value !== '{') i++;
+    if (tokens[i]?.value !== '{') continue;
+    found = true;
+    for (let depth = 0; i < tokens.length && tokens[i]!.kind !== 'WrapperEnd'; i++) {
+      const u = tokens[i]!;
+      if (u.kind === 'Symbol' && '{['.includes(u.value)) depth++;
+      else if (u.kind === 'Symbol' && '}]'.includes(u.value)) depth--;
+      tokens[i] = { ...u, kind: 'Newline', value: '\n' };
+      if (depth === 0) break;
+    }
+  }
+  return found;
+}
+
+export function detectKind(source: Token[]): DetectionResult {
+  const tokens = [...source];
   let startIdx = -1;
   let endIdx = -1;
   let wrapperName = '';
@@ -187,6 +210,7 @@ export function detectKind(tokens: Token[]): DetectionResult {
     return { kind: mapped, wrapperStartIndex: startIdx, wrapperEndIndex: endIdx };
   }
 
+  const hasJson = blankJsonBodies(tokens, startIdx);
   let weakKind: DiagramKind | null = null;
   let i = startIdx + 1;
   while (i < tokens.length && (endIdx === -1 || i < endIdx)) {
@@ -203,6 +227,10 @@ export function detectKind(tokens: Token[]): DetectionResult {
       }
       if (startsActivityStatement(lower, after)) {
         return { kind: 'activity', wrapperStartIndex: startIdx, wrapperEndIndex: endIdx };
+      }
+      // `nwdiag { … }` also works inside `@startuml`.
+      if (lower === 'nwdiag' && after?.kind === 'Symbol' && after.value === '{') {
+        return { kind: 'nwdiag', wrapperStartIndex: startIdx, wrapperEndIndex: endIdx };
       }
       if (NON_DISCRIMINATING.has(lower)) {
         i = skipToNextLine(tokens, i);
@@ -325,7 +353,7 @@ export function detectKind(tokens: Token[]): DetectionResult {
     return { kind: 'class', wrapperStartIndex: startIdx, wrapperEndIndex: endIdx };
   }
 
-  return { kind: weakKind ?? 'sequence', wrapperStartIndex: startIdx, wrapperEndIndex: endIdx };
+  return { kind: weakKind ?? (hasJson ? 'class' : 'sequence'), wrapperStartIndex: startIdx, wrapperEndIndex: endIdx };
 }
 
 /**

@@ -1,4 +1,6 @@
 import type { Shape } from '../../scene/types.js';
+import { cssColor } from '../../parser/common/source.js';
+import { artOptions, iconArt, spriteArt, type Art } from '../common/art.js';
 import { measureText } from './measure.js';
 
 const FONT_FAMILY = 'sans-serif';
@@ -31,6 +33,8 @@ export interface LabelSpan {
   waveColor?: string;
   /** Image URL when this span originated from `<img:url>` (text is `[img]`). */
   imgUrl?: string;
+  /** Icon or sprite; its size may depend on the size of the line. */
+  art?: (fontSize: number) => Art | null;
 }
 
 /**
@@ -70,33 +74,54 @@ const EMOJI: Record<string, string> = {
   key: '\u{1F511}',
   lock: '\u{1F512}',
   unlock: '\u{1F513}',
-};
-
-/**
- * Small OpenIconic name → unicode map. Anything not in the map renders as the
- * generic gear glyph `⚙`, preserving width without leaving raw markup.
- */
-const OPEN_ICONIC: Record<string, string> = {
-  'account-login': '\u{1F511}',
-  'account-logout': '\u{1F512}',
-  person: '\u{1F464}',
-  heart: '❤️',
-  star: '⭐',
-  check: '✔️',
-  x: '❌',
-  warning: '⚠️',
-  cog: '⚙️',
+  sunny: '\u{2600}\u{FE0F}',
+  grin: '\u{1F601}',
+  joy: '\u{1F602}',
+  wink: '\u{1F609}',
+  thumbsup: '\u{1F44D}',
+  '+1': '\u{1F44D}',
+  thumbsdown: '\u{1F44E}',
+  '-1': '\u{1F44E}',
+  ok_hand: '\u{1F44C}',
+  eyes: '\u{1F440}',
+  question: '\u{2753}',
+  exclamation: '\u{2757}',
+  x: '\u{274C}',
+  white_check_mark: '\u{2705}',
+  heavy_check_mark: '\u{2714}\u{FE0F}',
+  no_entry: '\u{26D4}',
+  zap: '\u{26A1}',
+  boom: '\u{1F4A5}',
+  bug: '\u{1F41B}',
+  cat: '\u{1F431}',
+  dog: '\u{1F436}',
+  coffee: '\u{2615}',
+  house: '\u{1F3E0}',
+  office: '\u{1F3E2}',
+  car: '\u{1F697}',
+  globe_with_meridians: '\u{1F310}',
+  earth_americas: '\u{1F30E}',
+  file_folder: '\u{1F4C1}',
+  page_facing_up: '\u{1F4C4}',
+  clipboard: '\u{1F4CB}',
+  chart_with_upwards_trend: '\u{1F4C8}',
+  bar_chart: '\u{1F4CA}',
+  hourglass: '\u{231B}',
+  alarm_clock: '\u{23F0}',
   wrench: '\u{1F527}',
-  home: '\u{1F3E0}',
-  envelope: '✉️',
-  bell: '\u{1F514}',
-  bolt: '⚡',
-  clock: '\u{1F552}',
-  spreadsheet: '\u{1F4CA}',
-  print: '\u{1F5A8}\uFE0F',
+  hammer: '\u{1F528}',
+  link: '\u{1F517}',
+  mag: '\u{1F50D}',
+  snowflake: '\u{2744}\u{FE0F}',
+  umbrella: '\u{2614}',
+  tada: '\u{1F389}',
+  money_with_wings: '\u{1F4B8}',
+  credit_card: '\u{1F4B3}',
+  shopping_cart: '\u{1F6D2}',
+  robot: '\u{1F916}',
+  angry: '\u{1F620}',
+  cry: '\u{1F622}',
 };
-
-const OPEN_ICONIC_FALLBACK = '⚙️';
 
 /** Normalises a PlantUML font family alias to a real CSS family. */
 function normaliseFamily(raw: string): string {
@@ -124,8 +149,7 @@ function normaliseFamily(raw: string): string {
  *
  * Inline substitutions (no styling state):
  *   `<U+221E>` → unicode codepoint;
- *   `<&account-login>` → OpenIconic glyph (small fallback table; unknown names
- *     render as a generic gear);
+ *   `<&account-login>` → Open Iconic icon, `<$name>` → sprite;
  *   `<:calendar:>` → emoji (small fallback table; unknown names render as
  *     `[name]`);
  *   `<img:URL>` → literal `[img]` text with the URL captured on the span.
@@ -135,6 +159,8 @@ function normaliseFamily(raw: string): string {
 const CREOLE = ['**', '//', '""', '--', '__', '~~'];
 
 export function parseLabelMarkup(s: string): LabelSpan[] {
+  // A stereotype that names a sprite is drawn as that sprite.
+  s = s.replace(/«\s*\$([\w./-]+)\s*»/g, '<$$$1>');
   const out: LabelSpan[] = [];
   let bold = false;
   let italic = false;
@@ -251,27 +277,24 @@ export function parseLabelMarkup(s: string): LabelSpan[] {
         continue;
       }
 
-      // OpenIconic: `<&name>` → glyph from the small fallback table.
-      const om = /^<&([A-Za-z0-9_-]+)(?:\*(\d+(?:\.\d+)?))?>/.exec(rest);
-      if (om) {
-        const key = om[1]!.toLowerCase();
-        const glyph = OPEN_ICONIC[key] ?? OPEN_ICONIC_FALLBACK;
-        const scale = Number(om[2] ?? 1);
-        if (scale > 0 && scale !== 1) {
-          // `<&cog*4>`: icons are 8px at scale 1.
-          flush();
-          const outer = size;
-          size = Math.min(200, Math.max(6, Math.round(scale * 8)));
-          buf = glyph;
-          flush();
-          size = outer;
-        } else buf += glyph;
-        i += om[0].length;
+      // `<&icon>` and `<$sprite>`; unknown names draw nothing.
+      const am = /^<([&$])([\w./-]+)\s*((?:\*|\{|,)[^>]*)?>/.exec(rest);
+      if (am) {
+        flush();
+        const [, sigil, name, options = ''] = am;
+        const { scale, color: own } = artOptions(options);
+        out.push({
+          text: '', bold, italic, underline: false, strike: false, waved: false, mono: false,
+          color: own ? cssColor(own) : color,
+          ...(size !== undefined ? { size } : {}),
+          art: sigil === '&' ? (fs) => iconArt(name!.toLowerCase(), fs, scale) : () => spriteArt(name!, scale),
+        });
+        i += am[0].length;
         continue;
       }
 
       // Emoji: `<:name:>` → unicode emoji or `[name]` fallback.
-      const em = /^<:([A-Za-z0-9_+-]+):>/.exec(rest);
+      const em = /^<(?:#\w+)?:([A-Za-z0-9_+-]+):>/.exec(rest);
       if (em) {
         const key = em[1]!.toLowerCase();
         buf += EMOJI[key] ?? `[${em[1]}]`;
@@ -373,6 +396,7 @@ export function parseLabelMarkup(s: string): LabelSpan[] {
 
 function spanWidth(sp: LabelSpan, fontSize: number): number {
   if (sp.imgUrl) return IMG_DEFAULT_W;
+  if (sp.art) return sp.art(sp.size ?? fontSize)?.w ?? 0;
   const size = sp.size ?? fontSize;
   const width = measureText(sp.text, size).width;
   // Every glyph of a fixed-width face is about 0.6 em wide.
@@ -412,6 +436,7 @@ export function drawLabelSpans(
     !spans[0]!.family &&
     !spans[0]!.bgColor &&
     !spans[0]!.imgUrl &&
+    !spans[0]!.art &&
     spans[0]!.size === undefined
   ) {
     return [{
@@ -434,6 +459,14 @@ export function drawLabelSpans(
     const sp = spans[i]!;
     const w = widths[i]!;
     const sz = sizeOf(sp);
+    if (sp.art) {
+      const art = sp.art(sz);
+      // Centred on the line, whatever the text is aligned by.
+      const middle = baseline === 'middle' ? y : y - sz * 0.35;
+      if (art) out.push(...art.draw(cursor, middle - art.h / 2, sp.color ?? '#000'));
+      cursor += w;
+      continue;
+    }
     if (sp.imgUrl) {
       // Inline image: emit an `image` shape vertically centred on the text
       // baseline. The default 80x40 box is the same regardless of the line's

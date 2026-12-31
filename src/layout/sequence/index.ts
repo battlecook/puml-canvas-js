@@ -433,7 +433,7 @@ export function layoutSequence(ast: SequenceAst): Scene {
       else {
         shapes.push(
           tab(x0, group.y, tabW, group.h, { ...line, fill: group.stmt.tabColor ?? look.header ?? TAB_FILL }),
-          ...group.label.draw(x0 + 15, group.y + group.h / 2, 'start'),
+          ...recolorText(group.label.draw(x0 + 15, group.y + group.h / 2, 'start'), look.headerText ? { ...look, text: look.headerText } : look),
           ...group.second.draw(x0 + tabW + 15, group.y + group.h / 2, 'start'),
         );
       }
@@ -552,7 +552,7 @@ export function layoutSequence(ast: SequenceAst): Scene {
       return recolorText([
         { type: 'rect', x: x0, y: at, w: x1 - x0, h, style: { ...FRAME, stroke, fill: look.fill ?? 'none' } },
         tab(x0, at, tabW, tabH, { stroke, strokeWidth: 2, fill: look.header ?? TAB_FILL }),
-        ...label('ref', TEXT, true).draw(x0 + 13, at + tabH / 2, 'start'),
+        ...recolorText(label('ref', TEXT, true).draw(x0 + 13, at + tabH / 2, 'start'), look.headerText ? { ...look, text: look.headerText } : look),
         ...body.drawCentered((x0 + x1) / 2, at + tabH + 4 + body.h / 2),
       ], look);
     });
