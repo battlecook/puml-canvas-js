@@ -2,10 +2,11 @@ import type { ClassRelationship } from '../../ast/class.js';
 import type { ContainerAst, ContainerNode, ContainerRelationship } from '../../ast/container.js';
 import type { DiagramNote } from '../../parser/common/source.js';
 import type { Scene, Shape } from '../../scene/types.js';
-import { layoutClusters, packageKey, shiftLevel } from '../common/clusters.js';
+import { layoutClusters, linkedFrame, packageKey, shiftLevel } from '../common/clusters.js';
 import { SELF_LOOP_OUT, computeLateralOffsets, drawLayeredEdge, drawLayeredSelfLoop } from '../common/edges.js';
 import { PAGE_PAD, layoutLevel } from '../common/levels.js';
 import { buildNote, noteMargins, placeNotes } from '../common/notes.js';
+import { linked } from '../common/links.js';
 import { decoratePage } from '../common/page.js';
 import { snapToBorder } from '../common/ports.js';
 import { fitCanvas, translateShapes, type Rect } from '../common/shapes.js';
@@ -83,7 +84,7 @@ export function layoutContainer(ast: ContainerAst): Scene {
     order,
     margins: noteMargins(attached),
     items,
-    clusters: clusters.map(({ node, parentId }) => ({ id: node.id, parentId, frame: elementFrame(node, opts) })),
+    clusters: clusters.map(({ node, parentId }) => ({ id: node.id, parentId, frame: linkedFrame(elementFrame(node, opts), node.link) })),
     sizes: roomy,
     rels: drawn.filter((r) => r.source !== r.target),
     pagePad: PAGE_PAD,
@@ -105,16 +106,16 @@ export function layoutContainer(ast: ContainerAst): Scene {
   const offsets = computeLateralOffsets(drawable);
   const solid = [...elements.keys()].map((id): [string, Rect] => [id, { ...positions.get(id)!, ...sizes.get(id)! }]);
   for (const edge of drawable) {
-    shapes.push(...drawLayeredEdge({
+    shapes.push(...linked(drawLayeredEdge({
       ...edge, positions, sizes, centers: placed.centers!, style: edgeStyle, lateralOffset: offsets.get(edge) ?? 0,
       curve: 'bezier', placedLabels, ellipses: usecases,
       obstacles: solid.filter(([id]) => !within(id, edge.fromId) && !within(id, edge.toId)).map(([, r]) => r), lr: ast.direction === 'LR',
-    }));
+    }), edge.rel.link));
   }
   for (const r of loops) {
     const pos = positions.get(r.source);
     const size = sizes.get(r.source);
-    if (pos && size) shapes.push(...drawLayeredSelfLoop(r, pos, size, edgeStyle));
+    if (pos && size) shapes.push(...linked(drawLayeredSelfLoop(r, pos, size, edgeStyle), r.link));
   }
   for (const [id, element] of elements) shapes.push(...element.draw(positions.get(id)!));
 

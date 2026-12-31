@@ -81,6 +81,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   arrows, dashes, round corners, colour codes, the tags `{c}` `{d}` `{io}` `{mo}`
   `{o}` `{s}` `{tr}`, bullets, and the options `-E`, `-S`, `-r`, `-T`, `scale=`.
   Drawn as vectors, where PlantUML returns a PNG.
+- **Links** can be clicked: `[[url{tooltip} label]]` in texts, and behind elements,
+  class members, relations, participants, states, actions and Gantt tasks, also as
+  `url of X is [[…]]`. With `skinparam hyperlinkColor`, `hyperlinkUnderline`,
+  `svgLinkTarget` and `topurl`. Shapes of a scene may have a `link`; only harmless
+  kinds of address are written to the SVG.
 - **C4 diagrams**: C4-PlantUML 2.14.0 (MIT) comes along, for `!include <C4/C4_Container>`
   and the like. With it come `wrapWidth`, `defaultTextAlignment center`,
   `DiagonalCorner`, `StereotypeFontColor`, `skinparam arrow` and `legend`, arrows with
@@ -161,6 +166,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- States, classes, use cases and containers followed by a link were not drawn, and
+  a link in a sequence message was cut at its colon.
+- `\n` in the name of a use case or actor breaks the line.
 - `legend` was dropped from sequence, class, component, deployment, object, use
   case, state and activity diagrams; activity and component diagrams also lost
   `header`, `caption` and `mainframe`.

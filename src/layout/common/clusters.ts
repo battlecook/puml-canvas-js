@@ -1,3 +1,4 @@
+import { linked } from './links.js';
 import type { ClassRelationship } from '../../ast/class.js';
 import type { Shape } from '../../scene/types.js';
 import { buildLayoutEdges, type DrawableEdge } from '../class/sugiyama.js';
@@ -45,6 +46,10 @@ export interface ClusterFrame {
   header: number;
   draw(pos: Position, size: BoxSize): Shape[];
 }
+
+/** The frame as a link. */
+export const linkedFrame = (frame: ClusterFrame, link: string | undefined): ClusterFrame =>
+  (link ? { ...frame, draw: (pos, size) => linked(frame.draw(pos, size), link) } : frame);
 
 export interface ClusterInput {
   items: Array<{ id: string; parentId?: string | undefined }>;

@@ -1,4 +1,5 @@
 import type { Participant } from '../../ast/sequence.js';
+import { linked } from '../common/links.js';
 import { resolveSkin, type Skin } from '../../parser/common/skin.js';
 import type { Shape, Style } from '../../scene/types.js';
 import { recolorText, richText, type RichText } from '../common/text.js';
@@ -41,6 +42,11 @@ function stackText(parts: RichText[]): RichText {
 }
 
 export function buildHead(p: Participant, skin: Skin, opts: HeadOptions): Head {
+  const head = build(p, skin, opts);
+  return p.link ? { ...head, draw: (...at) => linked(head.draw(...at), p.link) } : head;
+}
+
+function build(p: Participant, skin: Skin, opts: HeadOptions): Head {
   const names = p.stereotype?.label ? p.stereotype.label.replace(/[«»]/g, '').split('\n') : [];
   const look = { ...resolveSkin(skin, 'participant', names), ...resolveSkin(skin, p.shape, names) };
   const size = look.fontSize ?? FONT;

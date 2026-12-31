@@ -22,6 +22,8 @@ export type LabelBlock =
   | { kind: 'sep-titled'; text: string };
 
 export interface UCNode {
+  /** Inside of the `[[url{tooltip}]]` behind it. */
+  link?: string;
   id: string;
   name: string;
   kind: UCNodeKind;
@@ -92,6 +94,8 @@ export interface UCNode {
 }
 
 export interface UCRelationship {
+  /** Inside of the `[[url{tooltip}]]` behind it. */
+  link?: string;
   source: string;
   target: string;
   /**
@@ -134,6 +138,8 @@ export interface UCRelationship {
 }
 
 export interface UCContainer {
+  /** Inside of the `[[url{tooltip}]]` behind it. */
+  link?: string;
   id: string;
   label: string;
   childIds: string[];

@@ -8,6 +8,7 @@ import {
   removeCycles,
   type DrawableEdge,
 } from '../class/sugiyama.js';
+import { withoutLinks } from './links.js';
 import { measureText } from '../sequence/measure.js';
 import { alignLayers } from './coordinates.js';
 import { withRows, type Ports } from './rows.js';
@@ -142,7 +143,7 @@ function layoutLayered(
     if (!e.rel.label || e.waypoints.length === 0) continue;
     const middle = Math.floor((e.waypoints.length - 1) / 2);
     e.labelPoint = e.waypoints[middle - middle % 2]!;
-    const lines = e.rel.label.split(/\\n|\n/);
+    const lines = withoutLinks(e.rel.label).split(/\\n|\n/);
     labels.set(e.labelPoint, {
       w: Math.max(...lines.map((t) => measureText(t.replace(MARKUP, ''), 13).width)) + 12, h: lines.length * 16,
     });

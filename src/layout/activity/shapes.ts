@@ -1,5 +1,6 @@
 import type { ActionNode } from '../../ast/activity.js';
 import type { Shape, Style } from '../../scene/types.js';
+import { linked } from '../common/links.js';
 import { richText } from '../common/text.js';
 
 const PAD_X = 11;
@@ -7,9 +8,14 @@ const PAD_Y = 9;
 const NOTCH = 10;
 
 /** Outline variants selected by `<<stereotype>>`. */
-export function actionShape(node: ActionNode, minW: number, fill: string, line: string): {
-  w: number; h: number; draw(cx: number, y: number): Shape[];
-} {
+export function actionShape(node: ActionNode, minW: number, fill: string, line: string): ActionShape {
+  const shape = build(node, minW, fill, line);
+  return node.link ? { ...shape, draw: (cx, y) => linked(shape.draw(cx, y), node.link) } : shape;
+}
+
+interface ActionShape { w: number; h: number; draw(cx: number, y: number): Shape[] }
+
+function build(node: ActionNode, minW: number, fill: string, line: string): ActionShape {
   const text = richText(node.text || ' ', 12);
   const h = text.h + PAD_Y * 2;
   const style: Style = { fill: node.color ?? fill, stroke: line, strokeWidth: 0.75 };

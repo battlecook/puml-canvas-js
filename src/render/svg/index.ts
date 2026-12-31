@@ -6,6 +6,7 @@ import type {
   FontStyle,
   GroupShape,
   ImageShape,
+  Link,
   LineShape,
   PathShape,
   PolygonShape,
@@ -59,12 +60,37 @@ export class SvgRenderer implements Renderer<SVGSVGElement> {
       );
     }
 
-    for (const shape of scene.children) {
-      root.appendChild(this.renderShape(shape));
-    }
+    this.renderAll(scene.children, root);
     if (this.gradients.size > 0) root.insertBefore(this.renderGradients(), root.firstChild);
 
     return root;
+  }
+
+  /** Neighbours with the same link share one element. */
+  private renderAll(shapes: Shape[], parent: SVGElement): void {
+    let link: Link | undefined;
+    let into = parent;
+    for (const shape of shapes) {
+      if (!sameLink(link, shape.link)) {
+        link = shape.link;
+        into = link ? this.renderLink(link) : parent;
+        if (link) parent.appendChild(into);
+      }
+      into.appendChild(this.renderShape(shape));
+    }
+  }
+
+  private renderLink(link: Link): SVGElement {
+    const href = safeUrl(link.url);
+    const target = link.target ?? '_top';
+    const el = href
+      ? svgEl(this.doc, 'a', { href, target, rel: target === '_blank' ? 'noopener' : undefined })
+      : svgEl(this.doc, 'g', {});
+    if (href) el.setAttributeNS(XLINK_NS, 'xlink:href', href);
+    const title = svgEl(this.doc, 'title', {});
+    title.textContent = link.tip ?? link.url;
+    el.appendChild(title);
+    return el;
   }
 
   private renderShape(shape: Shape): SVGElement {
@@ -185,7 +211,7 @@ export class SvgRenderer implements Renderer<SVGSVGElement> {
 
   private renderGroup(s: GroupShape): SVGElement {
     const el = svgEl(this.doc, 'g', { transform: s.transform });
-    for (const child of s.children) el.appendChild(this.renderShape(child));
+    this.renderAll(s.children, el);
     return el;
   }
 
@@ -201,6 +227,20 @@ export class SvgRenderer implements Renderer<SVGSVGElement> {
     el.setAttributeNS(XLINK_NS, 'xlink:href', s.href);
     return el;
   }
+}
+
+const sameLink = (a: Link | undefined, b: Link | undefined): boolean =>
+  a === b || (a !== undefined && b !== undefined && a.url === b.url && a.tip === b.tip && a.target === b.target);
+
+/**
+ * The address if a click on it is harmless. A diagram may come from anyone, so
+ * `javascript:` and the like must not get into the page. Browsers skip control
+ * characters and blanks in front of and inside a scheme.
+ */
+function safeUrl(url: string): string {
+  // eslint-disable-next-line no-control-regex
+  const scheme = /^([^/?#:]*):/.exec(url.replace(/[\u0000-\u0020\u007f-\u00a0]/g, ''))?.[1];
+  return scheme === undefined || /^(?:https?|ftps?|mailto|tel|news|file)$/i.test(scheme) ? url.trim() : '';
 }
 
 function fontAttrs(font: FontStyle | undefined): Record<string, string | number | undefined> {

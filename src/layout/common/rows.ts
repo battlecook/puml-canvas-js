@@ -1,4 +1,5 @@
 import type { ClassRelationship } from '../../ast/class.js';
+import { withoutLinks } from './links.js';
 import { measureText } from '../sequence/measure.js';
 import type { DrawableEdge } from '../class/sugiyama.js';
 import { straightEdge, type Attachments, type LevelResult } from './clusters.js';
@@ -105,7 +106,7 @@ export function withRows(
       const p = members.indexOf(rel.source);
       const q = members.indexOf(rel.target);
       if (Math.min(p, q) !== i || Math.abs(p - q) !== 1) continue;
-      const lines = rel.label.split(/\\n|\n/);
+      const lines = withoutLinks(rel.label).split(/\\n|\n/);
       const ends = [rel.sourceMult, rel.targetMult, rel.sourceQualifier, rel.targetQualifier]
         .reduce((w, t) => w + (t ? measureText(t, 13).width + 12 : 0), 0);
       gap = Math.max(gap, lr

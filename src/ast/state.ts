@@ -25,6 +25,8 @@ export type StateKind =
 export type StateLineStyle = 'solid' | 'dashed' | 'dotted' | 'bold';
 
 export interface StateNode {
+  /** Inside of the `[[url{tooltip}]]` behind it. */
+  link?: string;
   id: string;
   name: string;
   stateKind: StateKind;
@@ -89,6 +91,8 @@ export interface StateNode {
 }
 
 export interface StateTransition {
+  /** Inside of the `[[url{tooltip}]]` behind it. */
+  link?: string;
   source: string;
   target: string;
   arrowToken: string;

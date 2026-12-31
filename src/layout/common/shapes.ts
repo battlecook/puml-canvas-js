@@ -1,4 +1,5 @@
 import type { Shape } from '../../scene/types.js';
+import { withoutLinks } from './links.js';
 import { measureText } from '../sequence/measure.js';
 
 export interface Rect {
@@ -86,7 +87,7 @@ export function shapeBounds(s: Shape): Rect | null {
     case 'path':
       return pointsRect(pathPoints(s.d));
     case 'text': {
-      const m = measureText(s.text, s.font?.size ?? 12);
+      const m = measureText(withoutLinks(s.text), s.font?.size ?? 12);
       const x = s.anchor === 'middle' ? s.x - m.width / 2 : s.anchor === 'end' ? s.x - m.width : s.x;
       const y = s.baseline === 'middle' ? s.y - m.height / 2 : s.baseline === 'hanging' ? s.y : s.y - m.height * 0.8;
       return { x, y, w: m.width, h: m.height };

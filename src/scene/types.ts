@@ -15,6 +15,20 @@ export interface FontStyle {
   color?: string;
 }
 
+/** Where a click on a shape leads. */
+export interface Link {
+  /** May be empty when there is only a tooltip. */
+  url: string;
+  tip?: string;
+  /** Name of the window; `_top` when absent. */
+  target?: string;
+}
+
+/** What every shape may carry. */
+export interface ShapeExtras {
+  link?: Link;
+}
+
 export type TextAnchor = 'start' | 'middle' | 'end';
 export type Baseline = 'alphabetic' | 'middle' | 'hanging';
 
@@ -98,7 +112,7 @@ export interface ImageShape {
   href: string;
 }
 
-export type Shape =
+export type Shape = ShapeExtras & (
   | RectShape
   | CircleShape
   | EllipseShape
@@ -108,7 +122,8 @@ export type Shape =
   | PathShape
   | TextShape
   | GroupShape
-  | ImageShape;
+  | ImageShape
+);
 
 export interface Scene {
   width: number;

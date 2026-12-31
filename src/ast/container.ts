@@ -48,6 +48,8 @@ export interface MapEntry {
 }
 
 export interface ContainerNode {
+  /** Inside of the `[[url{tooltip}]]` behind it. */
+  link?: string;
   id: string;
   name: string;
   nodeKind: ContainerNodeKind;
@@ -129,6 +131,8 @@ export interface ContainerNode {
 }
 
 export interface ContainerRelationship {
+  /** Inside of the `[[url{tooltip}]]` behind it. */
+  link?: string;
   source: string;
   target: string;
   arrowToken: string;

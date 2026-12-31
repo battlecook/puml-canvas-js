@@ -28,6 +28,7 @@ import { extractMath, parseMath } from './math/index.js';
 import { isDitaa, parseDitaa } from './ditaa/index.js';
 import { OPEN_ICONIC } from '../icons/open-iconic.js';
 import { extractEmbedded } from './common/embedded.js';
+import { extractLinks } from './common/links.js';
 import { extractPage } from './common/page.js';
 import { readSkin, resolveSkin } from './common/skin.js';
 import { extractSprites } from './common/sprites.js';
@@ -55,7 +56,8 @@ export function parsePreprocessed(source: string): DiagramAst {
     if (isTheme(name)) theme = name.toLowerCase() === '_none_' ? undefined : name.toLowerCase();
     return '';
   });
-  const ast = parseDiagram(plain, sprites, theme ? themeSkinparams(theme) : '');
+  const links = extractLinks(plain);
+  const ast = links.restore(parseDiagram(links.source, sprites, theme ? themeSkinparams(theme) : '', links.plain));
   dressLegend(ast, plain);
   if (theme) ast.theme = theme;
   const scale = readScale(plain);
@@ -92,7 +94,7 @@ function readScale(source: string): DiagramExtras['scale'] {
   return scale;
 }
 
-function parseDiagram(source: string, sprites: Record<string, Sprite>, themed: string): DiagramAst {
+function parseDiagram(source: string, sprites: Record<string, Sprite>, themed: string, linkless: string): DiagramAst {
   // The pictures `listsprite` would list are not bundled; say so instead of
   // drawing an empty diagram.
   if (/^\s*listsprites?\s*$/im.test(source)) {
@@ -119,7 +121,7 @@ function parseDiagram(source: string, sprites: Record<string, Sprite>, themed: s
     return parseState(legacyToState(plain), styling);
   }
   // The text of a title or legend says nothing about the kind.
-  const detection = detectKind(tokenize(extractPage(source).source));
+  const detection = detectKind(tokenize(extractPage(preprocessArchimateSource(linkless, sprites)).source));
 
   if (detection.kind === 'unknown') {
     return { kind: 'unknown', reason: 'No @start... wrapper found' };

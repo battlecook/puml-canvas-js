@@ -4,6 +4,7 @@ import { ARCHIMATE_LAYER_COLORS } from '../../parser/container/shared.js';
 import { cssColor } from '../../parser/common/source.js';
 import type { ClusterFrame } from '../common/clusters.js';
 import { jsonGrid } from './json-table.js';
+import { linked } from '../common/links.js';
 import { richText, type RichText } from '../common/text.js';
 import type { BoxSize, Position } from '../common/types.js';
 
@@ -321,6 +322,11 @@ export interface ElementOptions {
 }
 
 export function buildElement(node: ContainerNode, opts: ElementOptions = {}): Element {
+  const element = build(node, opts);
+  return node.link ? { ...element, draw: (pos) => linked(element.draw(pos), node.link) } : element;
+}
+
+function build(node: ContainerNode, opts: ElementOptions): Element {
   if (node.nodeKind === 'object' || node.nodeKind === 'map' || node.nodeKind === 'json') return buildTable(node, opts);
   const stereo = stereoText(node, !opts.hideStereotypes);
 

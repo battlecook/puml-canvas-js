@@ -38,7 +38,7 @@ function toContainerAst(ast: UseCaseAst): ContainerAst {
       ? scoped('actorbordercolor') ?? skin.actorBorderColor
       : n.kind === 'usecase' ? scoped('bordercolor') ?? skin.borderColor : undefined);
     return {
-      ...n, nodeKind: n.kind, attributes: [], children: [],
+      ...n, name: n.name.replace(/\\n/g, '\n'), nodeKind: n.kind, attributes: [], children: [],
       ...(fill ? { fill } : {}),
       ...(line ? { lineColor: line } : {}),
       ...(isActor && (actorStyle === 'awesome' || actorStyle === 'hollow') ? { actorStyle } : {}),
@@ -52,6 +52,7 @@ function toContainerAst(ast: UseCaseAst): ContainerAst {
   const boxes = new Map(ast.containers.map((c): [string, ContainerNode] => [c.id, {
     id: c.id, name: c.label, nodeKind: containerKind(c.shape, ast.skin?.['packagestyle']), attributes: [],
     children: c.childIds.flatMap((id) => nodes.get(id) ?? []),
+    ...(c.link ? { link: c.link } : {}),
   }]));
   const inside = new Set(ast.containers.flatMap((c) => c.childIds));
   const roots = [...nodes.values()].filter((n) => !inside.has(n.id));

@@ -48,6 +48,8 @@ export interface ParticipantBox {
 }
 
 export interface Participant {
+  /** Inside of the `[[url{tooltip}]]` behind it. */
+  link?: string;
   id: string;
   label: string;
   shape: ParticipantShape;

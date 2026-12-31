@@ -1,6 +1,7 @@
 import type { Shape, Style } from '../../scene/types.js';
 import { around } from './route.js';
 import type { Rect } from './shapes.js';
+import { withoutLinks } from './links.js';
 import { richText } from './text.js';
 import { measureText } from '../sequence/measure.js';
 import { drawMarker, markerLength, shortenPolyline, type Vec } from '../class/markers.js';
@@ -178,7 +179,7 @@ export function drawLayeredEdge(
       const [a, b] = [original[0]!, original[original.length - 1]!];
       const flat = Math.abs(b.y - a.y) < Math.abs(b.x - a.x) * 0.2;
       if (!flat && params.placedLabels && !params.labelPoint) {
-        const [w, h] = [measureText(rel.label, style.labelFontSize).width + 8, lines.length * style.labelFontSize * 1.2];
+        const [w, h] = [measureText(withoutLinks(rel.label), style.labelFontSize).width + 8, lines.length * style.labelFontSize * 1.2];
         const spots = [0.5, 0.62, 0.38, 0.74, 0.26].map((t) => pointAt(pointsArr, t));
         const rectAt = (p: Position): Rect => ({ x: p.x + 5, y: p.y - h / 2, w, h });
         const clash = (p: Position): number => params.placedLabels!.filter((o) => rectsOverlap(o, rectAt(p))).length;

@@ -77,6 +77,17 @@ compressed `[16x16/16z]` data or inline `<svg>`).
 by their address on GitHub. All of its files are there: context, container,
 component, deployment, dynamic and sequence.
 
+## Links
+
+`[[url]]`, `[[url label]]` and `[[url{tooltip} label]]` can be clicked, inside texts
+as well as behind elements, class members (`[[[url]]]`), relations, participants,
+states, actions and Gantt tasks. `skinparam hyperlinkColor`, `hyperlinkUnderline`,
+`svgLinkTarget` and `topurl` are followed. Links open in the same window unless
+`svgLinkTarget` says otherwise.
+
+Addresses such as `javascript:` or `data:` are drawn but never become a link, so
+diagrams of others are safe to show.
+
 ## Dark theme
 
 Pass `theme: 'dark'` to render a dark-mode variant. `'light'` (the default)

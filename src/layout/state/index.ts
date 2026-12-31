@@ -2,12 +2,13 @@ import type { ClassRelationship, EndMarker } from '../../ast/class.js';
 import type { StateAst, StateNode, StateTransition } from '../../ast/state.js';
 import type { Scene, Shape } from '../../scene/types.js';
 import {
-  layoutClusters, packageKey, type ClusterFrame, type ClusterInput, type LevelResult,
+  layoutClusters, packageKey, linkedFrame, type ClusterFrame, type ClusterInput, type LevelResult,
 } from '../common/clusters.js';
 import { SELF_LOOP_OUT, computeLateralOffsets, drawLayeredEdge, drawLayeredSelfLoop } from '../common/edges.js';
 import { PAGE_PAD, layoutLevel } from '../common/levels.js';
 import { noteMargins, placeNotes } from '../common/notes.js';
 import { decoratePage } from '../common/page.js';
+import { linked } from '../common/links.js';
 import { snapToBorder } from '../common/ports.js';
 import { fitCanvas, type Rect } from '../common/shapes.js';
 import { expandTextShapes, richText } from '../common/text.js';
@@ -38,6 +39,7 @@ export function layoutState(ast: StateAst): Scene {
   const items: ClusterInput['items'] = [];
   const clusters: ClusterInput['clusters'] = [];
   const boxes = new Map<string, StateBox>();
+  const links = new Map<string, string | undefined>();
   const composites: StateNode[] = [];
   const order: string[] = [];
   const regionAxis = new Map<string, 'vertical' | 'horizontal'>();
@@ -48,10 +50,11 @@ export function layoutState(ast: StateAst): Scene {
       if (node.children.length === 0) {
         items.push({ id: node.id, parentId });
         boxes.set(node.id, buildStateBox(node, boxOptions));
+        links.set(node.id, node.link);
         continue;
       }
       composites.push(node);
-      clusters.push({ id: node.id, parentId, frame: compositeFrame(node) });
+      clusters.push({ id: node.id, parentId, frame: linkedFrame(compositeFrame(node), node.link) });
       const regions = node.regions ?? [];
       regions.forEach((_, i) => {
         order.push(packageKey(regionId(node.id, i)));
@@ -117,14 +120,14 @@ export function layoutState(ast: StateAst): Scene {
   const ids = (outline: StateBox['outline']): Set<string> =>
     new Set([...boxes].filter(([, b]) => b.outline === outline).map(([id]) => id));
   const [ellipses, diamonds] = [ids('ellipse'), ids('diamond')];
-  for (const [id, box] of boxes) shapes.push(...box.draw(positions.get(id)!));
+  for (const [id, box] of boxes) shapes.push(...linked(box.draw(positions.get(id)!), links.get(id)));
   const placedLabels: Rect[] = [];
   const offsets = computeLateralOffsets(level.drawable);
   for (const edge of level.drawable) {
-    shapes.push(...drawLayeredEdge({
+    shapes.push(...linked(drawLayeredEdge({
       ...edge, positions, sizes, centers, style, lateralOffset: offsets.get(edge) ?? 0, curve: 'bezier',
       placedLabels, ellipses, diamonds,
-    }));
+    }), edge.rel.link));
   }
   for (const r of loops) shapes.push(...drawLayeredSelfLoop(r, positions.get(r.source)!, sizes.get(r.source)!, style));
   const anchors = new Map([...positions].filter(([key]) => !regionAxis.has(key)).map(([key]) => [key, rectOf(key)]));

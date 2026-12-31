@@ -1,5 +1,6 @@
-import type { Shape } from '../../scene/types.js';
+import type { Link, Shape } from '../../scene/types.js';
 import { cssColor } from '../../parser/common/source.js';
+import { linkLook, readLink } from '../common/links.js';
 import { artOptions, iconArt, spriteArt, type Art } from '../common/art.js';
 import { measureText } from './measure.js';
 
@@ -35,6 +36,8 @@ export interface LabelSpan {
   imgUrl?: string;
   /** Icon or sprite; its size may depend on the size of the line. */
   art?: (fontSize: number) => Art | null;
+  /** Set on the label of a `[[url label]]`. */
+  link?: Link;
 }
 
 /**
@@ -158,6 +161,10 @@ function normaliseFamily(raw: string): string {
  */
 const CREOLE = ['**', '//', '""', '--', '__', '~~'];
 
+const plainSpan = (text: string): LabelSpan => ({
+  text, bold: false, italic: false, underline: false, strike: false, waved: false, mono: false, color: undefined,
+});
+
 export function parseLabelMarkup(s: string): LabelSpan[] {
   // A stereotype that names a sprite is drawn as that sprite.
   s = s.replace(/«\s*\$([\w./-]+)\s*»/g, '<$$$1>');
@@ -208,8 +215,8 @@ export function parseLabelMarkup(s: string): LabelSpan[] {
     // leading tilde escapes the entire matched creole pair — both the opener
     // AND the next matching closer — so the run renders as raw text. Mirrors
     // PlantUML's behaviour where `~__x__` outputs `__x__` literally.
-    if (s[i] === '~' && s[i + 1] === '<') {
-      buf += '<';
+    if (s[i] === '~' && (s[i + 1] === '<' || s[i + 1] === '[')) {
+      buf += s[i + 1];
       i += 2;
       continue;
     }
@@ -231,6 +238,24 @@ export function parseLabelMarkup(s: string): LabelSpan[] {
         i = j;
         continue;
       }
+    }
+    const linkText = s[i] === '[' ? /^\[\[([^[\]]+)\]\]/.exec(s.slice(i)) : null;
+    if (linkText) {
+      flush();
+      const { link, label } = readLink(linkText[1]!);
+      const look = linkLook();
+      // An address may well contain `//` or `__`.
+      const parts = /^\S+:\/\//.test(label) || label === link.url ? [plainSpan(label)] : parseLabelMarkup(label);
+      for (const sp of parts) {
+        out.push({
+          ...(family !== undefined ? { family } : {}), ...(bgColor !== undefined ? { bgColor } : {}), ...(size !== undefined ? { size } : {}),
+          ...sp, link, bold: sp.bold || bold, italic: sp.italic || italic, mono: sp.mono || mono,
+          strike: sp.strike || strike, waved: sp.waved || waved, underline: sp.underline || underline || (look.underline && !sp.art),
+          color: sp.color ?? color ?? look.color,
+        });
+      }
+      i += linkText[0].length;
+      continue;
     }
     // A creole marker needs its counterpart; on its own it is plain text.
     const marker = s.slice(i, i + 2);
@@ -437,6 +462,7 @@ export function drawLabelSpans(
     !spans[0]!.bgColor &&
     !spans[0]!.imgUrl &&
     !spans[0]!.art &&
+    !spans[0]!.link &&
     spans[0]!.size === undefined
   ) {
     return [{
@@ -454,8 +480,12 @@ export function drawLabelSpans(
   let cursor = x;
   if (anchor === 'middle') cursor = x - totalW / 2;
   else if (anchor === 'end') cursor = x - totalW;
-  const out: Shape[] = [];
+  const all: Shape[] = [];
+  const add = (shapes: Shape[], { link }: LabelSpan): void => {
+    all.push(...(link ? shapes.map((s) => ({ ...s, link })) : shapes));
+  };
   for (let i = 0; i < spans.length; i++) {
+    const out: Shape[] = [];
     const sp = spans[i]!;
     const w = widths[i]!;
     const sz = sizeOf(sp);
@@ -465,6 +495,7 @@ export function drawLabelSpans(
       const middle = baseline === 'middle' ? y : y - sz * 0.35;
       if (art) out.push(...art.draw(cursor, middle - art.h / 2, sp.color ?? '#000'));
       cursor += w;
+      add(out, sp);
       continue;
     }
     if (sp.imgUrl) {
@@ -483,6 +514,7 @@ export function drawLabelSpans(
         href: sp.imgUrl,
       });
       cursor += w;
+      add(out, sp);
       continue;
     }
     if (sp.text.length > 0) {
@@ -559,6 +591,7 @@ export function drawLabelSpans(
       }
     }
     cursor += w;
+    add(out, sp);
   }
-  return out;
+  return all;
 }

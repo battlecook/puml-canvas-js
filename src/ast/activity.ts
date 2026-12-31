@@ -1,6 +1,8 @@
 import type { PageElements } from '../parser/common/page.js';
 
 export interface ActionNode {
+  /** Inside of the `[[url{tooltip}]]` behind it. */
+  link?: string;
   type: 'action';
   text: string;
   /**

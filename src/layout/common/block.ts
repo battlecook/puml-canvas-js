@@ -5,7 +5,7 @@
 import type { Shape } from '../../scene/types.js';
 import { drawLabelSpans, measureSpansWidth, parseLabelMarkup, type LabelSpan } from '../sequence/markup.js';
 import { cssColor } from '../../parser/common/source.js';
-import { plainLinks } from './text.js';
+import { splitLinks } from './text.js';
 
 export interface BlockLook {
   size: number;
@@ -114,7 +114,7 @@ export function creoleBlock(text: string, look: BlockLook): CreoleBlock {
     (look.maxWidth ? wrap(spans, fs, look.maxWidth) : [spans]).map((l) => textRow(l, fs));
 
   const rows: Row[] = [];
-  const source = plainLinks(text).replace(/\\t/g, '    ').split('\n');
+  const source = splitLinks(text).replace(/\\t/g, '    ').split('\n');
   let numbers: number[] = [];
   let code = false;
   for (let i = 0; i < source.length; i++) {

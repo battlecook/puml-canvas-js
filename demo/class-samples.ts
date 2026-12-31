@@ -1167,4 +1167,16 @@ class Item
 User "owner which is very long"/1 -- "0..n"/items Item
 @enduml`,
   },
+  {
+    title: '87. Links',
+    source: `@startuml
+class Car [[https://example.org/car]]
+class Bus [[https://example.org/bus{Tooltip of Bus}]] {
+  +wheels
+  see [[https://example.org/docs the docs]]
+  +run() [[[https://example.org/run]]]
+}
+Car --> Bus [[https://example.org/relation]] : uses
+@enduml`,
+  },
 ];

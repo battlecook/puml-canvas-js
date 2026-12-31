@@ -1,5 +1,6 @@
 import type { ClassDecl, ClassKind, ClassMember, Visibility } from '../../ast/class.js';
 import type { Shape, Style } from '../../scene/types.js';
+import { linked } from '../common/links.js';
 import { richText, type RichText } from '../common/text.js';
 import type { BoxSize, Position } from '../common/types.js';
 import { buildElement } from '../container/elements.js';
@@ -72,6 +73,11 @@ export interface ClassBox {
 }
 
 export function buildClassBox(c: ClassDecl, opts: ClassBoxOptions): ClassBox {
+  const box = buildBox(c, opts);
+  return c.link ? { ...box, draw: (pos) => linked(box.draw(pos), c.link) } : box;
+}
+
+function buildBox(c: ClassDecl, opts: ClassBoxOptions): ClassBox {
   switch (c.classKind) {
     case 'point': return symbol({ w: POINT_R * 2, h: POINT_R * 2 }, ({ x, y }) => [
       { type: 'circle', cx: x + POINT_R, cy: y + POINT_R, r: POINT_R, style: { fill: STROKE, stroke: STROKE, strokeWidth: 1 } },
@@ -244,7 +250,7 @@ function buildCompartments(c: ClassDecl, opts: ClassBoxOptions): ClassBox {
     let sy = y + headH;
     for (const s of sections) {
       shapes.push({ type: 'line', x1: x + 1, y1: sy, x2: x + w - 1, y2: sy, style: line });
-      for (const r of s.rows) shapes.push(...drawRow(r, s, x, sy, w, c));
+      for (const r of s.rows) shapes.push(...linked(drawRow(r, s, x, sy, w, c), r.member?.link));
       sy += s.h;
     }
     return shapes;

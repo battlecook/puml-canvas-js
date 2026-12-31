@@ -16,14 +16,17 @@ const HEADING = [0, 4, 2, 1, 0];
 /** Height of a line with an `<img:…>` in it. */
 const IMAGE_LINE = 44;
 
-/** `[[url label]]` as the label it shows. */
-export const plainLinks = (text: string): string =>
-  text.replace(/\[\[(\S+?)(?:\s+([^\]]+))?\]\]/g, (_, url: string, label?: string) => label ?? url);
+/** A link whose label has several lines, as one link per line. */
+export const splitLinks = (text: string): string => text.replace(
+  /\[\[([^[\]\n]+)(\n[^[\]]*)\]\]/g, (_, first: string, rest: string) => {
+    const address = /^\s*(?:"[^"]+"|[^\s{]*)\s*(?:\{[^}]*\})?/.exec(first)![0].trim();
+    return `[[${first}]]${rest.replace(/\n([^\n]+)/g, (__, line: string) => `\n[[${address} ${line}]]`)}`;
+  });
 
 /** Multi-line text with inline markup. Empty text measures 0 × 0. */
 export function richText(text: string, size: number, bold = false, maxWidth = 0): RichText {
   if (!text) return { w: 0, h: 0, draw: () => [], drawCentered: () => [] };
-  const lines = plainLinks(text)
+  const lines = splitLinks(text)
     .replace(/\\t/g, '    ')
     .split('\n')
     .flatMap((line, i, all): Array<{ spans: LabelSpan[]; h: number; w: number; table?: CreoleBlock }> => {
@@ -108,11 +111,11 @@ export function expandTextShapes(shapes: Shape[]): Shape[] {
     const rich = richText(s.text, size, s.font?.weight === 'bold');
     // `alphabetic` anchors the first baseline; `rich` wants the block centre.
     const cy = s.baseline === 'middle' ? s.y : s.y - size * 0.35 + (rich.h - size * 1.25) / 2;
-    const drawn = rich.draw(s.x, cy, s.anchor ?? 'start');
+    const drawn = rich.draw(s.x, cy, s.anchor ?? 'start').map((d) => (s.link && !d.link ? { ...d, link: s.link } : d));
     for (const d of drawn) {
       if (d.type !== 'text' || !s.font) continue;
       if (s.font.style === 'italic') d.font = { ...d.font, style: 'italic' };
-      if (s.font.color && (!d.font?.color || /^#000/.test(d.font.color))) d.font = { ...d.font, color: s.font.color };
+      if (s.font.color && (!d.font?.color || /^#0{3,6}$/.test(d.font.color))) d.font = { ...d.font, color: s.font.color };
     }
     return drawn;
   });

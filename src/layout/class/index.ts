@@ -4,10 +4,11 @@ import {
   SELF_LOOP_OUT, computeLateralOffsets, drawLayeredEdge, drawLayeredSelfLoop, drawMemberEdge,
 } from '../common/edges.js';
 import { decoratePage } from '../common/page.js';
+import { linked } from '../common/links.js';
 import { fitCanvas, type Rect } from '../common/shapes.js';
 import { buildNote, noteMargins, placeNotes } from '../common/notes.js';
 import { expandTextShapes } from '../common/text.js';
-import { layoutClusters } from '../common/clusters.js';
+import { layoutClusters, linkedFrame } from '../common/clusters.js';
 import { PAGE_PAD, layoutLevel } from '../common/levels.js';
 import type { EdgeStyle } from '../common/types.js';
 import { plainLink } from '../../parser/class/relationships.js';
@@ -56,7 +57,7 @@ export function layoutClass(ast: ClassAst): Scene {
       ...ast.classes.map((c) => ({ id: c.id, parentId: c.packageId })),
       ...[...joined.keys()].map((id) => ({ id })),
     ],
-    clusters: ast.packages.map((p) => ({ id: p.id, parentId: p.parentId, frame: packageFrame(p) })),
+    clusters: ast.packages.map((p) => ({ id: p.id, parentId: p.parentId, frame: linkedFrame(packageFrame(p), p.link) })),
     sizes: roomy,
     rels: [...ast.relationships.filter((r) => r.source !== r.target), ...noteLinks],
     pagePad: PAGE_PAD,
@@ -84,11 +85,11 @@ export function layoutClass(ast: ClassAst): Scene {
     rowRect(e.rel.source, e.rel.sourceMember) ?? rowRect(e.rel.target, e.rel.targetMember));
   byMember.filter((e) => visible(e.rel)).forEach((e, i) => {
     const { rel } = e;
-    shapes.push(...drawMemberEdge(rel, {
+    shapes.push(...linked(drawMemberEdge(rel, {
       from: rowRect(rel.source, rel.sourceMember) ?? rectOf(rel.source),
       to: rowRect(rel.target, rel.targetMember) ?? rectOf(rel.target),
       index: i, style,
-    }));
+    }), rel.link));
   });
   const drawable = level.drawable.filter((e) => !byMember.includes(e) && visible(e.rel));
   const placedLabels: Rect[] = [];
@@ -105,10 +106,10 @@ export function layoutClass(ast: ClassAst): Scene {
         label.x += 12;
       }
     }
-    shapes.push(...drawn);
+    shapes.push(...linked(drawn, edge.rel.link));
   }
   for (const r of loops) {
-    if (visible(r)) shapes.push(...drawLayeredSelfLoop(r, positions.get(r.source)!, sizes.get(r.source)!, style));
+    if (visible(r)) shapes.push(...linked(drawLayeredSelfLoop(r, positions.get(r.source)!, sizes.get(r.source)!, style), r.link));
   }
   for (const [id, box] of boxes) if (!hidden.has(id)) shapes.push(...box.draw(level.positions.get(id)!));
 

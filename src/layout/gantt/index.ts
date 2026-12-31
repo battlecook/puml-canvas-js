@@ -1,6 +1,7 @@
 /** Gantt charts: a table of dates, a calendar, and a row for every task. */
 import type { GanttAst, GanttLink, GanttTask } from '../../ast/gantt.js';
 import type { Scene, Shape, Style } from '../../scene/types.js';
+import { linked } from '../common/links.js';
 import { resolveStyle, type BlockStyle } from '../../parser/common/style-block.js';
 import { creoleBlock, type BlockLook } from '../common/block.js';
 import { decoratePage } from '../common/page.js';
@@ -395,8 +396,10 @@ export function layoutGantt(ast: GanttAst): Scene {
 
   // Bars, with gaps on days without work.
   const shapes: Shape[] = [];
+  const starts: Array<{ at: number; url: string | undefined }> = [];
   for (const bar of bars.values()) {
     const { task } = bar;
+    starts.push({ at: shapes.length, url: task.url });
     if (bar.r) {
       const [cx, cy, r] = [bar.x + bar.r, bar.y + bar.r, bar.r];
       const fill = task.deleted ? '#FFFFFF' : task.color ?? stoneStyle.fill ?? '#000';
@@ -432,6 +435,11 @@ export function layoutGantt(ast: GanttAst): Scene {
       } else for (const by of [y1, y2]) shapes.push(line(p.x1, by, p.x2, by, border, pen));
     }
   }
+
+  starts.forEach(({ at, url }, i) => {
+    const end = starts[i + 1]?.at ?? shapes.length;
+    shapes.splice(at, end - at, ...linked(shapes.slice(at, end), url));
+  });
 
   for (const at of ast.markers) {
     const day = plan.boundary(at);

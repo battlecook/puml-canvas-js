@@ -39,6 +39,8 @@ export interface DiagramExtras {
   sprites?: Readonly<Record<string, import('../scene/sprite.js').Sprite>>;
   /** Name given to `!theme`. */
   theme?: string;
+  /** From `skinparam hyperlinkColor`, `hyperlinkUnderline`, `svgLinkTarget` and `topurl`. */
+  linkStyle?: { color?: string; underline?: boolean; target?: string; base?: string };
   /** `scale 2`, `scale 200 width`, `scale max 300*200`, `skinparam dpi 192`. */
   scale?: { factor?: number; width?: number; height?: number; max?: boolean };
 }

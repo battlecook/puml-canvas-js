@@ -12,6 +12,8 @@ export type ClassKind =
 export type Visibility = 'public' | 'private' | 'protected' | 'package' | 'none';
 
 export interface ClassMember {
+  /** Inside of the `[[url{tooltip}]]` behind it. */
+  link?: string;
   memberKind: 'field' | 'method';
   visibility: Visibility;
   name: string;
@@ -37,10 +39,14 @@ export interface ClassMember {
 }
 
 export interface EnumConstant {
+  /** Inside of the `[[url{tooltip}]]` behind it. */
+  link?: string;
   name: string;
 }
 
 export interface ClassDecl {
+  /** Inside of the `[[url{tooltip}]]` behind it. */
+  link?: string;
   id: string;
   name: string;
   classKind: ClassKind;
@@ -135,6 +141,8 @@ export type LabelDirection = 'forward' | 'backward' | 'none';
 export type RelationDirection = 'left' | 'right' | 'up' | 'down';
 
 export interface ClassRelationship {
+  /** Inside of the `[[url{tooltip}]]` behind it. */
+  link?: string;
   source: string;
   target: string;
   sourceMult: string;
@@ -189,6 +197,8 @@ export interface ClassRelationship {
  * a nested rectangle frame around the contained classes.
  */
 export interface ClassPackage {
+  /** Inside of the `[[url{tooltip}]]` behind it. */
+  link?: string;
   id: string;
   name: string;
   parentId?: string;

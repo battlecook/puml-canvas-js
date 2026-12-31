@@ -20,10 +20,11 @@ import { layoutDitaa } from './ditaa/index.js';
 import { layoutMath } from './math/index.js';
 import { applyPalette } from '../theme/index.js';
 import { translateShapes } from './common/shapes.js';
+import { withLinkStyle } from './common/links.js';
 import { withSprites } from './common/art.js';
 
 export function layout(ast: DiagramAst): Scene {
-  let scene = withSprites(drawEmbedded(ast.sprites), () => layoutDiagram(ast));
+  let scene = withLinkStyle(ast.linkStyle, () => withSprites(drawEmbedded(ast.sprites), () => layoutDiagram(ast)));
   // Graphs in DOT have their own colours.
   if (ast.theme && ast.kind !== 'dot') scene = applyPalette(scene, ast.theme, ast.kind, 'title' in ast ? ast.title : '');
   const scale = scaleOf(scene, (ast as DiagramExtras).scale);
