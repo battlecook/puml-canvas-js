@@ -8,7 +8,7 @@ import type { BoxSize, Position } from '../common/types.js';
 
 const NAME_FONT = 14;
 const STEREO_FONT = 12;
-const ROW_FONT = 12;
+const ROW_FONT = 14;
 const PAD_X = 12;
 const PAD_Y = 10;
 const FILL = '#F1F1F1';
@@ -40,8 +40,18 @@ function styleOf(node: ContainerNode, fallback: string, width: number): Style {
   return style;
 }
 
+/** Slanted chord near the right end of a business use case. */
+function businessChord(x: number, y: number, w: number, h: number): { x1: number; y1: number; x2: number; y2: number } {
+  const at = (a: number): [number, number] => [x + w / 2 + Math.cos(a) * w / 2, y + h / 2 + Math.sin(a) * h / 2];
+  const [[x1, y1], [x2, y2]] = [at(1.0), at(-0.35)];
+  return { x1, y1, x2, y2 };
+}
+
 /** Recolour text the author did not colour explicitly. */
 function tint(shapes: Shape[], node: ContainerNode): Shape[] {
+  if (node.fontFamily) {
+    shapes = shapes.map((s) => (s.type === 'text' ? { ...s, font: { ...s.font, family: node.fontFamily! } } : s));
+  }
   if (!node.textColor) return shapes;
   return shapes.map((s) => {
     if (s.type === 'text' && s.font && (!s.font.color || /^#0{3,6}$/.test(s.font.color))) {
@@ -224,17 +234,43 @@ function cloudPath(x: number, y: number, w: number, h: number): string {
   return out;
 }
 
+/** `skinparam actorStyle awesome` (a bust) and `hollow` (an outlined figure). */
+function actorFigure(kind: 'awesome' | 'hollow', cx: number, y: number, style: Style): Shape[] {
+  if (kind === 'awesome') {
+    const p = (dx: number, dy: number): string => `${cx + dx} ${y + dy}`;
+    return [
+      { type: 'circle', cx, cy: y + 17, r: 16, style },
+      {
+        type: 'path', style,
+        d: `M ${p(0, 37)} C ${p(4, 37)} ${p(7, 37)} ${p(11, 33)} C ${p(19, 33)} ${p(27, 41)} ${p(27, 49)} L ${p(27, 53)} ` +
+          `C ${p(27, 57)} ${p(23, 61)} ${p(19, 61)} L ${p(-19, 61)} C ${p(-23, 61)} ${p(-27, 57)} ${p(-27, 53)} ` +
+          `L ${p(-27, 49)} C ${p(-27, 41)} ${p(-19, 33)} ${p(-11, 33)} C ${p(-7, 37)} ${p(-4, 37)} ${p(0, 37)}`,
+      },
+    ];
+  }
+  const half: Array<[number, number]> = [[12.5, 12], [12.5, 17], [3, 17], [3, 19.3], [12.5, 28.8], [8.3, 33]];
+  return [
+    { type: 'circle', cx, cy: y + 5.5, r: 4.5, style },
+    {
+      type: 'polygon', style,
+      points: [...half, [0, 24.7] as [number, number], ...[...half].reverse().map(([x, dy]): [number, number] => [-x, dy])]
+        .map(([x, dy]) => [cx + x, y + dy]),
+    },
+  ];
+}
+
 function symbol(node: ContainerNode, cx: number, y: number, style: Style): Shape[] {
   const line: Style = { ...style, fill: 'none' };
   const seg = (x1: number, y1: number, x2: number, y2: number): Shape => ({ type: 'line', x1, y1, x2, y2, style: line });
   switch (node.nodeKind) {
     case 'actor': {
+      if (node.actorStyle) return actorFigure(node.actorStyle, cx, y, style);
       const shapes: Shape[] = [
         { type: 'circle', cx, cy: y + 9, r: 8, style },
         seg(cx, y + 17, cx, y + 42), seg(cx - 13, y + 25, cx + 13, y + 25),
         seg(cx, y + 42, cx - 13, y + 56), seg(cx, y + 42, cx + 13, y + 56),
       ];
-      if (node.business) shapes.push(seg(cx + 2, y + 16, cx + 8, y + 5));
+      if (node.business) shapes.push(seg(cx - 2, y + 17, cx + 8, y + 7));
       return shapes;
     }
     case 'boundary': return [
@@ -251,7 +287,8 @@ function symbol(node: ContainerNode, cx: number, y: number, style: Style): Shape
     default: return [{ type: 'circle', cx, cy: y + 9, r: 8, style }];
   }
 }
-const symbolHeight = (n: ContainerNode): number => (n.nodeKind === 'actor' ? 58 : n.nodeKind === 'interface' ? 19 : 28);
+const symbolHeight = (n: ContainerNode): number => (n.nodeKind === 'actor'
+  ? n.actorStyle === 'awesome' ? 64 : n.actorStyle === 'hollow' ? 36 : 58 : n.nodeKind === 'interface' ? 19 : 28);
 
 // --- elements ----------------------------------------------------------------
 
@@ -290,7 +327,7 @@ export function buildElement(node: ContainerNode, opts: ElementOptions = {}): El
       size: { w, h: stereo.h + top + body.h },
       draw: ({ x, y }) => tint([
         ...italic(stereo.drawCentered(x + w / 2, y + stereo.h / 2)),
-        ...symbol(node, x + w / 2, y + stereo.h, styleOf(node, FILL, node.nodeKind === 'actor' ? 0.8 : 1)),
+        ...symbol(node, x + w / 2, y + stereo.h, styleOf(node, FILL, 0.5)),
         ...body.drawCentered(x + w / 2, y + stereo.h + top + body.h / 2),
       ], node),
     };
@@ -302,18 +339,18 @@ export function buildElement(node: ContainerNode, opts: ElementOptions = {}): El
   let h = body.h + stereo.h + pad.t + pad.b;
   if (kind === 'usecase') {
     // An ellipse around a rectangle needs √2 of its size.
-    w = Math.max(body.w, stereo.w) * 1.3 + 20;
-    h = (body.h + stereo.h) * 1.3 + 14;
+    w = Math.max(body.w, stereo.w) * 1.3 + 12;
+    h = (body.h + stereo.h) * 1.3 + 9;
   }
-  if (kind !== 'label') w = Math.max(w, 48);
+  if (kind !== 'label' && kind !== 'usecase') w = Math.max(w, 48);
   return {
     size: { w, h },
     draw: ({ x, y }) => {
       const cx = kind === 'usecase' ? x + w / 2 : x + pad.l + (w - pad.l - pad.r) / 2;
       const top = kind === 'usecase' ? y + (h - body.h - stereo.h) / 2 : y + pad.t;
-      const shapes = outline(kind, x, y, w, h, styleOf(node, FILL, 0.8), node.round ?? (kind === 'component' || kind === 'rectangle' ? 2.5 : 0));
+      const shapes = outline(kind, x, y, w, h, styleOf(node, FILL, 0.5), node.round ?? (kind === 'component' || kind === 'rectangle' ? 2.5 : 0));
       if (kind === 'usecase' && node.business) {
-        shapes.push({ type: 'line', x1: x + w * 0.78, y1: y + h * 0.9, x2: x + w * 0.93, y2: y + h * 0.26, style: styleOf(node, FILL, 0.8) });
+        shapes.push({ type: 'line', ...businessChord(x, y, w, h), style: styleOf(node, FILL, 0.5) });
       }
       return tint([
         ...shapes,
@@ -346,8 +383,13 @@ function buildBlocks(node: ContainerNode): BlockText {
     for (const r of rows) {
       const rowH = r.text ? r.text.h : RULE;
       const m = cy + rowH / 2;
-      const [x1, x2] = [x + pad.l / 2, x + width - pad.r / 2];
-      if (r.kind === 'text') shapes.push(...r.text!.draw(x + pad.l, m, 'start'));
+      // Rules inside an ellipse stop at its edge.
+      const v = node.nodeKind === 'usecase' ? (m - y - h / 2) / (h * 0.65 + 4) : 0;
+      const cut = (width / 2) * (1 - Math.sqrt(Math.max(0, 1 - v * v)));
+      const [x1, x2] = node.nodeKind === 'usecase' ? [x + cut, x + width - cut] : [x + pad.l / 2, x + width - pad.r / 2];
+      if (r.kind === 'text') {
+        shapes.push(...(node.nodeKind === 'usecase' ? r.text!.drawCentered(x + width / 2, m) : r.text!.draw(x + pad.l, m, 'start')));
+      }
       else {
         const style: Style = {
           stroke: color, strokeWidth: r.kind === 'sep-double' ? 2 : 1,
@@ -386,7 +428,7 @@ function buildTable(node: ContainerNode, opts: ElementOptions): Element {
   return {
     size: { w, h },
     draw: ({ x, y }) => {
-      const style = styleOf(node, FILL, 0.8);
+      const style = styleOf(node, FILL, 0.5);
       const line: Style = { ...style, fill: 'none' };
       const shapes: Shape[] = [
         { type: 'rect', x, y, w, h, rx: node.round ?? 2.5, ry: node.round ?? 2.5, style },
@@ -441,7 +483,7 @@ export function elementFrame(node: ContainerNode, opts: ElementOptions = {}): Cl
           ...italic(stereo.drawCentered(x + w / 2, y + tabH + 3 + stereo.h / 2)));
       } else if (kind === 'frame') {
         const tab = title.w + 14;
-        shapes.push(...outline(kind, x, y, w, h, style, node.round ?? 0),
+        shapes.push(...outline('rectangle', x, y, w, h, style, node.round ?? 0),
           { type: 'polyline', points: [[x, y + tabH], [x + tab - 8, y + tabH], [x + tab, y + tabH - 8], [x + tab, y]], style: line },
           ...title.draw(x + 6, y + tabH / 2, 'start'),
           ...italic(stereo.drawCentered(x + w / 2, y + tabH + 3 + stereo.h / 2)));

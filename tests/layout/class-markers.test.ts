@@ -2,9 +2,9 @@ import { describe, it, expect } from 'vitest';
 import { drawMarker, markerLength, shortenPolyline } from '../../src/layout/class/markers.js';
 
 describe('markers — markerLength', () => {
-  it('returns 0 for none and arrow (arrow overlays the line)', () => {
+  it('is 0 for none, and ends the line in the notch of an arrow', () => {
     expect(markerLength('none')).toBe(0);
-    expect(markerLength('arrow')).toBe(0);
+    expect(markerLength('arrow')).toBe(5);
   });
 
   it('returns positive length for triangle and diamond', () => {
@@ -19,9 +19,9 @@ describe('markers — drawMarker', () => {
     expect(drawMarker('none', { x: 0, y: 0 }, { x: 10, y: 0 })).toBeNull();
   });
 
-  it('produces a polyline for arrow', () => {
+  it('produces a filled notched head for arrow', () => {
     const m = drawMarker('arrow', { x: 100, y: 0 }, { x: 0, y: 0 });
-    expect(m?.type).toBe('polyline');
+    expect(m?.type).toBe('polygon');
   });
 
   it('produces a triangle polygon with 3 vertices', () => {
@@ -35,15 +35,15 @@ describe('markers — drawMarker', () => {
     expect(m?.type).toBe('polygon');
     if (m?.type === 'polygon') {
       expect(m.points).toHaveLength(4);
-      expect(m.style?.fill).not.toBe('#fff');
+      expect(m.style?.fill).not.toBe('none');
     }
   });
 
-  it('fills triangle and diamond-open with white', () => {
+  it('leaves triangle and diamond-open hollow', () => {
     const t = drawMarker('triangle', { x: 100, y: 0 }, { x: 0, y: 0 });
     const d = drawMarker('diamond-open', { x: 100, y: 0 }, { x: 0, y: 0 });
-    if (t?.type === 'polygon') expect(t.style?.fill).toBe('#fff');
-    if (d?.type === 'polygon') expect(d.style?.fill).toBe('#fff');
+    if (t?.type === 'polygon') expect(t.style?.fill).toBe('none');
+    if (d?.type === 'polygon') expect(d.style?.fill).toBe('none');
   });
 });
 

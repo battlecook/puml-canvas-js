@@ -1,3 +1,4 @@
+import type { PageElements } from '../parser/common/page.js';
 import type { EndMarker, RelationDirection } from './class.js';
 
 export type UCNodeKind = 'actor' | 'usecase' | 'note';
@@ -93,6 +94,11 @@ export interface UCNode {
 export interface UCRelationship {
   source: string;
   target: string;
+  /**
+   * The arrow was written head first (`(B) <-- A`): `source` is the second
+   * endpoint of the line. Layout ranks endpoints in written order.
+   */
+  headFirst?: boolean;
   arrowToken: string;
   style: 'solid' | 'dashed';
   sourceMarker: EndMarker;
@@ -131,6 +137,10 @@ export interface UCContainer {
   id: string;
   label: string;
   childIds: string[];
+  /** Enclosing container, for nested ones. */
+  parentId?: string;
+  /** Keyword it was opened with (`package`, `rectangle`, …). */
+  shape?: string;
 }
 
 /**
@@ -150,6 +160,8 @@ export interface UCJsonNode {
 export interface UseCaseAst {
   kind: 'usecase';
   title: string;
+  /** Header, footer, caption and legend; the title is `title`. */
+  page?: PageElements;
   nodes: UCNode[];
   containers: UCContainer[];
   relationships: UCRelationship[];

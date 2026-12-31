@@ -2,6 +2,7 @@ export interface Style {
   stroke?: string;
   strokeWidth?: number;
   strokeDasharray?: string;
+  /** CSS colour or a gradient, see `paint.ts`. */
   fill?: string;
   opacity?: number;
 }

@@ -1,3 +1,4 @@
+import type { Margin } from './types.js';
 import type { Shape } from '../../scene/types.js';
 import type { DiagramNote, NoteSide } from '../../parser/common/source.js';
 import { drawLabelSpans, measureSpansWidth, parseLabelMarkup, type LabelSpan } from '../sequence/markup.js';
@@ -128,6 +129,20 @@ function inkObstacles(shapes: Shape[]): Rect[] {
         out.push({ x: x1 + ((x2 - x1) * k) / n - 1, y: y1 + ((y2 - y1) * k) / n - 1, w: 2, h: 2 });
       }
     }
+  }
+  return out;
+}
+
+/** Room that notes written to the left or right of a box need next to it. */
+export function noteMargins(notes: DiagramNote[]): Map<string, Margin> {
+  const out = new Map<string, Margin>();
+  for (const n of notes) {
+    if (!n.target || (n.side !== 'left' && n.side !== 'right')) continue;
+    const box = buildNote(n.text, n.color);
+    const m = out.get(n.target) ?? { left: 0, right: 0, height: 0 };
+    m[n.side] += box.w + GAP;
+    m.height = Math.max(m.height, box.h);
+    out.set(n.target, m);
   }
   return out;
 }

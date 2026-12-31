@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { compile } from '../../src/index.js';
+import { compile, parse } from '../../src/index.js';
 
 describe('sequence layout', () => {
   it('produces a scene wider than the sum of participant widths', () => {
@@ -257,36 +257,9 @@ describe('sequence layout', () => {
     expect(redCircle).toBeTruthy();
   });
 
-  it('renders all four colon-shorthand actor declarations as stick figures', () => {
-    const src = [
-      '@startuml',
-      '',
-      ':First Actor:',
-      ':Another\\nactor: as Man2',
-      'actor Woman3',
-      'actor :Last actor: as Person1',
-      '',
-      '@enduml',
-    ].join('\n');
-    const scene = compile(src);
-    const texts = scene.children
-      .filter((s) => s.type === 'text')
-      .map((s) => (s as { text: string }).text);
-    // Each actor's label appears twice (top + bottom header).
-    expect(texts.filter((t) => t === 'First Actor').length).toBe(2);
-    expect(texts.filter((t) => t === 'Woman3').length).toBe(2);
-    expect(texts.filter((t) => t === 'Last actor').length).toBe(2);
-    // Multi-line label of Man2 — two lines, each appearing in top + bottom header.
-    expect(texts.filter((t) => t === 'Another').length).toBe(2);
-    expect(texts.filter((t) => t === 'actor').length).toBe(2);
-    // No literal `\n` rendered.
-    expect(texts.some((t) => t.includes('\\n'))).toBe(false);
-    // Each actor renders a 5px-radius head circle, on TOP and BOTTOM headers.
-    // 4 actors × 2 headers = 8 stick-figure heads.
-    const heads = scene.children.filter(
-      (s) => s.type === 'circle' && (s as { r: number }).r === 5,
-    );
-    expect(heads.length).toBe(8);
+  it('leaves a diagram of `:Actor:` lines alone to use case diagrams', () => {
+    const src = '@startuml\n:First Actor:\n:Another\\nactor: as Man2\nactor Woman3\n@enduml';
+    expect(parse(src).kind).toBe('usecase');
   });
 
   it('uses participant color as box fill', () => {

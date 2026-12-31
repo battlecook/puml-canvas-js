@@ -6,19 +6,21 @@ import type {
   StateTransition,
 } from '../../ast/state.js';
 import { parseRelationship } from '../class/relationships.js';
-import { parseNoteAt, stripNonContent, type DiagramNote } from '../common/source.js';
+import { jsonTextRows } from '../common/json-rows.js';
+import { extractPage } from '../common/page.js';
+import { readSkin, resolveSkin } from '../common/skin.js';
+import { cssColor, parseNoteAt, stripNonContent, type DiagramNote } from '../common/source.js';
 import { unescapeLabel } from '../container/shared.js';
 
 const WRAPPER = /^@(start|end)\w+/i;
 const LINE_COMMENT = /^\s*'/;
-const TITLE = /^title\s+(.+)\s*$/i;
 
 const NAME = String.raw`(?:"([^"]+)"|([^\s,"<>{}]+))`;
 const STATE_DECL = new RegExp(
   String.raw`^state\s+` + NAME +
     String.raw`(?:\s+as\s+(\S+))?` +
     String.raw`(?:\s+<<\s*([^>]+?)\s*>>)?` +
-    String.raw`(?:\s+(#\S+))?` +
+    String.raw`(?:\s+(#\S+(?:\s+##\S+)?))?` +
     String.raw`(?:\s*:\s*(.+?))?` +
     String.raw`\s*(\{)?\s*$`,
   'i',
@@ -55,14 +57,27 @@ const STEREOTYPE_TO_KIND: Record<string, StateKind> = {
   fork: 'fork',
   join: 'join',
   history: 'history',
-  deepHistory: 'history',
+  'history*': 'history',
+  deephistory: 'history',
   'deep history': 'history',
   start: 'initial',
   end: 'final',
+  entrypoint: 'entryPoint',
+  exitpoint: 'exitPoint',
+  inputpin: 'inputPin',
+  outputpin: 'outputPin',
+  expansioninput: 'expansionInput',
+  expansionoutput: 'expansionOutput',
 };
+const DEEP_HISTORY = new Set(['history*', 'deephistory', 'deep history']);
+const FRAME = /^(?:frame|package)\s+(?:"([^"]+)"|([^\s{]+))(?:\s+as\s+(\S+))?(?:\s+(#\S+))?\s*\{\s*$/i;
+const JSON_BLOCK = /^json\s+(?:"([^"]+)"|(\S+))(?:\s+as\s+(\S+))?\s*\{\s*$/i;
 
-export function parseState(source: string): StateAst {
+export function parseState(input: string, styling = input): StateAst {
   const ast: StateAst = { kind: 'state', title: '', states: [], transitions: [] };
+  const { page: { title, ...page }, source } = extractPage(input);
+  if (title) ast.title = title.text;
+  if (Object.keys(page).length > 0) ast.page = page;
   const byId = new Map<string, StateNode>();
   // Track each node's current parent (undefined for top-level) so we can
   // reparent a node when a later `state X { ... }` explicitly declares it
@@ -169,7 +184,10 @@ export function parseState(source: string): StateAst {
     if (!text) continue;
     if (LINE_COMMENT.test(text)) continue;
     if (WRAPPER.test(text)) continue;
-    if (HIDE_DIRECTIVE.test(text)) continue;
+    if (HIDE_DIRECTIVE.test(text)) {
+      if (/^hide\s+empty\s+description\b/i.test(text)) ast.hideEmptyDescription = true;
+      continue;
+    }
     if (SKINPARAM_DIRECTIVE.test(text)) continue;
     if (BLOCK_CLOSE.test(text)) {
       const closed = parentStack.pop();
@@ -222,12 +240,6 @@ export function parseState(source: string): StateAst {
       continue;
     }
 
-    const tm = TITLE.exec(text);
-    if (tm) {
-      ast.title = tm[1]!.trim();
-      continue;
-    }
-
     if (DIRECTION_LR.test(text)) {
       ast.direction = 'LR';
       continue;
@@ -238,6 +250,28 @@ export function parseState(source: string): StateAst {
     }
 
     let m: RegExpExecArray | null;
+    if ((m = JSON_BLOCK.exec(text))) {
+      const body = ['{'];
+      let depth = 1;
+      while (depth > 0 && li + 1 < lines.length) {
+        const row = lines[++li]!;
+        body.push(row);
+        for (const ch of row.replace(/"(?:[^"\\]|\\.)*"/g, '')) depth += ch === '{' ? 1 : ch === '}' ? -1 : 0;
+      }
+      const name = m[1] ?? m[2]!;
+      addNode({
+        id: m[3] ?? name, name, stateKind: 'json', children: [], descriptions: [], mapEntries: jsonTextRows(body.join('\n')),
+      });
+      continue;
+    }
+    if ((m = FRAME.exec(text))) {
+      const name = unescapeLabel(m[1] ?? m[2]!);
+      const node = addNode({ id: m[3] ?? name, name, stateKind: 'frame', children: [], descriptions: [] });
+      if (m[4]) applyStyleSuffix(node, m[4]);
+      parentStack.push(node);
+      compositeRegions.set(node, [[]]);
+      continue;
+    }
     if ((m = STATE_DECL.exec(text))) {
       let rawName = (m[1] ?? m[2] ?? '').trim();
       // `state A.X` declares X inside A.
@@ -259,6 +293,7 @@ export function parseState(source: string): StateAst {
       const node = addNode({ id, name, stateKind, children: [], descriptions: [] }, owner);
       // A state first seen as an arrow endpoint only has its id for a name.
       if (m[3]) node.name = name;
+      if (DEEP_HISTORY.has(stereotype)) node.isDeep = true;
       lastState = id;
       // Carry the raw stereotype token for shape hints (sdlreceive, input,
       // output, task, etc.) when it doesn't resolve to a built-in state kind.
@@ -350,7 +385,29 @@ export function parseState(source: string): StateAst {
   }
 
   if (notes.length > 0) ast.notes = notes;
+  applySkin(ast, byId, styling);
   return ast;
+}
+
+/** Fold `skinparam` / `<style>` settings into the states; inline styles win. */
+function applySkin(ast: StateAst, byId: Map<string, StateNode>, styling: string): void {
+  const skin = readSkin(styling);
+  const background = skin.globals.get('backgroundcolor');
+  if (background) ast.background = cssColor(background);
+  const arrow = resolveSkin(skin, 'arrow', []).stroke ?? skin.globals.get('arrowcolor');
+  if (arrow) ast.arrowColor = cssColor(arrow);
+  for (const n of byId.values()) {
+    if (n.stateKind !== 'normal' && n.stateKind !== 'choice') continue;
+    const p = resolveSkin(skin, n.stateKind === 'choice' ? 'diamond' : 'state', n.stereotype ? [n.stereotype] : []);
+    if (p.fill) n.fill ??= p.fill;
+    if (p.stroke) n.lineColor ??= p.stroke;
+    if (p.text) n.textColor ??= p.text;
+    if (p.lineStyle) n.lineStyle ??= p.lineStyle;
+    if (p.lineWidth !== undefined && !n.lineStyle) n.lineWidth = p.lineWidth;
+    if (p.fontFamily) n.fontFamily = p.fontFamily;
+    if (p.fontSize) n.fontSize = p.fontSize;
+    if (p.fontStyle) n.fontStyle = p.fontStyle;
+  }
 }
 
 const LINE_STYLE_KEYS = new Set<StateLineStyle>(['solid', 'dashed', 'dotted', 'bold']);
@@ -358,6 +415,14 @@ const LINE_STYLE_KEYS = new Set<StateLineStyle>(['solid', 'dashed', 'dotted', 'b
 function applyStyleSuffix(node: StateNode, raw: string): void {
   // Strip a single leading '#'; the block as a whole may start with '#fill'
   // (e.g. '#pink;line:red') or with a bare style token (e.g. '#line.dotted;line:gold').
+  const border = /(?:^|\s)##(?:\[(\w+)\])?(\S*)$/.exec(raw);
+  if (border) {
+    const style = border[1]?.toLowerCase() as StateLineStyle | undefined;
+    if (style && LINE_STYLE_KEYS.has(style)) node.lineStyle = style;
+    if (border[2]) node.lineColor = normalizeColor(border[2]);
+    raw = raw.slice(0, border.index);
+    if (!raw) return;
+  }
   const trimmed = raw.startsWith('#') ? raw.slice(1) : raw;
   const segments = trimmed.split(';').map((s) => s.trim()).filter(Boolean);
   for (let i = 0; i < segments.length; i++) {
@@ -394,7 +459,7 @@ function normalizeColor(raw: string): string {
   if (/^[0-9a-fA-F]{3,8}$/.test(trimmed) && /[a-fA-F]/.test(trimmed)) {
     return `#${trimmed}`;
   }
-  return trimmed.toLowerCase();
+  return cssColor(trimmed.toLowerCase());
 }
 
 // Matches a transition endpoint that references a history pseudo-state.

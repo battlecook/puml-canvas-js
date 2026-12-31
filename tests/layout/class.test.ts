@@ -20,10 +20,11 @@ describe('class layout', () => {
     expect(texts).toContain('Schema');
   });
 
-  it('shows «interface» stereotype line for interfaces', () => {
-    const scene = compile('@startuml\ninterface I\n@enduml');
+  it('marks an interface by its letter and an italic name, not by a stereotype', () => {
+    const scene = compile('@startuml\ninterface Shape\n@enduml');
     const texts = scene.children.filter((s) => s.type === 'text').map((s) => (s as { text: string }).text);
-    expect(texts).toContain('«interface»');
+    expect(texts).toEqual(['I', 'Shape']);
+    expect(scene.children.find((s) => s.type === 'text' && s.text === 'Shape')).toMatchObject({ font: { style: 'italic' } });
   });
 
   it('handles empty class diagram gracefully', () => {
@@ -74,15 +75,8 @@ describe('class compact-badge mode', () => {
       .map((s) => (s as { text: string }).text);
     // Visibility character is rendered as an icon, not part of the text.
     expect(texts).toContain('id: int');
-    // Should be no compact badge letter for this class — only the box.
-    // No solid filled circles (badges use opaque fill colors).
-    const badgeCircles = scene.children.filter(
-      (s) =>
-        s.type === 'circle' &&
-        (s as { style: { fill?: string } }).style.fill !== '#fff' &&
-        (s as { style: { fill?: string } }).style.fill !== 'none',
-    );
-    expect(badgeCircles.length).toBe(0);
+    // The empty method compartment is gone; the field compartment stays.
+    expect(scene.children.filter((s) => s.type === 'line')).toHaveLength(1);
   });
 
   it('keeps the kind letter in the badge when a stereotype is set', () => {
@@ -102,13 +96,13 @@ describe('class compact-badge mode', () => {
     expect(texts).toContain('«Service»');
   });
 
-  it('ignores hide empty members when classes have members (box mode unchanged)', () => {
+  it('drops only the empty compartment when a class has members', () => {
     const compact = compile(
       '@startuml\nhide empty members\nclass A { +x: int }\n@enduml',
     );
     const verbose = compile('@startuml\nclass A { +x: int }\n@enduml');
     expect(compact.width).toBe(verbose.width);
-    expect(compact.height).toBe(verbose.height);
+    expect(compact.height).toBe(verbose.height - 8);
   });
 
   it('draws a filled triangle next to a label that has a direction marker', () => {
@@ -199,7 +193,7 @@ describe('class layout — direction', () => {
 });
 
 describe('class layout — visibility prefix', () => {
-  it('draws the visibility glyph in the header corner', () => {
+  it('draws the visibility marker in front of the class name', () => {
     const scene = compile([
       '@startuml',
       '-class Private',
@@ -208,15 +202,8 @@ describe('class layout — visibility prefix', () => {
       '+class Public',
       '@enduml',
     ].join('\n'));
-    const texts = scene.children
-      .filter((s) => s.type === 'text')
-      .map((s) => (s as { text: string }).text);
-    // Each visibility glyph appears as a separate text shape in addition to
-    // the class name.
-    expect(texts).toContain('-');
-    expect(texts).toContain('#');
-    expect(texts).toContain('~');
-    expect(texts).toContain('+');
+    const fills = scene.children.map((s) => (s as { style?: { fill?: string } }).style?.fill);
+    for (const fill of ['#F24D5C', '#FFFF44', '#4177AF', '#84BE84']) expect(fills).toContain(fill);
   });
 });
 
@@ -242,7 +229,7 @@ describe('class layout — member visibility icons', () => {
     '@enduml',
   ].join('\n');
 
-  const VIS_COLORS = ['#c82930', '#e3b505', '#3777c8', '#3aac3d'];
+  const VIS_COLORS = ['#C82930', '#B38D22', '#1963A0', '#038048'];
 
   function visibilityIcons(scene: ReturnType<typeof compile>) {
     return scene.children.filter((s) => {
@@ -259,10 +246,10 @@ describe('class layout — member visibility icons', () => {
     const icons = visibilityIcons(scene);
     expect(icons).toHaveLength(8);
     const hollow = icons.filter(
-      (s) => (s as { style: { fill?: string } }).style.fill === '#fff',
+      (s) => (s as { style: { fill?: string } }).style.fill === 'none',
     );
     const filled = icons.filter(
-      (s) => (s as { style: { fill?: string } }).style.fill !== '#fff',
+      (s) => (s as { style: { fill?: string } }).style.fill !== 'none',
     );
     expect(hollow).toHaveLength(4);
     expect(filled).toHaveLength(4);
@@ -288,20 +275,20 @@ describe('class layout — member visibility icons', () => {
       }
       return row;
     });
-    // Expected order matches declaration: fields first (hollow, white fill),
+    // Expected order matches declaration: fields first (hollow),
     // then methods (filled, colored fill). Within each section the order is
     // private/protected/package/public.
     expect(rows).toEqual([
       // Fields (hollow)
-      { type: 'rect',                     fill: '#fff', stroke: '#c82930' },
-      { type: 'polygon', vertices: 4,     fill: '#fff', stroke: '#e3b505' },
-      { type: 'polygon', vertices: 3,     fill: '#fff', stroke: '#3777c8' },
-      { type: 'circle',                   fill: '#fff', stroke: '#3aac3d' },
+      { type: 'rect',                     fill: 'none', stroke: '#C82930' },
+      { type: 'polygon', vertices: 4,     fill: 'none', stroke: '#B38D22' },
+      { type: 'polygon', vertices: 3,     fill: 'none', stroke: '#1963A0' },
+      { type: 'circle',                   fill: 'none', stroke: '#038048' },
       // Methods (filled)
-      { type: 'rect',                     fill: '#c82930', stroke: '#c82930' },
-      { type: 'polygon', vertices: 4,     fill: '#e3b505', stroke: '#e3b505' },
-      { type: 'polygon', vertices: 3,     fill: '#3777c8', stroke: '#3777c8' },
-      { type: 'circle',                   fill: '#3aac3d', stroke: '#3aac3d' },
+      { type: 'rect',                     fill: '#F24D5C', stroke: '#C82930' },
+      { type: 'polygon', vertices: 4,     fill: '#FFFF44', stroke: '#B38D22' },
+      { type: 'polygon', vertices: 3,     fill: '#4177AF', stroke: '#1963A0' },
+      { type: 'circle',                   fill: '#84BE84', stroke: '#038048' },
     ]);
   });
 
@@ -329,13 +316,13 @@ describe('class layout — inline extends/implements', () => {
         '@enduml',
       ].join('\n'),
     );
-    // Hollow triangle = polygon with white fill (per markers.ts).
+    // Hollow triangle = polygon without fill (per markers.ts).
     const hollowTriangles = scene.children.filter(
       (s) =>
         s.type === 'polygon' &&
         Array.isArray((s as { points: number[][] }).points) &&
         (s as { points: number[][] }).points.length === 3 &&
-        (s as { style: { fill?: string } }).style.fill === '#fff',
+        (s as { style: { fill?: string } }).style.fill === 'none',
     );
     expect(hollowTriangles.length).toBe(2);
   });
@@ -353,7 +340,7 @@ describe('class layout — inline extends/implements', () => {
       (s) =>
         s.type === 'polygon' &&
         (s as { points: number[][] }).points.length === 3 &&
-        (s as { style: { fill?: string } }).style.fill === '#fff',
+        (s as { style: { fill?: string } }).style.fill === 'none',
     );
     expect(hollowTriangles.length).toBe(2);
   });
@@ -387,13 +374,13 @@ describe('class layout — inline #style block', () => {
 
   it('honors `line.dashed` with a dasharray', () => {
     const r = classRect('@startuml\nclass FooDashed #line.dashed:blue\n@enduml');
-    expect(r.style.strokeDasharray).toBe('4,2');
+    expect(r.style.strokeDasharray).toBe('7,7');
     expect(r.style.stroke).toBe('blue');
   });
 
   it('honors `line.dotted` with a dotted dasharray', () => {
     const r = classRect('@startuml\nclass FooDotted #line.dotted:blue\n@enduml');
-    expect(r.style.strokeDasharray).toBe('2,3');
+    expect(r.style.strokeDasharray).toBe('1,3');
   });
 
   it('honors `line.bold` with a thicker stroke', () => {
@@ -406,7 +393,7 @@ describe('class layout — inline #style block', () => {
     const blueRect = scene.children.find(
       (s) =>
         s.type === 'rect' &&
-        (s as { style: { fill?: string } }).style.fill === 'blue',
+        (s as { style: { fill?: string } }).style.fill === 'gradient(/ blue red)',
     );
     expect(blueRect).toBeDefined();
   });
@@ -416,12 +403,10 @@ describe('class layout — remove', () => {
   it('renders no class shapes when all classes are removed', () => {
     const scene = compile([
       '@startuml',
-      'class $C1',
-      'class $C2',
-      '$C2 class "$C2" as dollarC2',
-      'remove $C1',
-      'remove $C2',
-      'remove dollarC2',
+      'class C1 $old',
+      'class C2',
+      'remove $old',
+      'remove C2',
       '@enduml',
     ].join('\n'));
     // Empty-diagram fallback emits a single placeholder text and no class rects.

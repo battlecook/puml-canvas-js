@@ -22,6 +22,16 @@ const KEYWORD = new RegExp(
  * `() Interface`, `:Actor:` and `(Usecase)`. Returns null for anything else.
  */
 export function parseElement(line: string): DeclResult | null {
+  const decl = parseWords(line);
+  if (decl) return decl;
+  // Quotes that do not pair up: everything between the outermost ones is the name.
+  const loose = /^(\w+\s+)"(.*"(?=[^"]*").*)"\s*$/.exec(line);
+  const plain = loose && parseWords(`${loose[1]}"x"`);
+  if (plain) plain.node.id = plain.node.name = unescapeLabel(loose![2]!);
+  return plain;
+}
+
+function parseWords(line: string): DeclResult | null {
   let kind: ContainerNodeKind;
   let business = false;
   let pos = 0;

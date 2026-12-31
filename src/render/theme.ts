@@ -1,3 +1,4 @@
+import { formatGradient, parseGradient } from '../scene/paint.js';
 import type { FontStyle, Scene, Shape, Style } from '../scene/types.js';
 
 export type Theme = 'light' | 'dark';
@@ -100,6 +101,15 @@ function invertColor(color: string | undefined): string | undefined {
   const trimmed = color.trim();
   if (trimmed === '') return undefined;
   if (PASSTHROUGH.has(trimmed.toLowerCase())) return trimmed;
+
+  const gradient = parseGradient(trimmed);
+  if (gradient) {
+    return formatGradient({
+      ...gradient,
+      from: invertColor(gradient.from) ?? gradient.from,
+      to: invertColor(gradient.to) ?? gradient.to,
+    });
+  }
 
   const rgba = parseColor(trimmed);
   if (!rgba) return undefined;

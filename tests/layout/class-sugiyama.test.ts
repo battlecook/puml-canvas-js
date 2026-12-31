@@ -18,10 +18,10 @@ describe('sugiyama — buildLayoutEdges', () => {
     expect(edges[0]).toMatchObject({ from: 'Parent', to: 'Child', reversed: false });
   });
 
-  it('orients --|> with parent on the "above" side', () => {
+  it('keeps the first written class above, also for --|>', () => {
     const ast = parseClass('@startuml\nChild --|> Parent\n@enduml');
     const edges = buildLayoutEdges(ast.relationships);
-    expect(edges[0]).toMatchObject({ from: 'Parent', to: 'Child' });
+    expect(edges[0]).toMatchObject({ from: 'Child', to: 'Parent' });
   });
 
   it('puts source above for `A --> B`', () => {

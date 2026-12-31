@@ -1,4 +1,4 @@
-import type { ClassRelationship, EndMarker } from '../../ast/class.js';
+import type { ClassRelationship } from '../../ast/class.js';
 
 export interface LayoutEdge {
   from: string;
@@ -13,6 +13,8 @@ export interface DrawableEdge {
   toId: string;
   reversed: boolean;
   waypoints: string[];
+  /** Waypoint the label belongs to; it has room on its right. */
+  labelPoint?: string;
 }
 
 export interface LayoutSegment {
@@ -29,31 +31,11 @@ export interface DummyInsertion {
   layers: Map<string, number>;
 }
 
+/** Ranks follow the source text: in `A --|> B` as in `A <|-- B`, A is above B. */
 export function buildLayoutEdges(rels: ClassRelationship[]): LayoutEdge[] {
-  const edges: LayoutEdge[] = [];
-  for (const rel of rels) {
-    const above = aboveSide(rel);
-    const fromId = above === 'source' ? rel.source : rel.target;
-    const toId = above === 'source' ? rel.target : rel.source;
-    if (fromId === toId) continue;
-    edges.push({ from: fromId, to: toId, rel, reversed: false });
-  }
-  return edges;
-}
-
-function aboveSide(rel: ClassRelationship): 'source' | 'target' {
-  const s = rel.sourceMarker;
-  const t = rel.targetMarker;
-  const isSpecial = (m: EndMarker): boolean =>
-    m === 'triangle' || m === 'diamond-filled' || m === 'diamond-open';
-
-  if (isSpecial(s) && !isSpecial(t)) return 'source';
-  if (isSpecial(t) && !isSpecial(s)) return 'target';
-
-  if (s === 'arrow' && t !== 'arrow') return 'target';
-  if (t === 'arrow' && s !== 'arrow') return 'source';
-
-  return 'source';
+  return rels
+    .filter((rel) => rel.source !== rel.target)
+    .map((rel) => ({ from: rel.source, to: rel.target, rel, reversed: false }));
 }
 
 export function removeCycles(nodeIds: string[], edges: LayoutEdge[]): void {
@@ -83,13 +65,16 @@ export function removeCycles(nodeIds: string[], edges: LayoutEdge[]): void {
   }
 }
 
-export function assignLayers(nodeIds: string[], edges: LayoutEdge[]): Map<string, number> {
+/** `lengthOf` is the number of ranks an edge spans at least. */
+export function assignLayers(
+  nodeIds: string[], edges: LayoutEdge[], lengthOf: (e: LayoutEdge) => number = () => 1,
+): Map<string, number> {
   const layer = new Map<string, number>();
-  const preds = new Map<string, string[]>();
+  const preds = new Map<string, Array<{ id: string; length: number }>>();
   for (const id of nodeIds) preds.set(id, []);
   for (const e of edges) {
     if (e.from === e.to) continue;
-    preds.get(e.to)!.push(e.from);
+    preds.get(e.to)!.push({ id: e.from, length: Math.max(1, lengthOf(e)) });
   }
 
   const stack = new Set<string>();
@@ -101,8 +86,7 @@ export function assignLayers(nodeIds: string[], edges: LayoutEdge[]): Map<string
     stack.add(id);
     let max = 0;
     for (const p of preds.get(id) ?? []) {
-      const pl = compute(p);
-      if (pl + 1 > max) max = pl + 1;
+      max = Math.max(max, compute(p.id) + p.length);
     }
     stack.delete(id);
     layer.set(id, max);

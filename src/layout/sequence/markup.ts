@@ -132,6 +132,8 @@ function normaliseFamily(raw: string): string {
  *
  * Unknown tags are silently dropped. Returns a flat sequence of styled spans.
  */
+const CREOLE = ['**', '//', '""', '--', '__', '~~'];
+
 export function parseLabelMarkup(s: string): LabelSpan[] {
   const out: LabelSpan[] = [];
   let bold = false;
@@ -198,6 +200,16 @@ export function parseLabelMarkup(s: string): LabelSpan[] {
         i = j;
         continue;
       }
+    }
+    // A creole marker needs its counterpart; on its own it is plain text.
+    const marker = s.slice(i, i + 2);
+    const open = CREOLE.includes(marker) && !({
+      '**': bold, '//': italic, '""': mono, '--': strike, '__': underline, '~~': waved,
+    } as Record<string, boolean>)[marker];
+    if (open && s.indexOf(marker, i + 3) < 0) {
+      buf += marker;
+      i += 2;
+      continue;
     }
     if (s.startsWith('**', i)) { flush(); bold = !bold; i += 2; continue; }
     if (s.startsWith('//', i)) { flush(); italic = !italic; i += 2; continue; }
@@ -353,12 +365,19 @@ export function parseLabelMarkup(s: string): LabelSpan[] {
   return out;
 }
 
+function spanWidth(sp: LabelSpan, fontSize: number): number {
+  if (sp.imgUrl) return IMG_DEFAULT_W;
+  const size = sp.size ?? fontSize;
+  const width = measureText(sp.text, size).width;
+  // Every glyph of a fixed-width face is about 0.6 em wide.
+  return sp.mono || /mono|courier/i.test(sp.family ?? '') ? Math.max(width, [...sp.text].length * size * 0.61) : width;
+}
+
 /** Width of a multi-span line as it would render. */
 export function measureSpansWidth(spans: LabelSpan[], fontSize: number = DEFAULT_FONT_SIZE): number {
   let w = 0;
   for (const sp of spans) {
-    if (sp.imgUrl) w += IMG_DEFAULT_W;
-    else w += measureText(sp.text, sp.size ?? fontSize).width;
+    w += spanWidth(sp, fontSize);
   }
   return w;
 }
@@ -399,9 +418,7 @@ export function drawLabelSpans(
     }];
   }
   const sizeOf = (sp: LabelSpan): number => sp.size ?? FONT_SIZE;
-  const widths = spans.map((sp) =>
-    sp.imgUrl ? IMG_DEFAULT_W : measureText(sp.text, sizeOf(sp)).width,
-  );
+  const widths = spans.map((sp) => spanWidth(sp, FONT_SIZE));
   const totalW = widths.reduce((a, b) => a + b, 0);
   let cursor = x;
   if (anchor === 'middle') cursor = x - totalW / 2;

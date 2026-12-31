@@ -179,16 +179,47 @@ describe('class parser — members', () => {
   it('drops classes mentioned by `remove <name>`', () => {
     const a = ast([
       '@startuml',
-      'class $C1',
-      'class $C2',
-      '$C2 class "$C2" as dollarC2',
-      'remove $C1',
-      'remove $C2',
-      'remove dollarC2',
+      'class C1',
+      'class "Two" as C2',
+      'C1 -- C2',
+      'remove C1',
+      'remove C2',
       '@enduml',
     ].join('\n'));
     expect(a.classes).toHaveLength(0);
     expect(a.relationships).toHaveLength(0);
+  });
+
+  it('reads `$x` in remove/restore as a tag, never as a class name', () => {
+    const named = ast('@startuml\nclass $C1\nremove $C1\n@enduml');
+    expect(named.classes.map((c) => c.name)).toEqual(['$C1']);
+    const tagged = ast('@startuml\nclass A $x $y\nclass B $x\nclass C\nremove $x\nrestore $y\n@enduml');
+    expect(tagged.classes.map((c) => c.name)).toEqual(['A', 'C']);
+  });
+
+  it('hides unlinked classes and single parts', () => {
+    const a = ast('@startuml\nclass A\nclass B\nclass C\nA -- B\nhide @unlinked\nhide A circle\nhide members\nshow B fields\n@enduml');
+    expect(a.classes.map((c) => c.hidden ?? false)).toEqual([false, false, true]);
+    expect(a.classes[0]!.hide).toMatchObject({ circle: true, fields: true, methods: true });
+    expect(a.classes[1]!.hide).toMatchObject({ fields: false, methods: true });
+  });
+
+  it('hangs an association class off the middle of the link', () => {
+    const a = ast('@startuml\nStudent "0..*" - "1..*" Course\n(Student, Course) .. Enrollment\n@enduml');
+    const point = a.classes.find((c) => c.classKind === 'point')!;
+    expect(a.classes.map((c) => c.name).filter(Boolean)).toEqual(['Student', 'Course', 'Enrollment']);
+    expect(a.relationships).toMatchObject([
+      { source: 'Student', target: point.id, sourceMult: '0..*', targetMult: '' },
+      { source: point.id, target: 'Course', sourceMult: '', targetMult: '1..*' },
+      { source: point.id, target: 'Enrollment', style: 'dashed' },
+    ]);
+  });
+
+  it('reads the `##[style]color` border shorthand and skinparam colours', () => {
+    const a = ast('@startuml\nskinparam class {\nBackgroundColor PaleGreen\nArrowColor SeaGreen\n}\nclass A ##[dashed]green\nclass B #pink\n@enduml');
+    expect(a.classes[0]).toMatchObject({ fill: 'palegreen', borderStyle: 'dashed', borderColor: 'green' });
+    expect(a.classes[1]).toMatchObject({ fill: 'pink' });
+    expect(a.arrowColor).toBe('seagreen');
   });
 
   it('drops relationships involving removed classes', () => {
@@ -378,10 +409,8 @@ describe('class parser — inline #style block', () => {
       '@startuml\nclass Demo1 #back:lightgreen|yellow;header:blue/red\n@enduml',
     );
     expect(a.classes[0]).toMatchObject({
-      fill: 'lightgreen',
-      fillGradient: ['lightgreen', 'yellow'],
-      headerFill: 'blue',
-      headerGradient: ['blue', 'red'],
+      fill: 'gradient(| lightgreen yellow)',
+      headerFill: 'gradient(/ blue red)',
     });
   });
 });

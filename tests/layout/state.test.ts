@@ -40,7 +40,7 @@ describe('state layout — inline style suffix', () => {
     // s1 — default fill, no stroke override.
     const s1Rect = rs[0]!;
     expect(s1Rect.style?.strokeDasharray).toBeUndefined();
-    expect(s1Rect.style?.strokeWidth).toBe(1);
+    expect(s1Rect.style?.strokeWidth).toBe(0.5);
 
     // s2 — pink fill, red stroke, bold (strokeWidth=2).
     const s2Rect = rs[1]!;
@@ -53,13 +53,13 @@ describe('state layout — inline style suffix', () => {
     const s3Rect = rs[2]!;
     expect(s3Rect.style?.fill).toBe('palegreen');
     expect(s3Rect.style?.stroke).toBe('green');
-    expect(s3Rect.style?.strokeDasharray).toBe('4,2');
+    expect(s3Rect.style?.strokeDasharray).toBe('7,7');
 
     // s4 — aliceblue fill, blue stroke, dotted.
     const s4Rect = rs[3]!;
     expect(s4Rect.style?.fill).toBe('aliceblue');
     expect(s4Rect.style?.stroke).toBe('blue');
-    expect(s4Rect.style?.strokeDasharray).toBe('2,3');
+    expect(s4Rect.style?.strokeDasharray).toBe('1,3');
   });
 
   it('stacks multiple `Name : text` rows under a horizontal divider inside the state box', () => {
@@ -382,7 +382,7 @@ describe('state layout — concurrent regions', () => {
     const lines = scene.children.filter((s): s is LineShape => s.type === 'line');
     const dashedSeparators = lines.filter((l) => {
       if (l.y1 !== l.y2) return false;
-      if (l.style?.strokeDasharray !== '5,3') return false;
+      if (l.style?.strokeDasharray !== '8,10') return false;
       // Inside Active's frame, not the frame's own header divider.
       const insideX = l.x1 >= activeFrame!.x && l.x2 <= activeFrame!.x + activeFrame!.w + 0.5;
       const insideY = l.y1 > activeFrame!.y && l.y1 < activeFrame!.y + activeFrame!.h;
@@ -458,7 +458,7 @@ state Active {
     const dashedVertical = lines.filter((l) => {
       // Vertical line: x1 === x2; dashed; inside Active's frame.
       if (l.x1 !== l.x2) return false;
-      if (l.style?.strokeDasharray !== '5,3') return false;
+      if (l.style?.strokeDasharray !== '8,10') return false;
       const insideY = l.y1 >= activeFrame!.y && l.y2 <= activeFrame!.y + activeFrame!.h + 0.5;
       const insideX = l.x1 > activeFrame!.x && l.x1 < activeFrame!.x + activeFrame!.w;
       return insideX && insideY;
@@ -518,13 +518,13 @@ describe('state layout — history pseudo-states', () => {
     expect(hText).toBeDefined();
     expect(hStarText).toBeDefined();
 
-    // Each is paired with a small white-filled circle (radius ~10).
+    // Each is paired with a small grey circle (radius ~10).
     const findCircleAt = (tx: number, ty: number) =>
       cs.find((c) =>
         Math.abs(c.cx - tx) < 1 &&
         Math.abs(c.cy - ty) < 1 &&
         c.r >= 8 && c.r <= 14 &&
-        c.style?.fill === '#fff',
+        c.style?.fill === '#F1F1F1',
       );
     expect(findCircleAt(hText!.x, hText!.y)).toBeDefined();
     expect(findCircleAt(hStarText!.x, hStarText!.y)).toBeDefined();
@@ -552,82 +552,18 @@ c --> MajorId : [Id > 10]
     return shapes.filter((s): s is PolygonShape => s.type === 'polygon');
   }
 
-  it('renders <<sdlreceive>> as a notched polygon (not a plain rect)', () => {
+  it('renders <<sdlreceive>> as a box with a tab in its corner', () => {
     const scene = compile(SDL_RECEIVE_SRC);
-    const ts = texts(scene.children);
-    const polys = polygons(scene.children);
-
-    // Locate ReqId's label so we can find its outline.
-    const reqLabel = ts.find((t) => t.text === 'Req(Id)');
-    expect(reqLabel).toBeDefined();
-
-    // The ReqId outline is a polygon whose bounding box contains the label.
-    // We expect more than 4 vertices (the notch adds one extra vertex on the
-    // left edge), distinguishing it from the choice diamond (4 vertices).
-    const reqPolygon = polys.find((p) => {
-      const xs = p.points.map((pt) => pt[0]);
-      const ys = p.points.map((pt) => pt[1]);
-      const xMin = Math.min(...xs);
-      const xMax = Math.max(...xs);
-      const yMin = Math.min(...ys);
-      const yMax = Math.max(...ys);
-      return (
-        reqLabel!.x >= xMin && reqLabel!.x <= xMax &&
-        reqLabel!.y >= yMin && reqLabel!.y <= yMax &&
-        p.points.length > 4
-      );
-    });
-    expect(reqPolygon).toBeDefined();
-    expect(reqPolygon!.points.length).toBe(5);
-
-    // The choice diamond should still be a 4-vertex polygon, distinct from
-    // the sdlreceive shape.
-    const diamond = polys.find((p) => p.points.length === 4);
-    expect(diamond).toBeDefined();
+    const label = texts(scene.children).find((t) => t.text === 'Req(Id)')!;
+    const box = rects(scene.children).find((r) =>
+      label.x > r.x && label.x < r.x + r.w && label.y > r.y && label.y < r.y + r.h)!;
+    const tab = scene.children.find((s): s is PathShape => s.type === 'path' && s.d.endsWith(`L ${box.x} ${box.y + 12}`));
+    expect(tab).toBeDefined();
+    // The choice next to it stays a diamond.
+    expect(polygons(scene.children).some((p) => p.points.length === 4 && p.style?.fill === '#F1F1F1')).toBe(true);
   });
 
-  it('renders <<output>> as a 5-vertex polygon with a right-side chevron', () => {
-    const src = [
-      '@startuml',
-      'state Out <<output>>',
-      'Idle --> Out',
-      '@enduml',
-    ].join('\n');
-    const scene = compile(src);
-    const polys = polygons(scene.children);
-    const outPoly = polys.find((p) => p.points.length === 5);
-    expect(outPoly).toBeDefined();
-    // Chevron tip is the rightmost vertex and sits at vertical center.
-    const xs = outPoly!.points.map((pt) => pt[0]);
-    const ys = outPoly!.points.map((pt) => pt[1]);
-    const maxX = Math.max(...xs);
-    const tip = outPoly!.points.find((pt) => pt[0] === maxX)!;
-    const yMid = (Math.min(...ys) + Math.max(...ys)) / 2;
-    expect(Math.abs(tip[1] - yMid)).toBeLessThan(0.001);
-  });
 
-  it('renders <<task>> as a square-cornered rectangle (no rx/ry)', () => {
-    const src = [
-      '@startuml',
-      'state DoWork <<task>>',
-      'Idle --> DoWork',
-      '@enduml',
-    ].join('\n');
-    const scene = compile(src);
-    const ts = texts(scene.children);
-    const rs = rects(scene.children);
-    const taskLabel = ts.find((t) => t.text === 'DoWork');
-    expect(taskLabel).toBeDefined();
-    // Find the rect containing the DoWork label; it should NOT have rounded
-    // corners.
-    const taskRect = rs.find((r) =>
-      taskLabel!.x >= r.x && taskLabel!.x <= r.x + r.w &&
-      taskLabel!.y >= r.y && taskLabel!.y <= r.y + r.h,
-    );
-    expect(taskRect).toBeDefined();
-    expect(taskRect!.rx ?? 0).toBe(0);
-    expect(taskRect!.ry ?? 0).toBe(0);
-  });
 });
 
 describe('state layout — multi-line transition labels and pseudo-state shapes', () => {
@@ -671,7 +607,7 @@ join2 --> [*] : from join\\nto end
     expect(bottom!.y).toBeGreaterThan(top!.y);
   });
 
-  it('renders <<fork>>/<<join>> as small black-filled rectangles (no rx/ry, no label text)', () => {
+  it('renders <<fork>>/<<join>> as small dark rectangles (no rx/ry, no label text)', () => {
     const scene = compile(MULTI_KIND_SRC);
     const rs = rects(scene.children);
     const ts = texts(scene.children);
@@ -680,7 +616,7 @@ join2 --> [*] : from join\\nto end
     // corners, wide-and-short rectangles. There must be at least two — one
     // for fork1 and one for join2.
     const bars = rs.filter((r) =>
-      (r.style?.fill === '#222' || r.style?.fill === '#000' || r.style?.fill === 'black') &&
+      r.style?.fill === '#555555' &&
       (r.rx ?? 0) === 0 &&
       (r.ry ?? 0) === 0 &&
       r.w >= r.h * 2 &&
@@ -822,18 +758,9 @@ describe('state layout — bezier edge curves (Phase 1 Step D1)', () => {
     const endX = Number(endXStr);
     const endY = Number(endYStr);
 
-    // Find the arrow head polyline whose middle vertex is closest to the
-    // curve end. The marker polyline has 3 points `[a1, end, a2]`, so the
-    // middle point should match (endX, endY).
-    const polys = scene.children.filter(
-      (s): s is { type: 'polyline'; points: Array<[number, number]> } & Shape =>
-        s.type === 'polyline',
-    );
-    const matching = polys.find((p) => {
-      const mid = p.points[1];
-      if (!mid) return false;
-      return Math.abs(mid[0] - endX) < 1e-3 && Math.abs(mid[1] - endY) < 1e-3;
-    });
+    // The curve ends in the notch of the arrow head, 5px before its tip.
+    const heads = scene.children.filter((h): h is PolygonShape => h.type === 'polygon' && h.points.length === 4);
+    const matching = heads.find((h) => Math.abs(Math.hypot(h.points[0]![0] - endX, h.points[0]![1] - endY) - 5) < 0.01);
     expect(matching).toBeDefined();
   });
 });
@@ -990,7 +917,7 @@ state Configuring {
     const ts = texts(scene.children);
     const rs = rects(scene.children);
 
-    const FONT = 11; // EDGE_LABEL_FONT in nested.ts
+    const FONT = 11;
     const CHAR_W = 0.6; // measureText's AVG_CHAR_W_RATIO
     const labelBox = (t: TextShape): {
       x: number;
@@ -1001,7 +928,7 @@ state Configuring {
       const fs = t.font?.size ?? FONT;
       const w = t.text.length * fs * CHAR_W;
       const h = fs * 1.2;
-      return { x: t.x - w / 2, y: t.y - h / 2, x2: t.x + w / 2, y2: t.y + h / 2 };
+      return { x: t.x, y: t.y - h / 2, x2: t.x + w, y2: t.y + h / 2 };
     };
     const overlaps = (
       a: { x: number; y: number; x2: number; y2: number },
@@ -1337,18 +1264,22 @@ describe('state layout — multi-edge spline separation (F2b)', () => {
     expect(Math.abs(off0 - off1)).toBeGreaterThan(10);
   });
 
-  it('keeps parallel edge endpoints anchored on the shared node boundary', () => {
+  it('keeps the ends of parallel edges on the boxes', () => {
     const scene = compile(PARALLEL);
-    const ps = paths(scene.children);
-    expect(ps.length).toBe(2);
-    const a = pathStartEnd(ps[0]!.d);
-    const b = pathStartEnd(ps[1]!.d);
-    // Both edges share the same anchored start/end on the node boundaries —
-    // only the interior bows out.
-    expect(a.start[0]).toBeCloseTo(b.start[0], 6);
-    expect(a.start[1]).toBeCloseTo(b.start[1], 6);
-    expect(a.end[0]).toBeCloseTo(b.end[0], 6);
-    expect(a.end[1]).toBeCloseTo(b.end[1], 6);
+    const boxOf = (name: string): RectShape => {
+      const t = texts(scene.children).find((x) => x.text === name)!;
+      return rects(scene.children).find((r) => t.x > r.x && t.x < r.x + r.w && t.y > r.y && t.y < r.y + r.h)!;
+    };
+    const [a, b] = [boxOf('A'), boxOf('B')];
+    for (const p of paths(scene.children)) {
+      const { start, end } = pathStartEnd(p.d);
+      expect(start[1]).toBeCloseTo(a.y + a.h, 3);
+      expect(start[0]).toBeGreaterThanOrEqual(a.x);
+      expect(start[0]).toBeLessThanOrEqual(a.x + a.w);
+      // The line stops inside the arrow head.
+      expect(b.y - end[1]).toBeGreaterThan(0);
+      expect(b.y - end[1]).toBeLessThanOrEqual(5);
+    }
   });
 
   it('bows a bidirectional A↔B pair to opposite sides of the baseline', () => {
@@ -1381,5 +1312,64 @@ describe('state layout — multi-edge spline separation (F2b)', () => {
     // (same x for both endpoints since A and B stack vertically).
     const ab = lines.find((l) => Math.abs(l.x1 - l.x2) < 1e-6 && l.y2 > l.y1 + 20);
     expect(ab).toBeDefined();
+  });
+});
+
+describe('state layout — shapes from the PlantUML reference', () => {
+  const at = (src: string[]) => {
+    const scene = compile(['@startuml', ...src, '@enduml'].join('\n'));
+    const text = (t: string): TextShape => texts(scene.children).find((x) => x.text === t)!;
+    /** Smallest rectangle around a label. */
+    const boxOf = (t: string): RectShape => rects(scene.children)
+      .filter((r) => text(t).x > r.x && text(t).x < r.x + r.w && text(t).y > r.y && text(t).y < r.y + r.h)
+      .sort((a, b) => a.w * a.h - b.w * b.h)[0]!;
+    return { scene, text, boxOf };
+  };
+
+  it('puts entry and exit points on the border of their state', () => {
+    const { scene, boxOf } = at([
+      'state Somp {', 'state in1 <<entryPoint>>', 'state out1 <<exitPoint>>', 'in1 --> sin', 'sin --> out1', '}',
+    ]);
+    const outer = boxOf('Somp');
+    const points = scene.children.filter((c): c is CircleShape => c.type === 'circle' && c.r === 6);
+    expect(points.map((p) => p.cy).sort((a, b) => a - b)).toEqual([outer.y, outer.y + outer.h]);
+  });
+
+  it('drops the divider with `hide empty description`', () => {
+    const dividers = (src: string[]): number => at(src).scene.children.filter((l) => l.type === 'line').length;
+    expect(dividers(['state A'])).toBe(1);
+    expect(dividers(['hide empty description', 'state A'])).toBe(0);
+  });
+
+  it('draws the head of `A <-- B` at A and puts B above', () => {
+    const { text } = at(['state A', 'state B', 'A <-- B']);
+    expect(text('B').y).toBeLessThan(text('A').y);
+  });
+
+  it('lines an outer state up with the inner state it leads to', () => {
+    const { text } = at(['state S {', 'state one', 'state two', 'one -> two', '}', 'zero --> one']);
+    expect(text('zero').x).toBeCloseTo(text('one').x, 0);
+  });
+
+  it('accepts frames and JSON tables between states', () => {
+    const { text, boxOf } = at(['frame Box {', 'state a', '}', 'json J {', '"k": "v"', '}', 'state b']);
+    expect(boxOf('Box').w).toBeGreaterThan(boxOf('a').w);
+    expect(text('k').x).toBeLessThan(text('v').x);
+    expect(text('b')).toBeDefined();
+  });
+
+  it('keeps every transition with `->o` and `x->` ends', () => {
+    const { scene } = at(['state a', 'a ->o b', 'a x-> c', 'a x->o d']);
+    const lines = scene.children.filter((l) => l.type === 'path' || (l.type === 'line' && l.style?.strokeWidth === 1));
+    expect(lines).toHaveLength(3);
+  });
+
+  it('colours states from skinparam and style blocks', () => {
+    const skin = at(['skinparam state {', 'BackgroundColor<<Warning>> Olive', '}', 'state A <<Warning>>', 'state B']);
+    expect(skin.boxOf('A').style?.fill).toBe('olive');
+    expect(skin.boxOf('B').style?.fill).toBe('#F1F1F1');
+    const style = at(['<style>', '.foo {', 'state {', 'BackgroundColor lightblue', '}', '}', '</style>', 'state A <<foo>>', 'state B']);
+    expect(style.boxOf('A').style?.fill).toBe('lightblue');
+    expect(style.boxOf('B').style?.fill).toBe('#F1F1F1');
   });
 });

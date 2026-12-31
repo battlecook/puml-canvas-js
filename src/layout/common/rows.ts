@@ -1,8 +1,8 @@
 import type { ClassRelationship } from '../../ast/class.js';
 import { measureText } from '../sequence/measure.js';
 import type { DrawableEdge } from '../class/sugiyama.js';
-import { straightEdge, type LevelLayout, type LevelResult } from './clusters.js';
-import type { BoxSize, NodeCenter, Position } from './types.js';
+import { straightEdge, type Attachments, type LevelResult } from './clusters.js';
+import { anchorOffset, type BoxSize, type NodeCenter, type Position } from './types.js';
 
 /**
  * `A -> B` (one dash) and `A -left-> B` ask for neighbours on the same rank;
@@ -16,13 +16,19 @@ export function isSameRank(rel: ClassRelationship): boolean {
 
 const GAP = 36;
 
+/** Where a relationship attaches along the layer, relative to the box centre. */
+export type Ports = ReadonlyMap<ClassRelationship, { source: number; target: number }>;
+export type RankedLayout = (
+  ids: string[], sizes: Map<string, BoxSize>, rels: ClassRelationship[], ports: Ports,
+) => LevelResult;
+
 /**
  * Wraps a ranked layout: boxes joined by same-rank relationships are fused
  * into one row (a column in LR mode) that the inner layout sees as one box.
  */
 export function withRows(
   ids: string[], sizes: Map<string, BoxSize>, rels: ClassRelationship[],
-  direction: 'TB' | 'LR', inner: LevelLayout,
+  direction: 'TB' | 'LR', inner: RankedLayout, attach?: Attachments,
 ): LevelResult {
   const known = new Set(ids);
   const row = new Map(ids.map((id) => [id, [id]]));
@@ -74,10 +80,20 @@ export function withRows(
     for (const id of joined) row.set(id, joined);
     inRow.add(rel);
   }
-  const isUp = (r: ClassRelationship): boolean => r.direction === 'up';
-  if (inRow.size === 0 && !rels.some(isUp)) return inner(ids, sizes, rels);
-
   const lr = direction === 'LR';
+  /** Offset at which an edge meets a box because it continues inside it. */
+  const within = (rel: ClassRelationship, end: 'source' | 'target'): number | undefined => {
+    const at = attach?.get(rel)?.[end];
+    return at && (lr ? at.y : at.x);
+  };
+  const isUp = (r: ClassRelationship): boolean => r.direction === 'up';
+  if (inRow.size === 0 && !rels.some(isUp)) {
+    const plain = new Map(rels.filter((r) => attach?.has(r)).map((r) => [r, {
+      source: within(r, 'source') ?? 0, target: within(r, 'target') ?? 0,
+    }]));
+    return inner(ids, sizes, rels, plain);
+  }
+
   const rows = [...new Set(row.values())];
   const keyOf = (id: string): string => {
     const r = row.get(id);
@@ -90,10 +106,11 @@ export function withRows(
       const q = members.indexOf(rel.target);
       if (Math.min(p, q) !== i || Math.abs(p - q) !== 1) continue;
       const lines = rel.label.split(/\\n|\n/);
-      const ends = [rel.sourceMult, rel.targetMult].reduce((w, t) => w + (t ? measureText(t, 11).width + 8 : 0), 0);
+      const ends = [rel.sourceMult, rel.targetMult, rel.sourceQualifier, rel.targetQualifier]
+        .reduce((w, t) => w + (t ? measureText(t, 13).width + 12 : 0), 0);
       gap = Math.max(gap, lr
         ? lines.length * 14 + 40
-        : Math.max(...lines.map((t) => (t ? measureText(t.replace(/\*\*|\/\/|""|<[^>]+>/g, ''), 11).width + 34 : 0))) + ends);
+        : Math.max(...lines.map((t) => (t ? measureText(t.replace(/\*\*|\/\/|""|<[^>]+>/g, ''), 13).width + 34 : 0))) + ends);
     }
     return gap;
   };
@@ -114,6 +131,17 @@ export function withRows(
 
   const original = new Map<ClassRelationship, ClassRelationship>();
   const innerRels: ClassRelationship[] = [];
+  const ports = new Map<ClassRelationship, { source: number; target: number }>();
+  /** Offset of a member's centre from the centre of its row. */
+  const portOf = (rel: ClassRelationship, end: 'source' | 'target'): number => {
+    const id = rel[end];
+    const off = offsets.get(id);
+    const s = sizes.get(id)!;
+    const all = innerSizes.get(keyOf(id))!;
+    const own = within(rel, end) ?? (lr ? 0 : anchorOffset(s));
+    if (lr) return own + (off ? off.y + s.h / 2 - all.h / 2 : 0);
+    return own + (off ? off.x + s.w / 2 - all.w / 2 : 0);
+  };
   const straight: ClassRelationship[] = [];
   for (const rel of rels) {
     const source = keyOf(rel.source);
@@ -125,10 +153,12 @@ export function withRows(
     // `-up->` ranks its target above its source.
     const lifted = isUp(rel) ? { ...rel, source: target, target: source } : { ...rel, source, target };
     original.set(lifted, rel);
+    const [from, to] = [portOf(rel, 'source'), portOf(rel, 'target')];
+    ports.set(lifted, isUp(rel) ? { source: to, target: from } : { source: from, target: to });
     innerRels.push(lifted);
   }
 
-  const res = inner([...new Set(ids.map(keyOf))], innerSizes, innerRels);
+  const res = inner([...new Set(ids.map(keyOf))], innerSizes, innerRels, ports);
   const positions = new Map<string, Position>();
   const centers = new Map<string, NodeCenter>(res.centers ?? []);
   for (const id of ids) {
@@ -144,6 +174,19 @@ export function withRows(
     const forward = (e.fromId === e.rel.source) !== isUp(rel);
     return { ...e, rel, fromId: forward ? rel.source : rel.target, toId: forward ? rel.target : rel.source };
   });
-  drawable.push(...straight.map(straightEdge));
+  straight.forEach((rel, i) => {
+    const edge = straightEdge(rel);
+    const members = row.get(rel.source)!;
+    const [a, b] = [members.indexOf(rel.source), members.indexOf(rel.target)].sort((p, q) => p - q) as [number, number];
+    if (!lr && b - a > 1) {
+      // Arch over the boxes in between.
+      const boxes = members.slice(a, b + 1).map((id) => positions.get(id)!);
+      const [from, to] = [centers.get(members[a]!)!, centers.get(members[b]!)!];
+      const name = `arch:${members[0]}:${i}`;
+      centers.set(name, { cx: (from.cx + to.cx) / 2, cy: Math.min(...boxes.map((p) => p.y)) - 10 - 12 * (b - a) });
+      edge.waypoints = [name];
+    }
+    drawable.push(edge);
+  });
   return { ...res, positions, centers, drawable };
 }

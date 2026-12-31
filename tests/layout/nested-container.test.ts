@@ -51,8 +51,9 @@ describe('nested container edge routing', () => {
       return rects.filter((r) => t.x >= r.x && t.x <= r.x + r.w && t.y >= r.y && t.y <= r.y + r.h)
         .sort((a, b) => a.w * a.h - b.w * b.h)[0]!;
     };
+    // The line stops inside its arrow head, a few pixels before the box.
     const touches = (r: Rect, x: number, y: number): boolean =>
-      x >= r.x - 1 && x <= r.x + r.w + 1 && y >= r.y - 1 && y <= r.y + r.h + 1;
+      x >= r.x - 6 && x <= r.x + r.w + 6 && y >= r.y - 6 && y <= r.y + r.h + 6;
     const apache = around('Apache');
     const edges = findShape(scene, isLine);
     for (const target of ['PostgreSQL', 'config.yml']) {

@@ -133,6 +133,17 @@ function hasComponentBrackets(tokens: Token[], from: number, to: number): boolea
   return false;
 }
 
+/** A line `state Name …`, which no diagram with a `frame` has besides state diagrams. */
+function hasStateDeclaration(tokens: Token[], from: number, to: number): boolean {
+  const end = to === -1 ? tokens.length : to;
+  for (let i = from + 1; i < end - 1; i++) {
+    const next = tokens[i + 1]!;
+    if (tokens[i]!.kind === 'Identifier' && tokens[i]!.value.toLowerCase() === 'state'
+      && tokens[i - 1]!.kind === 'Newline' && (next.kind === 'Identifier' || next.kind === 'String')) return true;
+  }
+  return false;
+}
+
 export function detectKind(tokens: Token[]): DetectionResult {
   let startIdx = -1;
   let endIdx = -1;
@@ -189,6 +200,10 @@ export function detectKind(tokens: Token[]): DetectionResult {
       // gives the diagram away.
       if (lower === 'interface' && hasComponentBrackets(tokens, startIdx, endIdx)) {
         return { kind: 'component', wrapperStartIndex: startIdx, wrapperEndIndex: endIdx };
+      }
+      // `frame` and `json` also occur between states.
+      if (k === 'deployment' && hasStateDeclaration(tokens, startIdx, endIdx)) {
+        return { kind: 'state', wrapperStartIndex: startIdx, wrapperEndIndex: endIdx };
       }
       if (k) return { kind: k, wrapperStartIndex: startIdx, wrapperEndIndex: endIdx };
       // Unknown identifier (e.g., a participant or class name only referenced
@@ -331,6 +346,12 @@ function hasUseCaseSignal(tokens: Token[], startIdx: number, endIdx: number): bo
           return true;
         }
       }
+    }
+    // `:Name:` opening a line, alone or followed by an alias, style or arrow.
+    if (t.kind === 'Colon' && isClosingColonOfShorthand(tokens, i)) {
+      const next = tokens[i + 1];
+      if (!next || next.kind === 'Newline' || i + 1 >= limit
+        || (next.kind === 'Identifier' && next.value.toLowerCase() === 'as')) return true;
     }
     if (t.kind !== 'Symbol' || t.value !== '(') continue;
     // Find a matching `)` on the same line, with at least one

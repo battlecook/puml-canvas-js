@@ -1,4 +1,6 @@
 import type { Shape, Style } from '../../scene/types.js';
+import type { Rect } from './shapes.js';
+import { measureText } from '../sequence/measure.js';
 import { drawMarker, markerLength, shortenPolyline, type Vec } from '../class/markers.js';
 import type {
   BoxSize,
@@ -22,6 +24,8 @@ export function drawLayeredEdge(
     centers: Map<string, NodeCenter>;
     style: EdgeStyle;
     lateralOffset?: number;
+    /** Waypoint with room for the label on its right. */
+    labelPoint?: string;
     /**
      * Visual treatment of the edge path:
      *
@@ -34,26 +38,19 @@ export function drawLayeredEdge(
      */
     curve?: 'straight' | 'bezier';
     /**
-     * Phase 1 Step D3 — engine-computed label rectangle.
-     *
-     * When provided, the label's anchor point is the centre of this box
-     * (offset by the same vertical baseline-fudge the midpoint fallback uses
-     * for single-line labels) instead of the polyline midpoint. The engine's
-     * collision-avoidance pass slides this box off the midpoint to clear
-     * node rectangles and previously-placed labels — see
-     * `placeLabelBox` in `dot-sugiyama.ts`.
-     *
-     * When undefined, falls back to the polyline-midpoint placement used
-     * before Step D3.
+     * Labels placed so far. A label beside its line slides along it until it
+     * is clear of these, and is then added to the list.
      */
-    labelBox?: { x: number; y: number; width: number; height: number };
+    placedLabels?: Rect[];
+    /** Elements drawn as ellipses; edges end on the curve. */
+    ellipses?: ReadonlySet<string>;
+    diamonds?: ReadonlySet<string>;
   },
 ): Shape[] {
   const { fromId, toId, waypoints, rel, positions, sizes, centers, style } = params;
   if (rel.lineStyle === 'hidden') return [];
   const lateralOffset = params.lateralOffset ?? 0;
   const curve = params.curve ?? 'straight';
-  const labelBox = params.labelBox;
 
   const sPos = positions.get(fromId);
   const tPos = positions.get(toId);
@@ -71,12 +68,15 @@ export function drawLayeredEdge(
     .map((id) => centers.get(id))
     .filter((c): c is NodeCenter => c !== undefined)
     .map((c) => ({ x: c.cx, y: c.cy }));
+  if (alongLine({ x: sCx, y: sCy }, wpVec, { x: tCx, y: tCy })) wpVec.length = 0;
 
   const firstNext = wpVec[0] ?? { x: tCx, y: tCy };
   const lastPrev = wpVec[wpVec.length - 1] ?? { x: sCx, y: sCy };
 
-  const rawStart = rectClip(sCx, sCy, sSize.w, sSize.h, firstNext.x, firstNext.y);
-  const rawEnd = rectClip(tCx, tCy, tSize.w, tSize.h, lastPrev.x, lastPrev.y);
+  const clip = (id: string): typeof rectClip => (params.ellipses?.has(id) ? ellipseClip
+    : params.diamonds?.has(id) ? diamondClip : rectClip);
+  const rawStart = clip(fromId)(sCx, sCy, sSize.w, sSize.h, firstNext.x, firstNext.y);
+  const rawEnd = clip(toId)(tCx, tCy, tSize.w, tSize.h, lastPrev.x, lastPrev.y);
 
   // F2b — multi-edge spline separation. For a single edge (`lateralOffset === 0`)
   // the start/end stay exactly on the node boundary and the interior is just
@@ -93,6 +93,10 @@ export function drawLayeredEdge(
   const bowed = lateralOffset !== 0;
   const start = rawStart;
   const end = rawEnd;
+  const qualifiers = [
+    drawQualifier(fromId === rel.source ? rel.sourceQualifier : rel.targetQualifier, start, sPos, sSize, style),
+    drawQualifier(fromId === rel.source ? rel.targetQualifier : rel.sourceQualifier, end, tPos, tSize, style),
+  ].flat();
 
   const original: Vec[] = bowed
     ? separatedSplinePoints([start, ...wpVec, end], lateralOffset)
@@ -126,6 +130,7 @@ export function drawLayeredEdge(
 
   const shapes: Shape[] = [
     useBezier ? makeBezierPath(shortened, lineStyle) : makeLine(shortened, lineStyle),
+    ...qualifiers,
   ];
 
   // Marker direction uses the curve's TANGENT at the endpoint, not just the
@@ -152,18 +157,8 @@ export function drawLayeredEdge(
   const mid = midpoint(pointsArr);
 
   if (rel.label) {
-    // Phase 1 Step D3 — anchor on the engine-supplied collision-avoided box
-    // when present AND there's no perpendicular `lateralOffset` to worry
-    // about. For parallel edges (`lateralOffset !== 0`) we keep the legacy
-    // perpendicular-shift logic: it already separates labels of A↔B
-    // bidirectional pairs along the perpendicular axis, and the engine
-    // can't see that (it has no notion of which edges are parallel mates).
-    const useLabelBox = labelBox !== undefined && lateralOffset === 0;
-    const anchorPoint: Position = useLabelBox
-      ? { x: labelBox!.x + labelBox!.width / 2, y: labelBox!.y + labelBox!.height / 2 }
-      : mid;
     const labelPlacement = computeLabelPlacement(
-      anchorPoint,
+      mid,
       original,
       lateralOffset,
     );
@@ -172,9 +167,19 @@ export function drawLayeredEdge(
     // of the block still sits at the edge midpoint. Single-line labels keep
     // their previous y to preserve baseline-compatible positioning.
     const lines = rel.label.split('\n');
-    if (style.labelBeside && !useLabelBox && lateralOffset === 0) {
+    if (style.labelBeside && lateralOffset === 0) {
       const [a, b] = [original[0]!, original[original.length - 1]!];
       const flat = Math.abs(b.y - a.y) < Math.abs(b.x - a.x) * 0.2;
+      if (!flat && params.placedLabels && !params.labelPoint) {
+        const [w, h] = [measureText(rel.label, style.labelFontSize).width + 8, lines.length * style.labelFontSize * 1.2];
+        const spots = [0.5, 0.62, 0.38, 0.74, 0.26].map((t) => pointAt(pointsArr, t));
+        const rectAt = (p: Position): Rect => ({ x: p.x + 5, y: p.y - h / 2, w, h });
+        const clash = (p: Position): number => params.placedLabels!.filter((o) => rectsOverlap(o, rectAt(p))).length;
+        Object.assign(mid, spots.reduce((best, p) => (clash(p) < clash(best) ? p : best)));
+        params.placedLabels.push(rectAt(mid));
+      }
+      const point = params.labelPoint ? centers.get(params.labelPoint) : undefined;
+      if (point) Object.assign(mid, { x: point.cx, y: point.cy });
       labelPlacement.x = flat ? mid.x : mid.x + 7;
       labelPlacement.y = flat ? mid.y - (lines.length * style.labelFontSize * 1.2) / 2 - 3 : mid.y;
       labelPlacement.anchor = flat ? 'middle' : 'start';
@@ -224,6 +229,45 @@ export function drawLayeredEdge(
   }
 
   return shapes;
+}
+
+/**
+ * Edge between member rows (`Foo::a --> Bar::b`). Boxes side by side are
+ * joined across the gap; stacked ones around the outside, alternating sides.
+ */
+export function drawMemberEdge(
+  rel: EdgeAttrs, at: { from: Rect; to: Rect; index: number; style: EdgeStyle },
+): Shape[] {
+  if (rel.lineStyle === 'hidden') return [];
+  const { from, to, style } = at;
+  const start: Vec = { x: from.x, y: from.y + from.h / 2 };
+  const end: Vec = { x: to.x, y: to.y + to.h / 2 };
+  let [out, into] = [-1, -1];
+  if (from.x + from.w <= to.x) out = 1;
+  else if (to.x + to.w <= from.x) into = 1;
+  else if (at.index % 2 === 1) out = into = 1;
+  if (out > 0) start.x += from.w;
+  if (into > 0) end.x += to.w;
+  const bulge = out === into ? 40 + Math.floor(at.index / 2) * 16 : Math.max(24, Math.abs(end.x - start.x) / 2);
+  const [a] = shortenPolyline([start, { x: start.x + out, y: start.y }], markerLength(rel.sourceMarker), 0);
+  const [b] = shortenPolyline([end, { x: end.x + into, y: end.y }], markerLength(rel.targetMarker), 0);
+  const c1 = { x: start.x + out * bulge, y: start.y };
+  const c2 = { x: end.x + into * bulge, y: end.y };
+  const color = rel.lineColor ?? style.markerColor;
+  const mid = { x: (start.x + 3 * c1.x + 3 * c2.x + end.x) / 8, y: (start.y + end.y) / 2 };
+  const markers = [drawMarker(rel.sourceMarker, start, c1, color), drawMarker(rel.targetMarker, end, c2, color)];
+  return [
+    {
+      type: 'path',
+      d: `M ${fmt(a!.x)} ${fmt(a!.y)} C ${fmt(c1.x)} ${fmt(c1.y)}, ${fmt(c2.x)} ${fmt(c2.y)}, ${fmt(b!.x)} ${fmt(b!.y)}`,
+      style: resolveLineStyle(rel, rel.lineColor ?? style.color),
+    },
+    ...markers.filter((m): m is Shape => m !== null),
+    ...(rel.label ? [{
+      type: 'text', x: mid.x + 5, y: mid.y - (out === into ? 0 : 10), text: rel.label, anchor: 'start', baseline: 'middle',
+      font: { family: style.fontFamily, size: style.labelFontSize, color: rel.textColor ?? '#000' },
+    } satisfies Shape] : []),
+  ];
 }
 
 export function drawLayeredSelfLoop(
@@ -281,8 +325,8 @@ export function drawLayeredSelfLoop(
  * per-edge `rel.lineStyle` override (from PlantUML's inline `#<styleBlock>`):
  *
  * - `'bold'`   — solid stroke of width 2.
- * - `'dotted'` — short-dash dasharray (`2,2`), width 1.
- * - `'dashed'` — long-dash dasharray (`5,3`), width 1.
+ * - `'dotted'` — short-dash dasharray (`1,3`), width 1.
+ * - `'dashed'` — long-dash dasharray (`7,7`), width 1.
  * - `'solid'`  — plain stroke of width 1.
  *
  * When no override is set, falls back to the structural `rel.style`
@@ -300,9 +344,9 @@ function baseLineStyle(rel: EdgeAttrs, stroke: string): Style {
     case 'bold':
       return { stroke, strokeWidth: 2, fill: 'none' };
     case 'dotted':
-      return { stroke, strokeWidth: 1, strokeDasharray: '2,2', fill: 'none' };
+      return { stroke, strokeWidth: 1, strokeDasharray: '1,3', fill: 'none' };
     case 'dashed':
-      return { stroke, strokeWidth: 1, strokeDasharray: '5,3', fill: 'none' };
+      return { stroke, strokeWidth: 1, strokeDasharray: '7,7', fill: 'none' };
     case 'solid':
     default:
       return { stroke, strokeWidth: 1, fill: 'none' };
@@ -336,13 +380,19 @@ function computeLabelPlacement(
   return { x, y, anchor };
 }
 
-export function computeLateralOffsets<E extends { fromId: string; toId: string }>(
+/** Edges with routing points already have a course of their own. */
+export function computeLateralOffsets<E extends { fromId: string; toId: string; waypoints?: string[] }>(
   edges: E[],
   magnitude = 18,
 ): Map<E, number> {
   const pairKey = (a: string, b: string): string => (a < b ? `${a}|${b}` : `${b}|${a}`);
   const groups = new Map<string, E[]>();
+  const out = new Map<E, number>();
   for (const e of edges) {
+    if (e.waypoints && e.waypoints.length > 0) {
+      out.set(e, 0);
+      continue;
+    }
     const key = pairKey(e.fromId, e.toId);
     let g = groups.get(key);
     if (!g) {
@@ -351,7 +401,6 @@ export function computeLateralOffsets<E extends { fromId: string; toId: string }
     }
     g.push(e);
   }
-  const out = new Map<E, number>();
   for (const g of groups.values()) {
     if (g.length === 1) {
       out.set(g[0]!, 0);
@@ -359,7 +408,9 @@ export function computeLateralOffsets<E extends { fromId: string; toId: string }
     }
     const half = (g.length - 1) / 2;
     for (let i = 0; i < g.length; i++) {
-      out.set(g[i]!, (i - half) * magnitude);
+      // Opposite directions bow to the same side for the same sign.
+      const flip = g[i]!.fromId === g[0]!.fromId ? 1 : -1;
+      out.set(g[i]!, (i - half) * magnitude * flip);
     }
   }
   return out;
@@ -531,7 +582,32 @@ export function rectClip(
   return { x: cx + dx * t, y: cy + dy * t };
 }
 
-function midpoint(points: Array<[number, number]>): Position {
+/** Whether routing points add nothing to the straight line from `a` to `b`. */
+function alongLine(a: Vec, points: Vec[], b: Vec): boolean {
+  const [dx, dy] = [b.x - a.x, b.y - a.y];
+  const len = Math.hypot(dx, dy) || 1;
+  return points.every((p) => Math.abs((p.x - a.x) * dy - (p.y - a.y) * dx) / len < 1);
+}
+
+function diamondClip(cx: number, cy: number, w: number, h: number, tx: number, ty: number): Position {
+  const [dx, dy] = [tx - cx, ty - cy];
+  const len = Math.abs(dx) / (w / 2) + Math.abs(dy) / (h / 2);
+  return len <= 1 ? { x: cx, y: cy } : { x: cx + dx / len, y: cy + dy / len };
+}
+
+function ellipseClip(cx: number, cy: number, w: number, h: number, tx: number, ty: number): Position {
+  const [dx, dy] = [tx - cx, ty - cy];
+  const len = Math.hypot(dx / (w / 2), dy / (h / 2));
+  return len <= 1 ? { x: cx, y: cy } : { x: cx + dx / len, y: cy + dy / len };
+}
+
+const rectsOverlap = (a: Rect, b: Rect): boolean =>
+  a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+const midpoint = (points: Array<[number, number]>): Position => pointAt(points, 0.5);
+
+/** Point at fraction `t` of a polyline's length. */
+function pointAt(points: Array<[number, number]>, t: number): Position {
   if (points.length < 2) return { x: 0, y: 0 };
   const segLengths: number[] = [];
   let total = 0;
@@ -542,13 +618,13 @@ function midpoint(points: Array<[number, number]>): Position {
     segLengths.push(len);
     total += len;
   }
-  let target = total / 2;
+  let target = total * t;
   for (let i = 0; i < segLengths.length; i++) {
     if (target <= segLengths[i]!) {
-      const t = segLengths[i]! === 0 ? 0 : target / segLengths[i]!;
+      const f = segLengths[i]! === 0 ? 0 : target / segLengths[i]!;
       return {
-        x: points[i]![0] + (points[i + 1]![0] - points[i]![0]) * t,
-        y: points[i]![1] + (points[i + 1]![1] - points[i]![1]) * t,
+        x: points[i]![0] + (points[i + 1]![0] - points[i]![0]) * f,
+        y: points[i]![1] + (points[i + 1]![1] - points[i]![1]) * f,
       };
     }
     target -= segLengths[i]!;
@@ -622,6 +698,34 @@ function computeLabelDirectionTriangle(
   };
 }
 
+/**
+ * Draw a qualifier box against the border `at` lies on and move `at` to the
+ * far side of it, so the line starts there.
+ */
+function drawQualifier(text: string | undefined, at: Vec, pos: Position, size: BoxSize, style: EdgeStyle): Shape[] {
+  if (!text) return [];
+  const w = measureText(text, 14).width + 4;
+  const h = 18;
+  const near = (a: number, b: number): boolean => Math.abs(a - b) < 0.5;
+  let x = at.x - w / 2;
+  let y = at.y - h / 2;
+  if (near(at.x, pos.x)) at.x = x = pos.x - w;
+  else if (near(at.x, pos.x + size.w)) {
+    x = pos.x + size.w;
+    at.x = x + w;
+  } else if (at.y > pos.y + size.h / 2) {
+    y = pos.y + size.h;
+    at.y = y + h;
+  } else at.y = y = pos.y - h;
+  return [
+    { type: 'rect', x, y, w, h, style: { fill: '#F1F1F1', stroke: '#181818', strokeWidth: 0.5 } },
+    {
+      type: 'text', x: x + w / 2, y: y + h / 2, text, anchor: 'middle', baseline: 'middle',
+      font: { family: style.fontFamily, size: 14, color: '#000' },
+    },
+  ];
+}
+
 function multLabel(text: string, near: Vec, far: Vec, t: number, style: EdgeStyle): Shape {
   const dx = far.x - near.x;
   const dy = far.y - near.y;
@@ -634,6 +738,17 @@ function multLabel(text: string, near: Vec, far: Vec, t: number, style: EdgeStyl
       text,
       anchor: dx > 0 ? 'start' : 'end',
       baseline: 'alphabetic',
+      font: { family: style.fontFamily, size: style.labelFontSize, color: '#000' },
+    };
+  }
+  if (style.labelBeside) {
+    // On the other side of the line from the relationship label, clear of the marker.
+    const lines = text.split('\n').length;
+    const inward = Math.sign(dy);
+    const cy = near.y + inward * (14 + (lines - 1) * style.labelFontSize * 0.6);
+    const x = near.x + (dx / (dy || 1)) * (cy - near.y);
+    return {
+      type: 'text', x: x - 6, y: cy, text, anchor: 'end', baseline: 'middle',
       font: { family: style.fontFamily, size: style.labelFontSize, color: '#000' },
     };
   }

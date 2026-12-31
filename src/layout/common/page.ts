@@ -9,6 +9,27 @@ const PAD = 10;
 const recolor = (shapes: Shape[], color: string): Shape[] => shapes.map((s) =>
   (s.type === 'text' && (!s.font?.color || /^#0{3,6}$/.test(s.font.color)) ? { ...s, font: { ...s.font, color } } : s));
 
+/** `mainframe`: a border with the label in a tab at the top left. */
+function frame(scene: Scene, text: string): Scene {
+  const label = richText(text, 14);
+  const [m, tabH, tabW] = [5, label.h + 4, label.w + 16];
+  const [w, h] = [Math.max(scene.width, tabW + 20) + m * 2, scene.height + tabH + m * 2];
+  translateShapes(scene.children, m + (w - m * 2 - scene.width) / 2, m + tabH);
+  const line = { fill: 'none', stroke: '#000', strokeWidth: 1.5 };
+  return {
+    ...scene, width: w, height: h,
+    children: [
+      ...scene.children,
+      { type: 'rect', x: m, y: m, w: w - m * 2, h: h - m * 2, style: line },
+      {
+        type: 'polyline', style: line,
+        points: [[m + tabW, m], [m + tabW, m + tabH - 10], [m + tabW - 10, m + tabH], [m, m + tabH]],
+      },
+      ...label.draw(m + 3, m + tabH / 2, 'start'),
+    ],
+  };
+}
+
 /** Stack title, header, legend, caption and footer around a finished scene. */
 export function decoratePage(scene: Scene, page: PageElements | undefined): Scene {
   if (!page || Object.keys(page).length === 0) return scene;
@@ -58,5 +79,6 @@ export function decoratePage(scene: Scene, page: PageElements | undefined): Scen
   translateShapes(scene.children, (width - scene.width) / 2, top);
   y = top + scene.height;
   stack(below);
+  if (page.mainframe) return frame({ ...scene, width, height: Math.max(y, top + scene.height), children: [...scene.children, ...shapes] }, page.mainframe.text);
   return { ...scene, width, height: below.length > 0 ? y : top + scene.height, children: [...scene.children, ...shapes] };
 }

@@ -1,3 +1,4 @@
+import type { PageElements } from '../parser/common/page.js';
 import type { EndMarker, RelationDirection } from './class.js';
 import type { LabelBlock, NoteSide } from './usecase.js';
 
@@ -109,6 +110,10 @@ export interface ContainerNode {
   anchorLink?: number;
   /** `actor/` and `usecase/`: business variant with a slash through it. */
   business?: boolean;
+  /** `skinparam actorStyle`; a stick figure when absent. */
+  actorStyle?: 'awesome' | 'hollow';
+  /** Font of the name, e.g. from `skinparam ActorFontName`. */
+  fontFamily?: string;
   lineWidth?: number;
   /** Corner radius from `skinparam roundCorner`. */
   round?: number;
@@ -134,6 +139,10 @@ export interface ContainerRelationship {
 export interface ContainerAst {
   kind: 'component' | 'deployment' | 'object';
   title: string;
+  /** Header, caption and legend around the diagram. */
+  page?: PageElements;
+  background?: string;
+  arrowColor?: string;
   nodes: ContainerNode[];
   relationships: ContainerRelationship[];
   /** Optional bottom footer text. Supports Creole markup (`//italic//`,

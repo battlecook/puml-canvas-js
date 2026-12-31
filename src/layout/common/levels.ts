@@ -1,76 +1,121 @@
 import type { ClassRelationship } from '../../ast/class.js';
 import {
-  assignCoordinates,
   assignLayers,
   buildLayoutEdges,
   groupByLayer,
   insertDummies,
   minimizeCrossings,
   removeCycles,
+  type DrawableEdge,
 } from '../class/sugiyama.js';
-import { withRows } from './rows.js';
-import type { LevelResult } from './clusters.js';
-import type { BoxSize, NodeCenter, Position } from './types.js';
+import { measureText } from '../sequence/measure.js';
+import { alignLayers } from './coordinates.js';
+import { withRows, type Ports } from './rows.js';
+import type { LevelHints, LevelResult } from './clusters.js';
+import { anchorOffset, type BoxSize, type NodeCenter, type Position } from './types.js';
 
 export const PAGE_PAD = 16;
 const HORIZONTAL_GAP = 30;
-const VERTICAL_GAP = 30;
+const VERTICAL_GAP = 60;
 const LAYER_GAP = 60;
 const DUMMY_GAP = 12;
-const MAX_PAGE_W = 1200;
+const MIN_LABEL_GAP = 18;
+const MARKUP = /\*\*|\/\/|""|__|<[^<>]+>/g;
 
 /** Lay out one level of boxes, `PAGE_PAD` included on every side. */
 export function layoutLevel(
   ids: string[], sizes: Map<string, BoxSize>, rels: ClassRelationship[], direction: 'TB' | 'LR',
+  hints: LevelHints = {},
 ): LevelResult {
-  const grid = (i: string[], s: Map<string, BoxSize>): LevelResult =>
-    layoutGrid(i, s, direction === 'LR' ? 0 : MAX_PAGE_W);
-  if (rels.length === 0) return grid(ids, sizes);
-  return withRows(ids, sizes, rels, direction, (i, s, r) =>
-    (r.length === 0 ? grid(i, s) : layoutLayered(i, s, r, direction)));
+  const { outward = new Set<string>(), attach, looseInOneRow = false } = hints;
+  const linked = new Set(rels.flatMap((r) => [r.source, r.target]));
+  const joined = ids.filter((id) => linked.has(id));
+  const loose = ids.filter((id) => !linked.has(id) && !outward.has(id));
+  // Boxes only connected to something outside share one rank.
+  const outer = ids.filter((id) => !linked.has(id) && outward.has(id));
+  const parts = components(joined, rels).map((part) =>
+    withRows(part, sizes, rels.filter((r) => part.includes(r.source)), direction, (i, s, r, ports) =>
+      (r.length === 0 ? layoutGrid(i, s, direction) : layoutLayered(i, s, r, direction, ports)), attach));
+  if (outer.length > 0) parts.push(layoutGrid(outer, sizes, direction, outer.length));
+  // Boxes without relationships form a block of their own after the graphs.
+  if (loose.length > 0 || parts.length === 0) {
+    parts.push(layoutGrid(loose, sizes, direction, looseInOneRow ? Math.max(1, loose.length) : undefined));
+  }
+  return sideBySide(parts, direction);
 }
 
-function layoutGrid(ids: string[], sizes: Map<string, BoxSize>, maxWidth: number): LevelResult {
-  type Row = { startIdx: number; widths: number[]; height: number };
-  const rows: Row[] = [];
-  let curRow: Row = { startIdx: 0, widths: [], height: 0 };
-  let curRowWidth = 0;
-
-  for (let i = 0; i < ids.length; i++) {
-    const sz = sizes.get(ids[i]!)!;
-    const widthIfAdded =
-      curRow.widths.length === 0 ? sz.w : curRowWidth + HORIZONTAL_GAP + sz.w;
-    if (curRow.widths.length > 0 && widthIfAdded > maxWidth - PAGE_PAD * 2) {
-      rows.push(curRow);
-      curRow = { startIdx: i, widths: [sz.w], height: sz.h };
-      curRowWidth = sz.w;
-    } else {
-      curRow.widths.push(sz.w);
-      curRow.height = Math.max(curRow.height, sz.h);
-      curRowWidth = widthIfAdded;
+/** Connected groups, in order of first appearance. */
+function components(ids: string[], rels: ClassRelationship[]): string[][] {
+  const group = new Map(ids.map((id) => [id, new Set([id])]));
+  for (const r of rels) {
+    const a = group.get(r.source);
+    const b = group.get(r.target);
+    if (!a || !b || a === b) continue;
+    for (const id of b) {
+      a.add(id);
+      group.set(id, a);
     }
   }
-  if (curRow.widths.length > 0) rows.push(curRow);
+  return [...new Set(group.values())].map((g) => ids.filter((id) => g.has(id)));
+}
 
+/** Place independent drawings next to each other (below each other in LR mode). */
+function sideBySide(parts: LevelResult[], direction: 'TB' | 'LR'): LevelResult {
+  if (parts.length === 1) return parts[0]!;
+  const lr = direction === 'LR';
   const positions = new Map<string, Position>();
-  let cursorY = PAGE_PAD;
-  let totalW = PAGE_PAD * 2;
-  for (const row of rows) {
-    let cursorX = PAGE_PAD;
-    for (let k = 0; k < row.widths.length; k++) {
-      const idx = row.startIdx + k;
-      positions.set(ids[idx]!, { x: cursorX, y: cursorY });
-      cursorX += row.widths[k]! + (k < row.widths.length - 1 ? HORIZONTAL_GAP : 0);
-    }
-    totalW = Math.max(totalW, cursorX + PAGE_PAD);
-    cursorY += row.height + VERTICAL_GAP;
-  }
+  const centers = new Map<string, NodeCenter>();
+  const drawable: DrawableEdge[] = [];
+  let [dx, dy, width, height] = [0, 0, 0, 0];
+  parts.forEach((part, i) => {
+    for (const [id, p] of part.positions) positions.set(id, { x: p.x + dx, y: p.y + dy });
+    // Routing points are only unique within one part.
+    const name = (id: string): string => (part.positions.has(id) ? id : `P${i}:${id}`);
+    for (const [id, c] of part.centers ?? []) centers.set(name(id), { cx: c.cx + dx, cy: c.cy + dy });
+    for (const e of part.drawable ?? []) drawable.push({ ...e, waypoints: e.waypoints.map(name), ...(e.labelPoint ? { labelPoint: name(e.labelPoint) } : {}) });
+    width = Math.max(width, dx + part.width);
+    height = Math.max(height, dy + part.height);
+    if (lr) dy += part.height - PAGE_PAD * 2 + HORIZONTAL_GAP;
+    else dx += part.width - PAGE_PAD * 2 + HORIZONTAL_GAP;
+  });
+  return { positions, centers, drawable, width, height };
+}
 
-  return {
-    positions,
-    width: totalW,
-    height: cursorY - VERTICAL_GAP + PAGE_PAD,
+/** Near-square grid, filled row by row (column by column in LR mode). */
+function layoutGrid(
+  ids: string[], sizes: Map<string, BoxSize>, direction: 'TB' | 'LR', per = Math.ceil(Math.sqrt(ids.length)),
+): LevelResult {
+  const lr = direction === 'LR';
+  const cells = ids.map((id, i) => {
+    const [line, at] = [Math.floor(i / per), i % per];
+    return { id, size: sizes.get(id)!, col: lr ? line : at, row: lr ? at : line };
+  });
+  const starts = (key: 'col' | 'row', dim: 'w' | 'h', gap: number): { at: number[]; size: number[]; end: number } => {
+    const size: number[] = [];
+    for (const c of cells) size[c[key]] = Math.max(size[c[key]] ?? 0, c.size[dim]);
+    let pos = PAGE_PAD;
+    const at = size.map((s) => {
+      const start = pos;
+      pos += s + gap;
+      return start;
+    });
+    return { at, size, end: size.length > 0 ? pos - gap + PAGE_PAD : PAGE_PAD * 2 };
   };
+  const cols = starts('col', 'w', HORIZONTAL_GAP);
+  const rows = starts('row', 'h', VERTICAL_GAP);
+  return {
+    positions: new Map(cells.map((c) => [c.id, {
+      x: cols.at[c.col]! + (cols.size[c.col]! - c.size.w) / 2,
+      y: rows.at[c.row]! + (rows.size[c.row]! - c.size.h) / 2,
+    }])),
+    width: cols.end,
+    height: rows.end,
+  };
+}
+
+/** Ranks an arrow spans: one less than its dashes, so `--->` is one longer than `-->`. */
+function rankSpan(rel: ClassRelationship): number {
+  return Math.max(1, (rel.arrowToken.match(/[-.=~]/g) ?? []).length - 1);
 }
 
 function layoutLayered(
@@ -78,91 +123,73 @@ function layoutLayered(
   sizes: Map<string, BoxSize>,
   relationships: ClassRelationship[],
   direction: 'TB' | 'LR',
+  ports: Ports,
 ): LevelResult {
   const edges = buildLayoutEdges(relationships);
   removeCycles(nodeIds, edges);
-  const baseLayers = assignLayers(nodeIds, edges);
+  // Labels get ranks of their own halfway between the boxes.
+  const steps = relationships.some((r) => r.label) ? 2 : 1;
+  const layers = assignLayers(nodeIds, edges, (e) => rankSpan(e.rel) * steps);
+  const dummy = insertDummies(nodeIds, edges, layers);
 
-  const dummy = insertDummies(nodeIds, edges, baseLayers);
-  const initialGroups = groupByLayer(dummy.extendedNodeIds, dummy.layers);
-  const ordered = minimizeCrossings(initialGroups, dummy.segments);
-
-  // In LR mode the rank axis runs left-to-right, so each rank is a column and
-  // the per-rank extent is the column's WIDTH (max node width). In TB mode it
-  // runs top-to-bottom, so each rank is a row and the per-rank extent is the
-  // row's HEIGHT (max node height). Mirrors the usecase layered implementation.
+  // Ranks advance along X in LR mode and along Y otherwise; `along` is the
+  // extent in rank direction, `across` the one within a rank.
   const lr = direction === 'LR';
-  const rankExtent = ordered.map((layer) => {
-    let v = 0;
-    for (const id of layer) {
-      if (dummy.dummyIds.has(id)) continue;
-      const sz = sizes.get(id)!;
-      const ext = lr ? sz.w : sz.h;
-      if (ext > v) v = ext;
-    }
-    return v;
-  });
+  const labels = new Map<string, { w: number; h: number }>();
+  for (const e of dummy.drawable) {
+    if (!e.rel.label || e.waypoints.length === 0) continue;
+    const middle = Math.floor((e.waypoints.length - 1) / 2);
+    e.labelPoint = e.waypoints[middle - middle % 2]!;
+    const lines = e.rel.label.split(/\\n|\n/);
+    labels.set(e.labelPoint, {
+      w: Math.max(...lines.map((t) => measureText(t.replace(MARKUP, ''), 13).width)) + 12, h: lines.length * 16,
+    });
+  }
+  const sizeOf = (id: string): { w: number; h: number } =>
+    (dummy.dummyIds.has(id) ? labels.get(id) ?? { w: 0, h: 0 } : sizes.get(id)!);
+  const along = (id: string): number => (lr ? sizeOf(id).w : sizeOf(id).h);
+  const across = (id: string): number => (lr ? sizeOf(id).h : sizeOf(id).w);
+  /** The line passes left of its label, or below it in LR mode. */
+  const linePort = (id: string): number => (labels.has(id) ? (lr ? across(id) / 2 : 2 - across(id) / 2) : 0);
 
-  // In LR mode the within-layer axis is vertical, so widthOf becomes the
-  // per-node HEIGHT (nodes stack vertically within a column).
-  const coords = assignCoordinates({
-    orderedLayers: ordered,
+  const ordered = minimizeCrossings(groupByLayer(dummy.extendedNodeIds, dummy.layers), dummy.segments);
+  const aligned = alignLayers({
+    layers: ordered,
     segments: dummy.segments,
-    widthOf: (id) => {
-      const sz = sizes.get(id);
-      if (!sz) return 0;
-      return lr ? sz.h : sz.w;
+    extent: across,
+    gap: (a, b) => (dummy.dummyIds.has(a) || dummy.dummyIds.has(b) ? DUMMY_GAP : HORIZONTAL_GAP),
+    port: (id, seg) => {
+      if (dummy.dummyIds.has(id)) return linePort(id);
+      const rel = dummy.drawable[seg.parentEdgeIdx]!.rel;
+      const at = ports.get(rel);
+      if (!at) return lr ? 0 : anchorOffset(sizes.get(id)!);
+      return id === rel.source ? at.source : id === rel.target ? at.target : 0;
     },
-    dummyIds: dummy.dummyIds,
-    horizontalGap: HORIZONTAL_GAP,
-    dummyGap: DUMMY_GAP,
+    weight: (id) => (dummy.dummyIds.has(id) ? 4 : 1),
   });
-  const maxInLayer = coords.maxLayerWidth > 0 ? coords.maxLayerWidth : 0;
 
   const positions = new Map<string, Position>();
   const centers = new Map<string, NodeCenter>();
-
-  // `rankCursor` walks along the rank axis (Y for TB, X for LR).
-  let rankCursor = PAGE_PAD;
-  for (let l = 0; l < ordered.length; l++) {
-    const layer = ordered[l]!;
-    const extent = rankExtent[l]!;
+  let rank = PAGE_PAD;
+  const extents = ordered.map((layer) => Math.max(...layer.map(along)));
+  // A rank of labels takes its height out of the gap around it.
+  const gapAfter = (l: number): number => (steps === 1 ? LAYER_GAP
+    : Math.max(MIN_LABEL_GAP, (LAYER_GAP - extents[l % 2 === 1 ? l : l + 1]!) / 2));
+  ordered.forEach((layer, l) => {
+    const extent = extents[l]!;
     for (const id of layer) {
-      const inLayer = PAGE_PAD + coords.centerX.get(id)!;
-      const isDummy = dummy.dummyIds.has(id);
-      if (lr) {
-        // LR: rank axis is X, within-layer axis is Y.
-        const cx = rankCursor + extent / 2;
-        const cy = inLayer;
-        if (isDummy) {
-          centers.set(id, { cx, cy });
-        } else {
-          const sz = sizes.get(id)!;
-          positions.set(id, { x: rankCursor + (extent - sz.w) / 2, y: cy - sz.h / 2 });
-          centers.set(id, { cx: rankCursor + extent / 2, cy });
-        }
-      } else {
-        const cx = inLayer;
-        const cy = rankCursor + extent / 2;
-        if (isDummy) {
-          centers.set(id, { cx, cy });
-        } else {
-          const sz = sizes.get(id)!;
-          positions.set(id, { x: cx - sz.w / 2, y: rankCursor });
-          centers.set(id, { cx, cy: rankCursor + sz.h / 2 });
-        }
-      }
+      const [m, n] = [rank + extent / 2, PAGE_PAD + aligned.center.get(id)! + linePort(id)];
+      const c = lr ? { cx: m, cy: n } : { cx: n, cy: m };
+      centers.set(id, c);
+      const s = sizes.get(id);
+      if (s && !dummy.dummyIds.has(id)) positions.set(id, { x: c.cx - s.w / 2, y: c.cy - s.h / 2 });
     }
-    rankCursor += extent + LAYER_GAP;
-  }
+    rank += extent + (l < ordered.length - 1 ? gapAfter(l) : 0);
+  });
 
-  const rankSpan = rankCursor - LAYER_GAP + PAGE_PAD;
-  const inLayerSpan = maxInLayer + PAGE_PAD * 2;
+  const rankExtent = rank + PAGE_PAD;
+  const span = aligned.extent + PAGE_PAD * 2;
   return {
-    positions,
-    centers,
-    drawable: dummy.drawable,
-    width: lr ? rankSpan : inLayerSpan,
-    height: lr ? inLayerSpan : rankSpan,
+    positions, centers, drawable: dummy.drawable, width: lr ? rankExtent : span, height: lr ? span : rankExtent,
   };
 }

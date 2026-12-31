@@ -1,6 +1,7 @@
 /**
  * Source-level helpers shared by the diagram parsers.
  */
+import { formatGradient, type Gradient } from '../../scene/paint.js';
 
 /**
  * Blank out constructs that carry no diagram content but whose inner lines
@@ -35,14 +36,17 @@ export function expandNewlines(s: string): string {
 }
 
 /**
- * Convert a PlantUML colour token to a CSS colour: `#pink` → `pink`,
- * `#FFF` / `FFF` → `#FFF`. Gradients (`#red/white`, `#a\b`, `#a|b`, `#a-b`)
- * collapse to their first stop because the scene model has flat fills only.
+ * Convert a PlantUML colour token to a paint value: `#pink` → `pink`,
+ * `#FFF` / `FFF` → `#FFF`, `#red/white` → a gradient (see `scene/paint.ts`).
  */
 export function cssColor(raw: string): string {
-  const body = raw.trim().replace(/^#/, '').split(/[\\/|-]/)[0]!.trim();
-  if (/^(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(body)) return `#${body}`;
-  return body.toLowerCase();
+  const one = (token: string): string => {
+    const body = token.trim().replace(/^#/, '');
+    return /^(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(body) ? `#${body}` : body.toLowerCase();
+  };
+  const stops = /^#?(\w+)([\\/|-])#?(\w+)$/.exec(raw.trim());
+  if (!stops) return one(raw.split(/[\\/|-]/)[0]!);
+  return formatGradient({ dir: stops[2] as Gradient['dir'], from: one(stops[1]!), to: one(stops[3]!) });
 }
 
 export type NoteSide = 'left' | 'right' | 'top' | 'bottom';
@@ -55,10 +59,14 @@ export interface DiagramNote {
   alias?: string;
   /** Element the note is attached to (`note left of X`). */
   target?: string;
+  /** Row of the target the note points at (`note right of A::counter`). */
+  member?: string;
   /** Index of the relationship/transition for `note on link`. */
   link?: number;
   /** Elements joined to an aliased note with an explicit line. */
   connections: string[];
+  /** The `connections` written after the note (`N1 .. Foo`), which go below it. */
+  below?: string[];
   color?: string;
 }
 

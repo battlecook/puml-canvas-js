@@ -1,11 +1,13 @@
 import type { DiagramNote } from '../parser/common/source.js';
+import type { PageElements } from '../parser/common/page.js';
+import type { ContainerNode, MapEntry } from './container.js';
 
 export type ClassKind =
   | 'class' | 'interface' | 'enum' | 'abstract' | 'annotation' | 'record'
   | 'entity' | 'exception' | 'metaclass' | 'protocol' | 'stereotype' | 'struct' | 'dataclass'
   | 'object' | 'json'
   /** Drawn as a bare symbol rather than a box. */
-  | 'circle' | 'diamond';
+  | 'circle' | 'lollipop' | 'diamond' | 'point' | 'element';
 
 export type Visibility = 'public' | 'private' | 'protected' | 'package' | 'none';
 
@@ -45,6 +47,17 @@ export interface ClassDecl {
   stereotype: string;
   /** Custom badge from `<< (S,#FF7700) Name >>`. */
   spot?: { letter: string; color: string };
+  /** Type parameters (`K, V` in `Map<K, V>`), drawn in a box on the corner. */
+  generic?: string;
+  /** Key/value rows of a `json` or `map` element. */
+  entries?: MapEntry[];
+  /** `$tags` used by `hide`, `remove` and `restore`. */
+  tags?: string[];
+  /** Keeps its place in the layout but is not drawn. */
+  hidden?: boolean;
+  /** Parts switched off by `hide members`, `hide circle`, … */
+  hide?: { circle?: boolean; stereotype?: boolean; fields?: boolean; methods?: boolean };
+  textColor?: string;
   members: ClassMember[];
   enumConstants: EnumConstant[];
   /**
@@ -71,17 +84,18 @@ export interface ClassDecl {
    *   `line.bold`        → borderStyle = 'bold'
    *   `line.dashed[:c]`  → borderStyle = 'dashed' (+ optional borderColor)
    *   `line.dotted[:c]`  → borderStyle = 'dotted' (+ optional borderColor)
-   *   `header:<c>[/<c>]` → headerFill (single color) or headerGradient (two-stop)
+   *   `header:<color>`   → headerFill
+   *   `text:<color>`     → textColor
    *   bare `#<color>`    → fill
-   *   `back:c1|c2`       → headerGradient-style background gradient (we keep
-   *                        the first color as `fill` and stash the second).
+   * Fills may be gradients (`red/white`), see `scene/paint.ts`.
    */
   fill?: string;
   borderColor?: string;
   borderStyle?: 'solid' | 'dashed' | 'dotted' | 'bold';
   headerFill?: string;
-  headerGradient?: [string, string];
-  fillGradient?: [string, string];
+  round?: number;
+  /** Actor, use case, component, … mixed into the diagram (`allowmixing`); kind `element`. */
+  element?: ContainerNode;
 }
 
 export type RelationKind =
@@ -95,6 +109,10 @@ export type RelationKind =
 export type EndMarker =
   | 'none'
   | 'arrow'
+  /** An arrow head that ends on a small circle (`->o`). */
+  | 'arrow-circle'
+  /** A crossed circle, the start of a lost or found transition (`x->` between states). */
+  | 'circle-cross'
   | 'triangle'
   | 'diamond-filled'
   | 'diamond-open'
@@ -119,6 +137,14 @@ export interface ClassRelationship {
   target: string;
   sourceMult: string;
   targetMult: string;
+  /** Qualifier box at an end: `Shop [customerId: long] --> Customer`. */
+  sourceQualifier?: string;
+  targetQualifier?: string;
+  /** Member an end points at (`Foo::field1`). */
+  sourceMember?: string;
+  targetMember?: string;
+  /** Visibility marker in front of the label (`: -entries`). */
+  labelVisibility?: Visibility;
   arrowToken: string;
   kind: RelationKind;
   style: 'solid' | 'dashed';
@@ -176,6 +202,12 @@ export interface ClassAst {
   classes: ClassDecl[];
   relationships: ClassRelationship[];
   hideEmptyMembers: boolean;
+  /** Header, footer, caption and legend; the title is `title`. */
+  page?: PageElements;
+  background?: string;
+  arrowColor?: string;
+  /** `skinparam classAttributeIconSize 0`: `+ - # ~` as text, not icons. */
+  textVisibility?: boolean;
   /** Notes in source order; absent when the diagram has none. */
   notes?: DiagramNote[];
   /**

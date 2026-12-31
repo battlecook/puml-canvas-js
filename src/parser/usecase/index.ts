@@ -8,6 +8,7 @@ import type {
   UseCaseAst,
 } from '../../ast/usecase.js';
 import { parseRelationship } from '../class/relationships.js';
+import { extractPage } from '../common/page.js';
 import { extractSkinparams } from '../skinparams.js';
 
 /**
@@ -99,7 +100,6 @@ function parseLabelBlocks(label: string): LabelBlock[] | null {
 
 const WRAPPER = /^@(start|end)\w+/i;
 const LINE_COMMENT = /^\s*'/;
-const TITLE = /^title\s+(.+)\s*$/i;
 // `allowmixing` toggles PlantUML's "mix data types" mode that lets a use-case
 // diagram embed `json`/`yaml`/etc. blocks. We silently accept the directive
 // (it's a no-op flag on its own) and downstream parsing recognises the
@@ -419,6 +419,10 @@ export function parseUseCase(source: string): UseCaseAst {
     containers: [],
     relationships: [],
   };
+  const extracted = extractPage(source);
+  const { title, ...page } = extracted.page;
+  if (title) ast.title = title.text;
+  if (Object.keys(page).length > 0) ast.page = page;
   const byId = new Map<string, UCNode>();
   const containerStack: UCContainer[] = [];
   let anonCounter = 0;
@@ -431,7 +435,7 @@ export function parseUseCase(source: string): UseCaseAst {
     anchorSide: 'left' | 'right' | 'top' | 'bottom';
     bodyLines: string[];
   } | null = null;
-  const rawLines = source.split(/\r\n|\r|\n/);
+  const rawLines = extracted.source.split(/\r\n|\r|\n/);
   const { lines: skinned, skin } = extractSkinparams(rawLines);
   // Join physical lines that fall inside an unterminated `"..."` so the
   // declaration regexes see one logical line. The joined separator is a real
@@ -511,11 +515,8 @@ export function parseUseCase(source: string): UseCaseAst {
     if (LINE_COMMENT.test(text)) continue;
     if (WRAPPER.test(text)) continue;
 
-    const tm = TITLE.exec(text);
-    if (tm) {
-      ast.title = tm[1]!.trim();
-      continue;
-    }
+    // Only the first page is drawn.
+    if (/^newpage\b/i.test(text)) break;
 
     if (DIRECTION_LR.test(text)) {
       ast.direction = 'LR';
@@ -615,9 +616,12 @@ export function parseUseCase(source: string): UseCaseAst {
       continue;
     }
     if ((m = CONTAINER_OPEN.exec(text))) {
-      const label = (m[2] ?? m[3] ?? '').trim();
+      const label = unescapeLabel((m[2] ?? m[3] ?? '').trim());
       const id = m[4] ?? (label || `__uc_container_${anonCounter++}`);
-      const container: UCContainer = { id, label, childIds: [] };
+      const outer = containerStack[containerStack.length - 1];
+      const container: UCContainer = {
+        id, label, childIds: [], shape: m[1]!.toLowerCase(), ...(outer ? { parentId: outer.id } : {}),
+      };
       ast.containers.push(container);
       containerStack.push(container);
       continue;
@@ -805,6 +809,7 @@ export function parseUseCase(source: string): UseCaseAst {
       // the source"). When the source-order arrow is reversed (`<-left-`),
       // the hint still refers to the visual source after normalization, so
       // we preserve it verbatim without flipping.
+      if (reverse) ucRel.headFirst = true;
       if (rel.direction) ucRel.direction = rel.direction;
       // Inline `#<styleBlock>` tokens are independent of arrow direction —
       // they describe how the line is drawn, not which end it points at —

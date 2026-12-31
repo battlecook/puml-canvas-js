@@ -1,5 +1,13 @@
 import { describe, it, expect } from 'vitest';
 import { compile } from '../../src/index.js';
+import type { Scene, Shape } from '../../src/scene/types.js';
+
+type Of<T extends Shape['type']> = Extract<Shape, { type: T }>;
+const all = <T extends Shape['type']>(scene: Scene, type: T): Array<Of<T>> =>
+  scene.children.filter((s): s is Of<T> => s.type === type);
+const textAt = (scene: Scene, text: string): Of<'text'> => all(scene, 'text').find((t) => t.text === text)!;
+/** Body, arms and legs of the stick figures. */
+const limbs = (scene: Scene): Array<Of<'line'>> => all(scene, 'line').filter((l) => l.style?.strokeWidth === 0.5);
 
 describe('use case layout', () => {
   it('renders two actors, two usecases, two arrows for the mixed-declaration form', () => {
@@ -72,10 +80,7 @@ describe('use case layout', () => {
     // styled with the actor stroke color (#222). Layered edges between nodes
     // also use `line` shapes but with the lighter edge color (#444), so we
     // filter on the stick-figure stroke specifically.
-    const stickStrokes = scene.children.filter(
-      (s) => s.type === 'line' && s.style?.stroke === '#222',
-    );
-    expect(stickStrokes).toHaveLength(0);
+    expect(limbs(scene)).toHaveLength(0);
 
     // Display labels still resolve.
     const texts = scene.children
@@ -86,59 +91,29 @@ describe('use case layout', () => {
   });
 
   it('falls back to stick-figure actors when actorStyle is absent (default)', () => {
-    const scene = compile([
-      '@startuml',
-      ':User: --> (Use)',
-      '"Main Admin" as Admin',
-      '@enduml',
-    ].join('\n'));
-
-    // Stick-figure actors emit `line` shapes (body / arms / legs) styled with
-    // the dark stroke color. With 2 actors we expect 4 stick lines apiece.
-    const stickStrokes = scene.children.filter(
-      (s) => s.type === 'line' && s.style?.stroke === '#222',
-    );
-    expect(stickStrokes.length).toBeGreaterThanOrEqual(4);
+    const scene = compile('@startuml\n:User: --> (Use)\n"Main Admin" as Admin\n@enduml');
+    // Body, arms and two legs for each of the two actors.
+    expect(limbs(scene)).toHaveLength(8);
   });
 
-  it('renders actors as empty-headed stick figures with thicker strokes when actorStyle=Hollow', () => {
+  it('renders actors as an outlined figure when actorStyle=Hollow', () => {
     const scene = compile([
       '@startuml',
       'skinparam actorStyle Hollow',
       ':User: --> (Use)',
       '"Main Admin" as Admin',
-      '"Use the application" as (Use)',
       'Admin --> (Admin the application)',
       '@enduml',
     ].join('\n'));
-
-    // Each actor head is an empty (white-filled) circle with r >= 8. With two
-    // actors we expect at least two such heads.
-    const hollowHeads = scene.children.filter(
-      (s) =>
-        s.type === 'circle' &&
-        (s.style?.fill === '#FFFFFF' || s.style?.fill === 'white') &&
-        s.r >= 8,
-    );
-    expect(hollowHeads.length).toBeGreaterThanOrEqual(2);
-
-    // Stick-figure body/arm/legs: at least 4 line shapes per actor, styled
-    // with the actor stroke color (#222) and a strokeWidth > 1 (thicker than
-    // the default stickman's 1).
-    const thickStickLines = scene.children.filter(
-      (s) =>
-        s.type === 'line' &&
-        s.style?.stroke === '#222' &&
-        (s.style?.strokeWidth ?? 0) > 1,
-    );
-    expect(thickStickLines.length).toBeGreaterThanOrEqual(8);
-
-    // Labels still render below the figures.
-    const texts = scene.children
-      .filter((s) => s.type === 'text')
-      .map((s) => (s as { text: string }).text);
-    expect(texts).toContain('User');
-    expect(texts).toContain('Main Admin');
+    expect(limbs(scene)).toHaveLength(0);
+    const heads = all(scene, 'circle');
+    expect(heads).toHaveLength(2);
+    const bodies = all(scene, 'polygon').filter((p) => p.points.length === 13);
+    for (const h of heads) {
+      const body = bodies.find((b) => Math.abs(b.points[6]![0] - h.cx) < 0.01)!;
+      expect(body).toBeDefined();
+      expect(Math.min(...body.points.map((q) => q[1]))).toBeGreaterThan(h.cy + h.r);
+    }
   });
 
   it('renders a multi-line usecase label as an ELLIPSE with horizontal separators', () => {
@@ -233,12 +208,12 @@ describe('use case layout', () => {
     const priorText = rowYs.find((r) => r.text === 'And you can add titles:');
     expect(priorText).toBeDefined();
     expect(conclusionText!.y - priorText!.y).toBeGreaterThanOrEqual(MIN_GAP);
-    // The dotted separator line that pairs with the title comes right after.
-    const dotted = scene.children.find(
-      (s) => s.type === 'line' && s.style?.strokeDasharray,
-    ) as { y1: number } | undefined;
-    expect(dotted).toBeDefined();
-    expect(dotted!.y1).toBeGreaterThan(conclusionText!.y);
+    // The dotted rule runs on both sides of its title, not through it.
+    const dotted = all(scene, 'line').filter((l) => l.style?.strokeDasharray);
+    expect(dotted).toHaveLength(2);
+    for (const l of dotted) expect(l.y1).toBeCloseTo(conclusionText!.y, 0);
+    expect(dotted[0]!.x2).toBeLessThan(textAt(scene, 'Conclusion').x);
+    expect(dotted[1]!.x1).toBeGreaterThan(textAt(scene, 'Conclusion').x);
   });
 
   it('splits an arrow label containing \\n escapes into stacked text shapes', () => {
@@ -278,16 +253,8 @@ describe('use case layout', () => {
   });
 
   it('treats actorStyle=stickman as the default (no silhouette)', () => {
-    const scene = compile([
-      '@startuml',
-      'skinparam actorStyle stickman',
-      ':User: --> (Use)',
-      '@enduml',
-    ].join('\n'));
-    const stickStrokes = scene.children.filter(
-      (s) => s.type === 'line' && s.style?.stroke === '#222',
-    );
-    expect(stickStrokes.length).toBeGreaterThanOrEqual(4);
+    const scene = compile('@startuml\nskinparam actorStyle stickman\n:User: --> (Use)\n@enduml');
+    expect(limbs(scene)).toHaveLength(4);
   });
 
   it('renders notes as folded-corner polygons with multi-line text and dashed connectors', () => {
@@ -449,82 +416,16 @@ describe('use case layout', () => {
     ).toBeUndefined();
   });
 
-  it('word-wraps a long single-line block note body into multiple text shapes', () => {
-    // Bug-fix regression: when a block note's body is a single long line,
-    // it must wrap on word boundaries into multiple rendered lines so the
-    // note box stays compact instead of extending far past the anchor.
+  it('keeps a long note line on one line, as PlantUML does without a wrap width', () => {
     const scene = compile([
       '@startuml',
-      ':Main Admin: as Admin',
       '(Use the application) as (Use)',
-      'User -> (Start)',
-      'User --> (Use)',
-      'Admin ---> (Use)',
-      'note right of Admin : This is an example.',
       'note right of (Use)',
       '  A note can also be on several lines',
       'end note',
-      'note "This note is connected\\nto several objects." as N2',
-      '(Start) .. N2',
-      'N2 .. (Use)',
       '@enduml',
     ].join('\n'));
-
-    // The single long line in `note right of (Use)` must wrap into at LEAST
-    // two text shapes. We identify wrap fragments by checking that each text
-    // shape's content is a non-empty substring of the original body — this
-    // is robust against the exact word-boundary the wrap chooses.
-    const fullBody = 'A note can also be on several lines';
-    const wrapFragments = scene.children.filter(
-      (s) =>
-        s.type === 'text' &&
-        (s as { text: string }).text !== fullBody &&
-        (s as { text: string }).text.length > 0 &&
-        fullBody.includes((s as { text: string }).text) &&
-        // Reject substrings that are also substrings of OTHER body strings in
-        // the scene (e.g. the "This is an example." attached note). Each
-        // wrap fragment must contain at least one word from the long body
-        // that doesn't appear in any other note body.
-        ((s as { text: string }).text.includes('A note') ||
-          (s as { text: string }).text.includes('several') ||
-          (s as { text: string }).text.includes('be on') ||
-          (s as { text: string }).text.includes('can also') ||
-          (s as { text: string }).text.includes('lines')),
-    );
-    expect(wrapFragments.length).toBeGreaterThanOrEqual(2);
-
-    // The full unwrapped line must NOT appear as a single text shape.
-    expect(
-      scene.children.find(
-        (s) =>
-          s.type === 'text' && (s as { text: string }).text === fullBody,
-      ),
-    ).toBeUndefined();
-
-    // Short note bodies must still render as a single text shape.
-    expect(
-      scene.children.find(
-        (s) =>
-          s.type === 'text' &&
-          (s as { text: string }).text === 'This is an example.',
-      ),
-    ).toBeDefined();
-    // Explicit `\n` boundaries in the free-standing note are preserved as
-    // separate text shapes (not joined, not further wrapped).
-    expect(
-      scene.children.find(
-        (s) =>
-          s.type === 'text' &&
-          (s as { text: string }).text === 'This note is connected',
-      ),
-    ).toBeDefined();
-    expect(
-      scene.children.find(
-        (s) =>
-          s.type === 'text' &&
-          (s as { text: string }).text === 'to several objects.',
-      ),
-    ).toBeDefined();
+    expect(textAt(scene, 'A note can also be on several lines')).toBeDefined();
   });
 
   it('attached notes render a triangular tail toward the anchor and sit beside it', () => {
@@ -670,16 +571,8 @@ describe('use case layout', () => {
     expect(userText!.y).toBeLessThan(adminText!.y);
     expect(startText!.y).toBeLessThan(useText!.y);
 
-    // Two hollow-triangle arrowheads — 3-point polygons filled white with the
-    // dark edge stroke. Other polygons in the scene (e.g. note folds) have a
-    // different fill, so the signature is unambiguous.
-    const hollowTriangles = scene.children.filter(
-      (s) =>
-        s.type === 'polygon' &&
-        s.points.length === 3 &&
-        s.style?.fill === '#fff' &&
-        s.style?.stroke === '#222',
-    );
+    // Two hollow triangles on the lines.
+    const hollowTriangles = all(scene, 'polygon').filter((t) => t.points.length === 3 && t.style?.fill === 'none');
     expect(hollowTriangles).toHaveLength(2);
   });
 
@@ -727,76 +620,29 @@ describe('use case layout', () => {
     expect(allTexts).not.toContain('Use');
   });
 
-  it('renders reverse-arrow forms `<-` and `<..` from actor to use case', () => {
-    // Reverse arrows (`<-`, `<..`) place the head on the source-order LHS.
-    // The parser swaps endpoints so layout treats them like forward edges
-    // from the actor to the use case, preserving line style (solid/dashed).
-    const scene = compile([
-      '@startuml',
-      '(Use case 1) <.. :user:',
-      '(Use case 2) <- :user:',
-      '@enduml',
-    ].join('\n'));
-
-    // One actor (user) and two use case ellipses.
-    const ellipses = scene.children.filter((s) => s.type === 'ellipse');
-    expect(ellipses).toHaveLength(2);
-    const circles = scene.children.filter((s) => s.type === 'circle');
-    expect(circles.length).toBeGreaterThanOrEqual(1);
-
-    // Two edge primitives — one dashed (path/line with strokeDasharray set)
-    // and one solid (no dasharray, edge stroke color #444). Filter on edge
-    // stroke to ignore actor body lines (#222).
-    const dashedEdges = scene.children.filter(
-      (s) =>
-        (s.type === 'path' || s.type === 'line') &&
-        s.style?.stroke === '#444' &&
-        !!s.style?.strokeDasharray,
-    );
-    const solidEdges = scene.children.filter(
-      (s) =>
-        (s.type === 'path' || s.type === 'line') &&
-        s.style?.stroke === '#444' &&
-        !s.style?.strokeDasharray,
-    );
-    expect(dashedEdges.length).toBeGreaterThanOrEqual(1);
-    expect(solidEdges.length).toBeGreaterThanOrEqual(1);
-
-    // An arrow head (`>`) renders as a 3-point polyline with the dark marker
-    // stroke. With targetMarker=arrow on both edges after the swap, the scene
-    // must contain at least two arrowheads landing on the use case ellipses.
-    const arrowHeads = scene.children.filter(
-      (s) =>
-        s.type === 'polyline' &&
-        s.points.length === 3 &&
-        s.style?.stroke === '#222',
-    );
-    expect(arrowHeads.length).toBeGreaterThanOrEqual(2);
-
-    // Both arrowhead tips (middle point of the polyline) should land inside
-    // the bounding box of an ellipse (i.e. at the use case end of the edge,
-    // not at the actor end).
-    const ellipseBoxes = ellipses.map((e) => {
-      const el = e as { cx: number; cy: number; rx: number; ry: number };
-      return {
-        minX: el.cx - el.rx,
-        maxX: el.cx + el.rx,
-        minY: el.cy - el.ry,
-        maxY: el.cy + el.ry,
-      };
-    });
-    for (const head of arrowHeads) {
-      const points = (head as { points: Array<[number, number]> }).points;
-      const tip = points[1]!;
-      const inside = ellipseBoxes.some(
-        (b) =>
-          tip[0] >= b.minX - 2 &&
-          tip[0] <= b.maxX + 2 &&
-          tip[1] >= b.minY - 8 &&
-          tip[1] <= b.maxY + 8,
-      );
-      expect(inside).toBe(true);
+  it('renders reverse-arrow forms `<-` and `<..` with the head on the first element', () => {
+    const scene = compile('@startuml\n(Use case 1) <.. :user:\n(Use case 2) <- :user:\n@enduml');
+    expect(all(scene, 'ellipse')).toHaveLength(2);
+    const ellipseOf = (name: string): Of<'ellipse'> => {
+      const t = textAt(scene, name);
+      return all(scene, 'ellipse').find((e) => Math.abs(e.cx - t.x) < e.rx && Math.abs(e.cy - t.y) < e.ry)!;
+    };
+    const user = all(scene, 'circle')[0]!;
+    // Written order: the first element is above, or to the left.
+    expect(ellipseOf('Use case 1').cy).toBeLessThan(user.cy);
+    expect(ellipseOf('Use case 2').cx).toBeLessThan(user.cx);
+    const heads = all(scene, 'polygon').filter((h) => h.style?.fill === '#181818');
+    expect(heads).toHaveLength(2);
+    // The tip lies on the curve of the ellipse.
+    for (const name of ['Use case 1', 'Use case 2']) {
+      const e = ellipseOf(name);
+      const off = heads.flatMap((h) => h.points)
+        .map(([x, y]) => Math.abs(Math.hypot((x - e.cx) / e.rx, (y - e.cy) / e.ry) - 1));
+      expect(Math.min(...off)).toBeLessThan(0.02);
     }
+    const lines = [...all(scene, 'line'), ...all(scene, 'path')].filter((l) => l.style?.strokeWidth === 1);
+    expect(lines.filter((l) => l.style?.strokeDasharray)).toHaveLength(1);
+    expect(lines.filter((l) => !l.style?.strokeDasharray)).toHaveLength(1);
   });
 
   it('applies skinparam usecase block: default fill/border, stereotype overrides, arrow color, handwritten notice', () => {
@@ -997,9 +843,9 @@ describe('use case layout', () => {
       '@enduml',
     ].join('\n'));
 
-    // Three use cases → three ellipses (checkout/payment/help).
+    // `(checkout)` names the rectangle itself, which leaves two ellipses.
     const ellipses = scene.children.filter((s) => s.type === 'ellipse');
-    expect(ellipses).toHaveLength(3);
+    expect(ellipses).toHaveLength(2);
 
     // Two actors → at least two stick-figure head circles.
     const circles = scene.children.filter((s) => s.type === 'circle');
@@ -1104,14 +950,14 @@ describe('use case layout', () => {
     const ellipses = scene.children.filter((s) => s.type === 'ellipse') as Array<
       { cx: number; cy: number }
     >;
-    expect(ellipses).toHaveLength(3);
+    expect(ellipses).toHaveLength(2);
     for (const e of ellipses) {
       expect(e.cx).toBeGreaterThan(container.x);
       expect(e.cx).toBeLessThan(container.x + container.w);
     }
   });
 
-  it('renders business actors with an extra slash marker on each figure', () => {
+  it('renders business actors with a slash across each head', () => {
     const scene = compile([
       '@startuml',
       ':First Actor:/',
@@ -1120,79 +966,19 @@ describe('use case layout', () => {
       'actor/ :Last actor: as Person1',
       '@enduml',
     ].join('\n'));
-
-    // Four stick-figure actors → at least 4 head circles.
-    const heads = scene.children.filter((s) => s.type === 'circle');
-    expect(heads.length).toBeGreaterThanOrEqual(4);
-
-    // Each business actor contributes one diagonal slash line whose x and y
-    // both increase by the same delta (45° down-right). Count those.
-    const diagonals = scene.children.filter(
-      (s) =>
-        s.type === 'line' &&
-        Math.abs(s.x2 - s.x1 - (s.y2 - s.y1)) < 0.001 &&
-        s.x2 > s.x1 &&
-        s.y2 > s.y1,
-    );
-    expect(diagonals.length).toBeGreaterThanOrEqual(4);
-  });
-
-  it('draws the business-actor slash THROUGH each head center, and stacks multi-line actor labels (regression)', () => {
-    // Failing input from the bug report. Asserts both the geometry of the
-    // slash marker (must pass through every head circle's center) and the
-    // multi-line label expansion for `Another\nactor`.
-    const scene = compile([
-      '@startuml',
-      ':First Actor:/',
-      ':Another\\nactor:/ as Man2',
-      'actor/ Woman3',
-      'actor/ :Last actor: as Person1',
-      '@enduml',
-    ].join('\n'));
-
-    const heads = scene.children.filter(
-      (s): s is Extract<typeof s, { type: 'circle' }> => s.type === 'circle',
-    );
-    expect(heads.length).toBe(4);
-
-    // Each business actor's diagonal slash should pass through its head's
-    // (cx, cy). For a line from (x1, y1) to (x2, y2), the distance from a
-    // point (cx, cy) to that line is
-    //   |(x2-x1)*(y1-cy) - (x1-cx)*(y2-y1)| / sqrt(dx^2 + dy^2).
-    // We require this distance < 0.001 (i.e. the line passes through center).
-    const diagonals = scene.children.filter(
-      (s): s is Extract<typeof s, { type: 'line' }> =>
-        s.type === 'line' &&
-        Math.abs(s.x2 - s.x1 - (s.y2 - s.y1)) < 0.001 &&
-        s.x2 > s.x1 &&
-        s.y2 > s.y1,
-    );
-    expect(diagonals.length).toBeGreaterThanOrEqual(4);
-
-    for (const head of heads) {
-      const through = diagonals.some((d) => {
-        const dx = d.x2 - d.x1;
-        const dy = d.y2 - d.y1;
-        const num = Math.abs(dx * (d.y1 - head.cy) - (d.x1 - head.cx) * dy);
-        const denom = Math.sqrt(dx * dx + dy * dy);
-        return denom > 0 && num / denom < 0.001;
-      });
-      expect(through).toBe(true);
+    const heads = all(scene, 'circle');
+    expect(heads).toHaveLength(4);
+    for (const h of heads) {
+      const chords = all(scene, 'line').filter((l) =>
+        [[l.x1, l.y1], [l.x2, l.y2]].every(([x, y]) => Math.abs(Math.hypot(x! - h.cx, y! - h.cy) - h.r) < 0.6));
+      expect(chords).toHaveLength(1);
     }
-
-    // Man2's label rendered as TWO separate text shapes (`Another` and
-    // `actor`), since the parser expands `\n` to a real newline.
-    const texts = scene.children.filter(
-      (s): s is Extract<typeof s, { type: 'text' }> => s.type === 'text',
-    );
-    const labels = texts.map((t) => t.text);
-    expect(labels).toContain('Another');
-    expect(labels).toContain('actor');
-    // And NO single text shape with the unsplit literal.
-    expect(labels.some((l) => l.includes('\n'))).toBe(false);
+    // `\\n` in a name starts a new line.
+    expect(textAt(scene, 'Another')).toBeDefined();
+    expect(textAt(scene, 'actor').y).toBeGreaterThan(textAt(scene, 'Another').y);
   });
 
-  it('renders business use cases with an extra vertical chord on each ellipse', () => {
+  it('renders business use cases with an extra chord on each ellipse', () => {
     const scene = compile([
       '@startuml',
       '',
@@ -1208,27 +994,13 @@ describe('use case layout', () => {
     const ellipses = scene.children.filter((s) => s.type === 'ellipse');
     expect(ellipses).toHaveLength(4);
 
-    // Each business use case contributes a near-vertical line chord sitting
-    // on the left side of its ellipse. We assert by geometry: a `line` shape
-    // whose `x1 === x2` (vertical) and whose `x1` falls strictly left of the
-    // ellipse center for some ellipse in the scene. There should be at least
-    // four such chords (one per use case).
-    const verticalLines = scene.children.filter(
-      (s) =>
-        s.type === 'line' &&
-        Math.abs(s.x1 - s.x2) < 0.001 &&
-        s.y2 > s.y1,
-    );
-    const markers = verticalLines.filter((line) =>
-      ellipses.some(
-        (e) =>
-          e.type === 'ellipse' &&
-          line.type === 'line' &&
-          line.x1 < e.cx &&
-          line.x1 > e.cx - e.rx,
-      ),
-    );
-    expect(markers.length).toBeGreaterThanOrEqual(4);
+    // Each has one slanted chord whose ends lie on its outline.
+    for (const e of all(scene, 'ellipse')) {
+      const chords = all(scene, 'line').filter((l) => [[l.x1, l.y1], [l.x2, l.y2]].every(([x, y]) =>
+        Math.abs(Math.hypot((x! - e.cx) / e.rx, (y! - e.cy) / e.ry) - 1) < 0.01));
+      expect(chords).toHaveLength(1);
+      expect(chords[0]!.x1).toBeGreaterThan(e.cx);
+    }
   });
 
   it('places direction-hinted satellites on the named side of the source actor', () => {
@@ -1300,12 +1072,12 @@ describe('use case layout', () => {
     // per relationship for the stroke itself. Filter on the per-edge colors
     // to find each styled arrow.
     type LineLike = {
-      type: 'line' | 'polyline';
+      type: 'line' | 'path';
       style?: { stroke?: string; strokeWidth?: number; strokeDasharray?: string };
     };
     const edgeLines = scene.children.filter(
       (s): s is LineLike & typeof s =>
-        (s.type === 'line' || s.type === 'polyline'),
+        (s.type === 'line' || s.type === 'path'),
     ) as LineLike[];
 
     // Red bold: stroke red, width >= 2, no dasharray.
@@ -1315,15 +1087,15 @@ describe('use case layout', () => {
     expect(redBold).toBeDefined();
     expect(redBold!.style?.strokeDasharray).toBeUndefined();
 
-    // Green dashed: stroke green, dasharray `5,3`.
+    // Green dashed: stroke green, dasharray `7,7`.
     const greenDashed = edgeLines.find(
-      (l) => l.style?.stroke === 'green' && l.style?.strokeDasharray === '5,3',
+      (l) => l.style?.stroke === 'green' && l.style?.strokeDasharray === '7,7',
     );
     expect(greenDashed).toBeDefined();
 
-    // Blue dotted: stroke blue, dasharray `2,2`.
+    // Blue dotted: stroke blue, dasharray `1,3`.
     const blueDotted = edgeLines.find(
-      (l) => l.style?.stroke === 'blue' && l.style?.strokeDasharray === '2,2',
+      (l) => l.style?.stroke === 'blue' && l.style?.strokeDasharray === '1,3',
     );
     expect(blueDotted).toBeDefined();
 
@@ -1397,7 +1169,7 @@ describe('use case layout', () => {
       expect(ln.style?.strokeWidth).toBe(2);
     }
 
-    // Usecase `c`: palegreen fill, green dashed stroke (`4,2`).
+    // Usecase `c`: palegreen fill, green dashed stroke (`7,7`).
     type EllipseShape = {
       type: 'ellipse';
       style?: { fill?: string; stroke?: string; strokeDasharray?: string };
@@ -1407,15 +1179,15 @@ describe('use case layout', () => {
     ) as EllipseShape | undefined;
     expect(paleGreenEllipse).toBeDefined();
     expect(paleGreenEllipse!.style?.stroke).toBe('green');
-    expect(paleGreenEllipse!.style?.strokeDasharray).toBe('4,2');
+    expect(paleGreenEllipse!.style?.strokeDasharray).toBe('7,7');
 
-    // Usecase `d`: aliceblue fill, blue dotted stroke (`2,3`).
+    // Usecase `d`: aliceblue fill, blue dotted stroke (`1,3`).
     const aliceBlueEllipse = ellipses.find(
       (e) => (e as EllipseShape).style?.fill === 'aliceblue',
     ) as EllipseShape | undefined;
     expect(aliceBlueEllipse).toBeDefined();
     expect(aliceBlueEllipse!.style?.stroke).toBe('blue');
-    expect(aliceBlueEllipse!.style?.strokeDasharray).toBe('2,3');
+    expect(aliceBlueEllipse!.style?.strokeDasharray).toBe('1,3');
 
     // Label text colours come from the `text:<color>` token of each block.
     type TextShape = {
@@ -1457,26 +1229,11 @@ describe('use case layout', () => {
     const ellipses = scene.children.filter((s) => s.type === 'ellipse');
     expect(ellipses.length).toBeGreaterThanOrEqual(1);
 
-    // The embedded JSON block is emitted as a translated <g> group wrapping
-    // the key/value table shapes produced by `layoutKvTree`. Locate it and
-    // assert it contains the expected key/value text cells.
-    const jsonGroup = scene.children.find((s) => s.type === 'group') as
-      | { type: 'group'; children: Array<{ type: string; text?: string }> }
-      | undefined;
-    expect(jsonGroup).toBeDefined();
-    const innerTexts = jsonGroup!.children
-      .filter((c) => c.type === 'text')
-      .map((c) => c.text);
-    expect(innerTexts).toContain('fruit');
-    expect(innerTexts).toContain('"Apple"');
-    expect(innerTexts).toContain('size');
-    expect(innerTexts).toContain('"Large"');
-    expect(innerTexts).toContain('color');
-
-    // Key/value table is rendered with rectangles for each cell — assert at
-    // least a handful are present inside the group (one per key + value).
-    const innerRects = jsonGroup!.children.filter((c) => c.type === 'rect');
-    expect(innerRects.length).toBeGreaterThanOrEqual(4);
+    // The JSON block is a table with one row per key.
+    for (const [key, value] of [['fruit', 'Apple'], ['size', 'Large'], ['color', 'Red']] as const) {
+      expect(textAt(scene, key).x).toBeLessThan(textAt(scene, value).x);
+    }
+    expect(textAt(scene, 'Green').y).toBeGreaterThan(textAt(scene, 'Red').y);
 
     // Top-level actor and usecase labels are still rendered alongside the
     // JSON block. (They live in the top-level shape list, not inside the

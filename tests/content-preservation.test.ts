@@ -105,7 +105,7 @@ describe('class: everything in the source is drawn', () => {
     if (ast.kind !== 'class') throw new Error(ast.kind);
     expect(ast.relationships).toHaveLength(2);
     expect(ast.relationships[0]).toMatchObject({ label: 'styled', lineColor: 'red', lineStyle: 'bold' });
-    expect(ast.relationships[1]).toMatchObject({ sourceMult: 'key', targetMult: 'many' });
+    expect(ast.relationships[1]).toMatchObject({ sourceQualifier: 'key', targetMult: 'many' });
   });
 
   it('draws one frame around all classes of a package', () => {

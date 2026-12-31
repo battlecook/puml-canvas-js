@@ -1,18 +1,21 @@
 import type { EndMarker } from '../../ast/class.js';
 import type { Shape } from '../../scene/types.js';
 
-const TRI_LEN = 14;
-const TRI_HALF = 7;
-const DIA_LEN = 18;
-const DIA_HALF = 6;
-const ARROW_LEN = 10;
-const ARROW_HALF = 5;
+const TRI_LEN = 18;
+const TRI_HALF = 6;
+const DIA_LEN = 12;
+const DIA_HALF = 4;
+const ARROW_LEN = 9;
+const ARROW_HALF = 4;
+/** The arrow head is notched: the line ends inside it, short of the tip. */
+const ARROW_NOTCH = 5;
+const SQUARE = 10;
+const CROW = 8;
+const PLUS_R = 8;
+const RING = 4;
 
-const SQUARE = 8;
-const PLUS_R = 7;
-
-const COLOR = '#222';
-const FILL_WHITE = '#fff';
+const COLOR = '#181818';
+const FILL_WHITE = '#FFF';
 
 export interface Vec {
   x: number;
@@ -26,9 +29,11 @@ export function markerLength(m: EndMarker): number {
     case 'diamond-open':   return DIA_LEN;
     case 'square':         return SQUARE;
     case 'plus':           return PLUS_R * 2;
-    case 'cross':
-    case 'crow':
-    case 'arrow':          return 0;
+    case 'crow':           return CROW;
+    case 'arrow':          return ARROW_NOTCH;
+    case 'arrow-circle':   return ARROW_NOTCH + RING * 2;
+    case 'circle-cross':   return PLUS_R;
+    case 'cross':          return 0;
     case 'none':           return 0;
   }
 }
@@ -43,16 +48,37 @@ export function drawMarker(m: EndMarker, end: Vec, prev: Vec, colorOverride?: st
   switch (m) {
     case 'arrow': {
       const back = sub(end, scale(dir, ARROW_LEN));
+      const notch = sub(end, scale(dir, ARROW_NOTCH));
       const a1 = add(back, scale(p, ARROW_HALF));
       const a2 = sub(back, scale(p, ARROW_HALF));
       return {
-        type: 'polyline',
-        points: [
-          [a1.x, a1.y],
-          [end.x, end.y],
-          [a2.x, a2.y],
+        type: 'polygon',
+        points: [end, a1, notch, a2].map((v): [number, number] => [v.x, v.y]),
+        style: { stroke: color, strokeWidth: 1, fill: color },
+      };
+    }
+    case 'arrow-circle': {
+      const tip = sub(end, scale(dir, RING * 2));
+      const c = sub(end, scale(dir, RING));
+      return {
+        type: 'group',
+        children: [
+          drawMarker('arrow', tip, prev, colorOverride)!,
+          { type: 'circle', cx: c.x, cy: c.y, r: RING, style: { stroke: color, strokeWidth: 1.5, fill: FILL_WHITE } },
         ],
-        style: { stroke: color, strokeWidth: 1.2, fill: 'none' },
+      };
+    }
+    case 'circle-cross': {
+      // Centred on the border of the box.
+      const d = PLUS_R * Math.SQRT1_2 * 0.9;
+      const style = { stroke: color, strokeWidth: 1.5 };
+      return {
+        type: 'group',
+        children: [
+          { type: 'circle', cx: end.x, cy: end.y, r: PLUS_R * 0.9, style: { ...style, fill: FILL_WHITE } },
+          { type: 'line', x1: end.x - d, y1: end.y - d, x2: end.x + d, y2: end.y + d, style },
+          { type: 'line', x1: end.x + d, y1: end.y - d, x2: end.x - d, y2: end.y + d, style },
+        ],
       };
     }
     case 'square': {
@@ -66,12 +92,14 @@ export function drawMarker(m: EndMarker, end: Vec, prev: Vec, colorOverride?: st
     }
     case 'crow': {
       // Three toes on the box, meeting away from it.
-      const heel = sub(end, scale(dir, ARROW_LEN));
-      const a = add(end, scale(p, ARROW_HALF));
-      const b = sub(end, scale(p, ARROW_HALF));
+      const heel = sub(end, scale(dir, CROW));
+      const toe = (side: number): string => {
+        const v = add(end, scale(p, side));
+        return `M ${heel.x} ${heel.y} L ${v.x} ${v.y}`;
+      };
       return {
-        type: 'polyline', points: [[a.x, a.y], [heel.x, heel.y], [b.x, b.y]],
-        style: { stroke: color, strokeWidth: 1.2, fill: 'none' },
+        type: 'path', d: [-CROW, 0, CROW].map(toe).join(' '),
+        style: { stroke: color, strokeWidth: 1, fill: 'none' },
       };
     }
     case 'cross': {
@@ -80,8 +108,8 @@ export function drawMarker(m: EndMarker, end: Vec, prev: Vec, colorOverride?: st
         return `${v.x} ${v.y}`;
       };
       return {
-        type: 'path', d: `M ${at(4, -4)} L ${at(12, 4)} M ${at(4, 4)} L ${at(12, -4)}`,
-        style: { stroke: color, strokeWidth: 1.2, fill: 'none' },
+        type: 'path', d: `M ${at(5, -4)} L ${at(13, 4)} M ${at(5, 4)} L ${at(13, -4)}`,
+        style: { stroke: color, strokeWidth: 1, fill: 'none' },
       };
     }
     case 'plus': {
@@ -110,7 +138,7 @@ export function drawMarker(m: EndMarker, end: Vec, prev: Vec, colorOverride?: st
           [b1.x, b1.y],
           [b2.x, b2.y],
         ],
-        style: { stroke: color, strokeWidth: 1, fill: FILL_WHITE },
+        style: { stroke: color, strokeWidth: 1, fill: 'none' },
       };
     }
     case 'diamond-filled':
@@ -130,7 +158,7 @@ export function drawMarker(m: EndMarker, end: Vec, prev: Vec, colorOverride?: st
         style: {
           stroke: color,
           strokeWidth: 1,
-          fill: m === 'diamond-filled' ? color : FILL_WHITE,
+          fill: m === 'diamond-filled' ? color : 'none',
         },
       };
     }

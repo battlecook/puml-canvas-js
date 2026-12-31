@@ -13,7 +13,20 @@ export interface NodeCenter {
 export interface BoxSize {
   w: number;
   h: number;
+  /** Where edges aim, from the left; the middle when absent. */
+  anchorX?: number;
 }
+
+/** Room kept free around a box, e.g. for its notes. */
+export interface Margin {
+  left: number;
+  right: number;
+  /** Height the box and its surroundings need at least. */
+  height: number;
+}
+
+/** Offset of the aiming point of a box from its middle. */
+export const anchorOffset = (s: BoxSize): number => (s.anchorX === undefined ? 0 : s.anchorX - s.w / 2);
 
 export interface EdgeAttrs {
   source: string;
@@ -24,6 +37,9 @@ export interface EdgeAttrs {
   label: string;
   sourceMult?: string;
   targetMult?: string;
+  /** Qualifier box at an end: `Shop [customerId: long] --> Customer`. */
+  sourceQualifier?: string;
+  targetQualifier?: string;
   labelDirection?: LabelDirection;
   /**
    * Per-edge stroke colour override. When set, takes precedence over the
@@ -60,7 +76,7 @@ export interface EdgeStyle {
   labelFontSize: number;
   /**
    * Optional color override for the arrow-head / triangle / diamond glyph.
-   * When omitted, the marker module's default (#222) is used. Use case
+   * When omitted, the marker module's default is used. Use case
    * diagrams set this from `skinparam ArrowColor` so the arrowhead matches
    * the (recolored) line stroke.
    */

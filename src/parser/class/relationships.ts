@@ -98,7 +98,8 @@ function parseBracketContents(raw: string): {
   const result: ReturnType<typeof parseBracketContents> = {};
   for (const tokenRaw of raw.split(',')) {
     const token = tokenRaw.trim();
-    if (!token) continue;
+    // `node` places the label on the line, which only `skinparam` users ask for.
+    if (!token || token === 'node') continue;
     const width = /^thickness\s*=\s*(\d+(?:\.\d+)?)$/i.exec(token);
     if (width) {
       result.lineWidth = Number(width[1]);
@@ -123,7 +124,8 @@ function parseBracketContents(raw: string): {
 }
 
 function normalizeArrowColor(raw: string): string {
-  const trimmed = raw.trim();
+  // `#blue;#green` asks for one line per colour; draw it in the first.
+  const trimmed = raw.split(';')[0]!.trim();
   // Strip a leading `#` to inspect the payload: PlantUML uses `#` both for hex
   // colours (`#DD00AA`) and as a named-colour shorthand (`#red`, `#yellow`).
   const body = trimmed.startsWith('#') ? trimmed.slice(1) : trimmed;
@@ -154,6 +156,16 @@ function stripStyleBracket(line: string): {
   const bracketEnd = bracketStart + m[3]!.length + 2; // include `[` and `]`
   const cleaned = line.slice(0, bracketStart) + line.slice(bracketEnd);
   return { line: cleaned, ...parseBracketContents(m[3]!) };
+}
+
+/** An unmarked line; `arrow` gives its dashes and length. */
+export function plainLink(source: string, target: string, arrow: string): ClassRelationship {
+  const dashed = arrow.includes('.');
+  return {
+    source, target, sourceMult: '', targetMult: '', arrowToken: arrow,
+    kind: dashed ? 'dependency' : 'association', style: dashed ? 'dashed' : 'solid',
+    sourceMarker: 'none', targetMarker: 'none', label: '', labelDirection: 'none',
+  };
 }
 
 export function parseRelationship(input: string): ClassRelationship | null {
@@ -205,8 +217,8 @@ export function parseRelationship(input: string): ClassRelationship | null {
 
   const source = unquote(left[1]!);
   const joinMult = (...parts: Array<string | undefined>): string => parts.filter(Boolean).join('\n');
-  const sourceMult = joinMult(leftQualifier?.[2], left[2], left[3]);
-  const targetMult = joinMult(rightQualifier?.[1], right[1], right[2]);
+  const sourceMult = joinMult(left[2], left[3]);
+  const targetMult = joinMult(right[1], right[2]);
   const target = unquote(right[3]!);
 
   const cls = classify(found.arrow);
@@ -224,6 +236,8 @@ export function parseRelationship(input: string): ClassRelationship | null {
     label,
     labelDirection,
   };
+  if (leftQualifier) rel.sourceQualifier = leftQualifier[2]!;
+  if (rightQualifier) rel.targetQualifier = rightQualifier[1]!;
   if (inline) applyInlineStyle(inline[2]!, rel);
   if (bracket.lineWidth) rel.lineWidth = bracket.lineWidth;
   if (impliedStyle) rel.lineStyle = impliedStyle;
@@ -255,7 +269,9 @@ function applyInlineStyle(block: string, rel: ClassRelationship): void {
   }
 }
 
-function findArrow(line: string): { idx: number; arrow: string } | null {
+function findArrow(input: string): { idx: number; arrow: string } | null {
+  // `"0..*"` is a multiplicity, not an arrow.
+  const line = input.replace(/"[^"]*"/g, (q) => `"${'_'.repeat(q.length - 2)}"`);
   ARROW.lastIndex = 0;
   let m: RegExpExecArray | null;
   let best: { idx: number; arrow: string } | null = null;
@@ -303,6 +319,7 @@ function unquote(s: string): string {
 
 const MARKERS: Record<string, EndMarker> = {
   '<|': 'triangle', '|>': 'triangle', '^': 'triangle', '<': 'arrow', '>': 'arrow',
+  'o<': 'arrow-circle', '>o': 'arrow-circle',
   o: 'diamond-open', '*': 'diamond-filled', '#': 'square', x: 'cross', '+': 'plus', '{': 'crow', '}': 'crow',
 };
 const markerOf = (head: string): EndMarker => MARKERS[head] ?? 'none';
@@ -319,8 +336,8 @@ function classify(arrow: string): {
   // classify as dashed.
   const style: 'solid' | 'dashed' = arrow.includes('.') ? 'dashed' : 'solid';
 
-  const leftMarker = markerOf(arrow.startsWith('<|') ? '<|' : arrow[0]!);
-  const rightMarker = markerOf(arrow.endsWith('|>') ? '|>' : arrow[arrow.length - 1]!);
+  const leftMarker = markerOf(/^(?:<\||o<)/.test(arrow) ? arrow.slice(0, 2) : arrow[0]!);
+  const rightMarker = markerOf(/(?:\|>|>o)$/.test(arrow) ? arrow.slice(-2) : arrow[arrow.length - 1]!);
 
   const has = (marker: EndMarker): boolean =>
     leftMarker === marker || rightMarker === marker;

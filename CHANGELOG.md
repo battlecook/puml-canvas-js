@@ -31,6 +31,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   weighted arrows, `left to right direction`, and element styling from
   `skinparam` and `<style>` (by kind and by stereotype). With the library source
   passed as an include, C4-PlantUML container diagrams render.
+- **Class, use case and state diagrams: rewritten layout** on the engine shared
+  with component diagrams, in the current PlantUML look (grey boxes, spot
+  icons, thin lines). Edge labels and side notes get room of their own, edges
+  between packages run around the boxes in their way, and gradients such as
+  `#red/white` are drawn.
+  - Class: generics, `$tags`, `hide`/`show`/`remove`/`restore` by tag,
+    stereotype and `@unlinked`, association classes, qualifiers, links between
+    members, notes on members, `##[dashed]color`, JSON, and elements of other
+    diagrams with `allowmixing`.
+  - Use case: `actorStyle` awesome and hollow, nested containers, business
+    variants, relations to a container.
+  - State: entry/exit points, pins, expansion nodes, `<<history*>>`,
+    `hide empty description`, `frame`, JSON, `->o`/`x->` ends, `skinparam` and
+    `<style>` settings.
+- `mainframe` in every diagram with a title.
 - `->` and `-left->`/`-right->` place elements side by side, `-up->` above, in
   class, component, deployment and object diagrams.
 - Arrow spellings `==`, `~~`, `>>`, `^`, `#`, `x`, `+`, `}` and upper-case or

@@ -1,3 +1,5 @@
+import type { PageElements } from '../parser/common/page.js';
+import type { MapEntry } from './container.js';
 import type { DiagramNote } from '../parser/common/source.js';
 import type { EndMarker } from './class.js';
 
@@ -8,7 +10,17 @@ export type StateKind =
   | 'choice'
   | 'fork'
   | 'join'
-  | 'history';
+  | 'history'
+  | 'entryPoint'
+  | 'exitPoint'
+  | 'inputPin'
+  | 'outputPin'
+  | 'expansionInput'
+  | 'expansionOutput'
+  /** Embedded JSON table, see {@link StateNode.mapEntries}. */
+  | 'json'
+  /** `frame name { … }` around states. */
+  | 'frame';
 
 export type StateLineStyle = 'solid' | 'dashed' | 'dotted' | 'bold';
 
@@ -33,6 +45,11 @@ export interface StateNode {
   lineColor?: string;
   lineStyle?: StateLineStyle;
   textColor?: string;
+  lineWidth?: number;
+  fontFamily?: string;
+  fontSize?: number;
+  fontStyle?: string;
+  mapEntries?: MapEntry[];
   /**
    * When {@link stateKind} is `'history'`, distinguishes deep history (`[H*]`)
    * from shallow history (`[H]`). `true` = deep, falsy = shallow. Unused for
@@ -40,12 +57,8 @@ export interface StateNode {
    */
   isDeep?: boolean;
   /**
-   * Raw stereotype token (lowercased) captured from `<<...>>` on the state
-   * declaration, e.g. `'sdlreceive'`, `'task'`, `'input'`. Stereotypes that
-   * map to a distinct {@link StateKind} (like `'choice'`) are reflected in
-   * `stateKind` instead; this field carries the additional SDL/shape hints
-   * the renderer uses to swap the default rounded rectangle for a custom
-   * polygon (notched left edge, chevron, square corners, etc.).
+   * Stereotype (lowercased) that does not name a {@link StateKind}. It selects
+   * styles; `sdlreceive` also changes the shape.
    */
   stereotype?: string;
   /**
@@ -107,6 +120,11 @@ export interface StateTransition {
 export interface StateAst {
   kind: 'state';
   title: string;
+  /** Header, footer, caption, legend and mainframe; the title is `title`. */
+  page?: PageElements;
+  background?: string;
+  arrowColor?: string;
+  hideEmptyDescription?: boolean;
   states: StateNode[];
   transitions: StateTransition[];
   /** Notes in source order; absent when the diagram has none. */

@@ -23,21 +23,26 @@ export const SET_SEPARATOR = /^set\s+separator\s+(\S+)\s*$/i;
 // Captured separately so the rest of the pattern stays unchanged.
 //
 // Group 7 captures an optional "tail" (between the stereotype and the optional
-// opening `{`) that may include `extends`/`implements` clauses and a
+// opening `{`) that may include `$tags`, `extends`/`implements` clauses and a
 // `#<styleBlock>`. It's parsed in code; see `parseDeclTail`.
 export const CLASS_DECL = new RegExp(
   String.raw`^(?:([+\-#~])\s*)?(abstract\s+class|abstract|class|interface|enum|annotation|record|entity|exception|metaclass|protocol|stereotype|struct|dataclass|object|circle|diamond)\s+` +
     CLASS_NAME +
     String.raw`(?:\s+as\s+(\S+))?` +
-    String.raw`(?:\s+<<\s*([^>]+?)\s*>>)?` +
+    String.raw`(?:\s*<<\s*([^>]+?)\s*>>)?` +
     String.raw`(?:\s+([^{]*?))?` +
     String.raw`\s*(\{)?\s*$`,
   'i',
 );
 
-// `remove <name>` — drops the named class (by id) from the rendered diagram.
-// Silently ignored when the class was never declared.
-export const REMOVE_STMT = /^remove\s+(\S+)\s*$/i;
+/**
+ * `hide|show|remove|restore <target>`; the target is a name, `$tag`,
+ * `<<stereotype>>`, `@unlinked` or `*`.
+ */
+export const VISIBILITY_STMT = /^(hide|show|remove|restore)\s+(<<\s*[^>]+?\s*>>|"[^"]+"|\S+)\s*$/i;
+/** `hide [target] [empty] <part>`, e.g. `hide private members`, `show Foo methods`. */
+export const PART_STMT =
+  /^(hide|show)\s+(?:((?!empty\b)(?:<<\s*[^>]+?\s*>>|"[^"]+"|[^\s,]+)(?:\s*,\s*[^\s,]+)*)\s+)?(empty\s+)?(members?|fields?|attributes?|methods?|circles?|circled|stereotypes?)\s*$/i;
 
 // `left to right direction` / `top to bottom direction` diagram-level flow hint.
 export const DIRECTION_LR = /^left\s+to\s+right\s+direction\s*$/i;
@@ -55,8 +60,9 @@ export const LEADING_TAG = /^(\$\S+)\s+(?=(?:[+\-#~]\s*)?(?:abstract\s+|class\b|
 export const BODY_OPEN = /^\{\s*$/;
 export const BODY_CLOSE = /^\}\s*$/;
 
-export const MEMBER_VISIBILITY = /^([+\-#~])\s*/;
-export const MEMBER_MODIFIER = /^\{(static|abstract)\}\s*/i;
+export const MEMBER_VISIBILITY = /^([+\-#~])(?!\1)\s*/;
+/** Modifiers may stand anywhere in the line. */
+export const MEMBER_MODIFIER = /\{(static|classifier|abstract)\}\s*/gi;
 export const MEMBER_METHOD = /^([A-Za-z_]\w*)\s*\(([^)]*)\)\s*(?::\s*(.+?))?\s*$/;
 export const MEMBER_FIELD = /^([A-Za-z_]\w*)\s*(?::\s*(.+?))?\s*$/;
 export const ENUM_CONSTANT = /^([A-Za-z_]\w*)\s*$/;
@@ -72,8 +78,8 @@ export const ENUM_CONSTANT = /^([A-Za-z_]\w*)\s*$/;
 // length hint, not a semantic difference). Similarly the dashed form accepts
 // one-or-more dots (`.>` is the shorter sibling of `..>` in PlantUML); the
 // dot count is a length hint, not a semantic distinction.
-export const ARROW = /(?:<\||<|o|\*|[+#x}{^])?(?:-+|\.+)(?:\|>|>|o|\*|[+#x}{^])?/g;
-export const ARROW_FULL = /^(?:<\||<|o|\*|[+#x}{^])?(?:-+|\.+)(?:\|>|>|o|\*|[+#x}{^])?$/;
+export const ARROW = /(?:o<|<\||<|o|\*|[+#x}{^])?(?:-+|\.+)(?:\|>|>o|>|o|\*|[+#x}{^])?/g;
+export const ARROW_FULL = /^(?:o<|<\||<|o|\*|[+#x}{^])?(?:-+|\.+)(?:\|>|>o|>|o|\*|[+#x}{^])?$/;
 export const REL_LEFT = /^("[^"]+"|\[[^\]]+\]|\([^)]+\)|:[^:"]+:|[^\s"]+)(?:\s+"([^"]+)"(?:\/(\S+))?)?\s*$/;
 export const REL_RIGHT = /^(?:"([^"]+)"(?:\/(\S+))?\s+)?("[^"]+"|\[[^\]]+\]|\([^)]+\)|:[^:"]+:|[^\s"]+)\s*$/;
 
@@ -91,3 +97,7 @@ export const MEMBER_SEPARATOR = /^(--|\.\.|==|__)(?:(.*?)\1)?\s*$/;
 export function extractName(quoted: string | undefined, bare: string | undefined): string {
   return (quoted ?? bare ?? '').trim();
 }
+
+/** Association class: `(Student, Course) .. Enrollment`, either way round. */
+export const ASSOCIATION_CLASS = /^\(\s*([^,()]+?)\s*,\s*([^,()]+?)\s*\)\s*([-.]+)\s*(\S+)$/;
+export const ASSOCIATION_CLASS_REV = /^(\S+)\s*([-.]+)\s*\(\s*([^,()]+?)\s*,\s*([^,()]+?)\s*\)$/;

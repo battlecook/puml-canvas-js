@@ -59,7 +59,7 @@ export function parsePreprocessed(source: string): DiagramAst {
   }
 
   if (detection.kind === 'class') {
-    return parseClass(source);
+    return parseClass(source, styling);
   }
 
   if (detection.kind === 'usecase') {
@@ -67,7 +67,7 @@ export function parsePreprocessed(source: string): DiagramAst {
   }
 
   if (detection.kind === 'state') {
-    return parseState(source);
+    return parseState(source, styling);
   }
 
   if (detection.kind === 'component') {

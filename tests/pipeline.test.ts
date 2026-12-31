@@ -44,18 +44,13 @@ describe('end-to-end pipeline', () => {
   });
 
   it('renders an empty class diagram when every class is removed', () => {
-    // Regression for the demo gallery entry "Starting names with `$`": three
-    // `$`-prefixed classes (one declared via leading-tag form) are all dropped
-    // by matching `remove` statements. The SVG should contain no class
-    // rectangles — only the empty-diagram placeholder text.
+    // The SVG should contain no class rectangles — only the empty-diagram
+    // placeholder text.
     const svg = render([
       '@startuml',
-      'class $C1',
-      'class $C2',
-      '$C2 class "$C2" as dollarC2',
-      'remove $C1',
-      'remove $C2',
-      'remove dollarC2',
+      'class C1',
+      'class "Two" as C2',
+      'remove *',
       '@enduml',
     ].join('\n'));
     expect(svg.tagName.toLowerCase()).toBe('svg');

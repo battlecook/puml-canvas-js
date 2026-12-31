@@ -17,9 +17,11 @@ export interface PageElements {
   footer?: PageText;
   caption?: PageText;
   legend?: PageText & { top?: boolean };
+  /** Frame around the whole diagram, with this label. */
+  mainframe?: PageText;
 }
 
-const TITLE = /^(title|caption)(?:\s*:\s*|\s+)(\S.*)$/i;
+const TITLE = /^(title|caption|mainframe)(?:\s*:\s*|\s+)(\S.*)$/i;
 const EDGE = /^(?:(left|right|center)\s+)?(header|footer)(?:\s*:\s*|\s+)(\S.*)$/i;
 const LEGEND = /^legend((?:\s+(?:left|right|center|top|bottom))*)$/i;
 const BLOCK = /^(?:(left|right|center)\s+)?(title|header|footer|caption)$/i;

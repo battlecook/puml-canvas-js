@@ -17,6 +17,7 @@ import type {
   TextAnchor,
   TextShape,
 } from '../../scene/types.js';
+import { flatPaint, parseGradient } from '../../scene/paint.js';
 import { svgEl } from './dom.js';
 
 const XLINK_NS = 'http://www.w3.org/1999/xlink';
@@ -27,6 +28,8 @@ export interface SvgRendererOptions {
 
 export class SvgRenderer implements Renderer<SVGSVGElement> {
   private readonly doc: Document;
+  /** Gradients used by the scene being rendered: paint → element id. */
+  private gradients = new Map<string, string>();
 
   constructor(opts: SvgRendererOptions = {}) {
     const doc = opts.document ?? (typeof document !== 'undefined' ? document : undefined);
@@ -37,6 +40,7 @@ export class SvgRenderer implements Renderer<SVGSVGElement> {
   }
 
   render(scene: Scene): SVGSVGElement {
+    this.gradients = new Map();
     const root = svgEl(this.doc, 'svg', {
       width: scene.width,
       height: scene.height,
@@ -50,7 +54,7 @@ export class SvgRenderer implements Renderer<SVGSVGElement> {
           y: 0,
           width: scene.width,
           height: scene.height,
-          fill: scene.background,
+          fill: this.paint(scene.background),
         }),
       );
     }
@@ -58,6 +62,7 @@ export class SvgRenderer implements Renderer<SVGSVGElement> {
     for (const shape of scene.children) {
       root.appendChild(this.renderShape(shape));
     }
+    if (this.gradients.size > 0) root.insertBefore(this.renderGradients(), root.firstChild);
 
     return root;
   }
@@ -77,53 +82,93 @@ export class SvgRenderer implements Renderer<SVGSVGElement> {
     }
   }
 
+  private styleAttrs(
+    style: Style | undefined,
+    defaults: { defaultFill?: string; defaultStroke?: string } = {},
+  ): Record<string, string | number | undefined> {
+    return {
+      fill: this.paint(style?.fill ?? defaults.defaultFill),
+      stroke: this.paint(style?.stroke ?? defaults.defaultStroke),
+      'stroke-width': style?.strokeWidth,
+      'stroke-dasharray': style?.strokeDasharray,
+      opacity: style?.opacity,
+    };
+  }
+
+  /** Resolve a gradient to a reference; plain colours pass through. */
+  private paint(value: string | undefined): string | undefined {
+    if (value === undefined || !parseGradient(value)) return value;
+    let id = this.gradients.get(value);
+    if (!id) {
+      // Named after its value, so equal ids in one page always mean equal gradients.
+      id = `puml-${[...value].map((c) => (/[a-z0-9]/i.test(c) ? c : c.charCodeAt(0).toString(16))).join('')}`;
+      this.gradients.set(value, id);
+    }
+    return `url(#${id})`;
+  }
+
+  private renderGradients(): SVGElement {
+    const defs = svgEl(this.doc, 'defs', {});
+    for (const [paint, id] of this.gradients) {
+      const g = parseGradient(paint)!;
+      const [x1, y1, x2, y2] = {
+        '|': [0, 50, 100, 50], '-': [50, 0, 50, 100], '/': [0, 0, 100, 100], '\\': [0, 100, 100, 0],
+      }[g.dir] as [number, number, number, number];
+      const el = svgEl(this.doc, 'linearGradient', { id, x1: `${x1}%`, y1: `${y1}%`, x2: `${x2}%`, y2: `${y2}%` });
+      el.appendChild(svgEl(this.doc, 'stop', { offset: '0%', 'stop-color': g.from }));
+      el.appendChild(svgEl(this.doc, 'stop', { offset: '100%', 'stop-color': g.to }));
+      defs.appendChild(el);
+    }
+    return defs;
+  }
+
   private renderRect(s: RectShape): SVGElement {
     return svgEl(this.doc, 'rect', {
       x: s.x, y: s.y, width: s.w, height: s.h,
       rx: s.rx, ry: s.ry,
-      ...styleAttrs(s.style),
+      ...this.styleAttrs(s.style),
     });
   }
 
   private renderCircle(s: CircleShape): SVGElement {
     return svgEl(this.doc, 'circle', {
       cx: s.cx, cy: s.cy, r: s.r,
-      ...styleAttrs(s.style),
+      ...this.styleAttrs(s.style),
     });
   }
 
   private renderEllipse(s: EllipseShape): SVGElement {
     return svgEl(this.doc, 'ellipse', {
       cx: s.cx, cy: s.cy, rx: s.rx, ry: s.ry,
-      ...styleAttrs(s.style),
+      ...this.styleAttrs(s.style),
     });
   }
 
   private renderLine(s: LineShape): SVGElement {
     return svgEl(this.doc, 'line', {
       x1: s.x1, y1: s.y1, x2: s.x2, y2: s.y2,
-      ...styleAttrs(s.style, { defaultFill: 'none', defaultStroke: '#000' }),
+      ...this.styleAttrs(s.style, { defaultFill: 'none', defaultStroke: '#000' }),
     });
   }
 
   private renderPolyline(s: PolylineShape): SVGElement {
     return svgEl(this.doc, 'polyline', {
       points: s.points.map(([x, y]) => `${x},${y}`).join(' '),
-      ...styleAttrs(s.style, { defaultFill: 'none', defaultStroke: '#000' }),
+      ...this.styleAttrs(s.style, { defaultFill: 'none', defaultStroke: '#000' }),
     });
   }
 
   private renderPolygon(s: PolygonShape): SVGElement {
     return svgEl(this.doc, 'polygon', {
       points: s.points.map(([x, y]) => `${x},${y}`).join(' '),
-      ...styleAttrs(s.style),
+      ...this.styleAttrs(s.style),
     });
   }
 
   private renderPath(s: PathShape): SVGElement {
     return svgEl(this.doc, 'path', {
       d: s.d,
-      ...styleAttrs(s.style, { defaultFill: 'none', defaultStroke: '#000' }),
+      ...this.styleAttrs(s.style, { defaultFill: 'none', defaultStroke: '#000' }),
     });
   }
 
@@ -158,26 +203,13 @@ export class SvgRenderer implements Renderer<SVGSVGElement> {
   }
 }
 
-function styleAttrs(
-  style: Style | undefined,
-  defaults: { defaultFill?: string; defaultStroke?: string } = {},
-): Record<string, string | number | undefined> {
-  return {
-    fill: style?.fill ?? defaults.defaultFill,
-    stroke: style?.stroke ?? defaults.defaultStroke,
-    'stroke-width': style?.strokeWidth,
-    'stroke-dasharray': style?.strokeDasharray,
-    opacity: style?.opacity,
-  };
-}
-
 function fontAttrs(font: FontStyle | undefined): Record<string, string | number | undefined> {
   return {
     'font-family': font?.family,
     'font-size': font?.size,
     'font-weight': font?.weight,
     'font-style': font?.style,
-    fill: font?.color,
+    fill: font?.color === undefined ? undefined : flatPaint(font.color),
   };
 }
 
