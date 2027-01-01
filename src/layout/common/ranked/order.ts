@@ -4,7 +4,7 @@
  * cluster stays together; a cluster is one node per rank while the nodes around
  * it are ordered, and is ordered itself afterwards.
  */
-export interface Vertex { rank: number; /** Index of the cluster it is in, -1 outside. */ home: number; /** Place in the source. */ turn: number }
+export interface Vertex { rank: number; /** Index of the cluster it is in, -1 outside. */ home: number; /** Place in the source. */ turn: number; /** Only a point of a line on its way. */ passing?: boolean }
 /** Between neighbouring ranks, from the upper to the lower one. */
 export interface Segment { from: number; to: number; weight: number }
 export interface Graph {
@@ -26,7 +26,10 @@ interface Near { up: Array<[number, number]>; down: Array<[number, number]> }
 
 const LEADING = 1e6;
 const ROUNDS = 24;
-const PATIENCE = 8;
+const FIRST_ROUNDS = 9;
+const PATIENCE = 10;
+/** Less than this is no progress. */
+const ENOUGH = 0.995;
 /** Lines must not cut through clusters. */
 const FRAME = 100;
 
@@ -114,8 +117,16 @@ export function orderRanks(graph: Graph): number[][] {
     for (const c of children) {
       for (let r = spans[c]![0]; r < spans[c]![1]; r++) join(unitOf.get(`c${c}:${r}`)!, unitOf.get(`c${c}:${r + 1}`)!, FRAME);
     }
-    for (const [key, w] of merged) {
+    // Lines between clusters come first on the page, those over several ranks last in a cluster.
+    const between = (u: number): boolean => units[u]!.cluster >= 0;
+    const passing = (u: number): boolean => !between(u) && vertices[units[u]!.vertex]!.passing === true;
+    const pairs = [...merged].map(([key, w]) => {
       const [a, b] = key.split(',').map(Number) as [number, number];
+      const late = owner < 0 ? !(between(a) && between(b)) : passing(a) || passing(b);
+      return { a, b, w, late: Number(late) };
+    });
+    pairs.sort((x, y) => x.late - y.late);
+    for (const { a, b, w } of pairs) {
       near[a]!.down.push([b, w]);
       near[b]!.up.push([a, w]);
     }
@@ -170,7 +181,7 @@ export function orderRanks(graph: Graph): number[][] {
     }, 0);
 
     /** Blocks in the order of `key`, each in an order its lines allow. */
-    const assemble = (row: number[], key: (u: number) => number): number[] => {
+    const assemble = (row: number[], key: (u: number) => number, turnEqual = false): number[] => {
       const blocks = new Map<number, number[]>();
       for (const u of row) {
         const b = find(u);
@@ -182,7 +193,13 @@ export function orderRanks(graph: Graph): number[][] {
         return { b: b.length > 1 ? unfold(b, after) : b, k: keys.length > 0 ? keys.reduce((s, k) => s + k, 0) / keys.length : -1 };
       });
       // Those without lines to go by stay where they are.
-      const moving = list.filter((x) => x.k >= 0).sort((a, b) => a.k - b.k);
+      const moving = list.filter((x) => x.k >= 0);
+      for (let pass = 0; pass < moving.length; pass++) {
+        for (let i = 0; i + 1 < moving.length; i++) {
+          const [a, b] = [moving[i]!, moving[i + 1]!];
+          if (a.k > b.k || (turnEqual && a.k === b.k)) [moving[i], moving[i + 1]] = [b, a];
+        }
+      }
       let next = 0;
       return list.flatMap((x) => (x.k < 0 ? x : moving[next++]!).b);
     };
@@ -230,32 +247,66 @@ export function orderRanks(graph: Graph): number[][] {
       }
     };
 
-    let best: { rows: number[][]; crossings: number } | undefined;
-    for (const start of [0, 1] as const) {
-      let rows = firstOrder(units, near, count, start === 0, graph.flip && owner < 0).map((row) => assemble(sided(row), () => -1));
-      settle(rows);
-      let least = crossings(rows);
-      if (!best || least < best.crossings) best = { rows: rows.map((r) => [...r]), crossings: least };
-      for (let n = 0, idle = 0; n < ROUNDS && idle < PATIENCE && best.crossings > 0; n++) {
-        const down = n % 2 === 0;
-        for (let k = 1; k < rows.length; k++) {
-          const r = down ? k : rows.length - 1 - k;
-          rows[r] = assemble(rows[r]!, (u) => median(u, down ? 'up' : 'down'));
-          settle(rows);
+    const orderPart = (part: number): number[][] => {
+      let best: { rows: number[][]; crossings: number } | undefined;
+      const improve = (rows: number[][], rounds: number): void => {
+        let last = crossings(rows);
+        // Of equally good orders the latest counts.
+        const keep = (): void => {
+          if (!best || last <= best.crossings) best = { rows: rows.map((r) => [...r]), crossings: last };
+        };
+        keep();
+        for (let n = 0, idle = 0; n < rounds && idle < PATIENCE && last > 0; n++) {
+          const down = n % 2 === 0;
+          for (let k = 1; k < rows.length; k++) {
+            const r = down ? k : rows.length - 1 - k;
+            rows[r] = assemble(rows[r]!, (u) => median(u, down ? 'up' : 'down'), down);
+            settle(rows);
+          }
+          exchange(rows, true);
+          const now = crossings(rows);
+          idle = now < last * ENOUGH ? 0 : idle + 1;
+          last = now;
+          keep();
         }
-        exchange(rows, n % 4 >= 2);
-        const now = crossings(rows);
-        idle = now < least ? 0 : idle + 1;
-        least = Math.min(least, now);
-        if (now < best.crossings) best = { rows: rows.map((r) => [...r]), crossings: now };
+      };
+      for (const down of [true, false]) {
+        if (best?.crossings === 0) break;
+        const rows = firstOrder(units, near, count, down, graph.flip && owner < 0, owner < 0)
+          .map((row) => assemble(sided(row.filter((u) => root(u) === part)), () => -1));
+        settle(rows);
+        if (crossings(rows) > 0) exchange(rows, false);
+        improve(rows, FIRST_ROUNDS);
       }
-      rows = best.rows.map((r) => [...r]);
-      settle(rows);
-      exchange(rows, false);
-      const end = crossings(rows);
-      if (end < best.crossings) best = { rows, crossings: end };
+      const again = best!.rows.map((r) => [...r]);
+      settle(again);
+      if (best!.crossings > 0) improve(again, ROUNDS);
+      if (best!.crossings > 0) {
+        const rows = best!.rows.map((r) => [...r]);
+        settle(rows);
+        exchange(rows, false);
+        if (crossings(rows) < best!.crossings) best = { rows, crossings: crossings(rows) };
+      }
+      return best!.rows;
+    };
+    // Parts of the page that are not joined are ordered one by one.
+    const joined = units.map((_, i) => i);
+    const root = (i: number): number => (joined[i] === i ? i : (joined[i] = root(joined[i]!)));
+    const unite = (a: number, b: number): void => {
+      const [x, y] = [root(a), root(b)];
+      joined[Math.max(x, y)] = Math.min(x, y);
+    };
+    if (owner >= 0 || sides.some((x) => x !== 0)) units.forEach((_, i) => unite(0, i));
+    units.forEach((u, i) => {
+      unite(i, find(i));
+      for (const [o] of near[i]!.down) unite(i, o);
+      if (u.cluster >= 0) unite(i, units.findIndex((v) => v.cluster === u.cluster));
+    });
+    const ordered: number[][] = Array.from({ length: count }, () => []);
+    for (const part of new Set(units.map((_, i) => root(i)))) {
+      orderPart(part).forEach((row, r) => ordered[r]!.push(...row));
     }
-    inner.set(owner, best!.rows.map((row) => row.map((u) => units[u]!)));
+    inner.set(owner, ordered.map((row) => row.map((u) => units[u]!)));
     for (const c of children) arrange(c);
   };
   arrange(-1);
@@ -281,8 +332,11 @@ function unfold(block: number[], after: Array<Set<number>>): number[] {
   return out;
 }
 
-/** Breadth first from the bottom (or the top); joined parts one after the other. */
-function firstOrder(units: Unit[], near: Near[], count: number, down: boolean, flip: boolean): number[][] {
+/**
+ * Breadth first from the top (or the bottom); joined parts one after the other.
+ * With `follow` the starts are taken as they are found going from line to line.
+ */
+function firstOrder(units: Unit[], near: Near[], count: number, down: boolean, flip: boolean, follow: boolean): number[][] {
   const rows: number[][] = Array.from({ length: count }, () => []);
   const part = new Array<number>(units.length).fill(-1);
   const mates = new Map<number, number[]>();
@@ -306,6 +360,18 @@ function firstOrder(units: Unit[], near: Near[], count: number, down: boolean, f
     parts++;
   });
   const placed = new Uint8Array(units.length);
+  const startsOf = (p: number): number[] => {
+    const all = units.flatMap((_, i) => (part[i] === p ? [i] : []));
+    if (!follow) return all;
+    const found = new Set<number>();
+    const visit = (u: number): void => {
+      found.add(u);
+      for (const [o] of [...near[u]!.down, ...near[u]!.up]) if (!found.has(o)) visit(o);
+      for (const o of mates.get(units[u]!.cluster) ?? []) if (!found.has(o)) visit(o);
+    };
+    visit(all[0]!);
+    return [...found];
+  };
   for (let p = 0; p < parts; p++) {
     const before = rows.map((row) => row.length);
     const queue: number[] = [];
@@ -317,10 +383,9 @@ function firstOrder(units: Unit[], near: Near[], count: number, down: boolean, f
         queue.push(m);
       }
     };
-    units.forEach((_, i) => {
-      if (part[i] !== p || placed[i]) return;
-      const all = mates.get(units[i]!.cluster) ?? [i];
-      if (all.some((m) => near[m]![down ? 'up' : 'down'].some(([o]) => !all.includes(o)))) return;
+    startsOf(p).forEach((i) => {
+      if (placed[i]) return;
+      if (near[i]![down ? 'up' : 'down'].length > 0) return;
       put(i);
       for (let q = 0; q < queue.length; q++) for (const [o] of near[queue[q]!]![down ? 'down' : 'up']) put(o);
       queue.length = 0;

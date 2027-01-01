@@ -39,6 +39,9 @@ export interface ClusterFrame {
   draw(pos: Position, size: BoxSize): Shape[];
 }
 
+/** A `together` group: nothing to see, but what is in it stays together. */
+export const TOGETHER: ClusterFrame = { minWidth: 0, header: 0, pad: { left: 0, top: 0, right: 0, bottom: 0 }, draw: () => [] };
+
 /** The frame as a link. */
 export const linkedFrame = (frame: ClusterFrame, link: string | undefined): ClusterFrame =>
   (link ? { ...frame, draw: (pos, size) => linked(frame.draw(pos, size), link) } : frame);

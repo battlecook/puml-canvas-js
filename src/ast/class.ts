@@ -75,6 +75,8 @@ export interface ClassDecl {
    * wraps the class in nested package frames.
    */
   packageId?: string;
+  /** The `together` groups around it inside of its package, outermost first. */
+  together?: string[];
   /**
    * Optional visibility marker that appeared BEFORE the `class` keyword in the
    * declaration, e.g. `-class "private Class"` (private), `#class ...`
@@ -229,6 +231,8 @@ export interface ClassPackage {
   id: string;
   name: string;
   parentId?: string;
+  /** The `together` groups around it inside of its parent, outermost first. */
+  together?: string[];
   classIds: string[];
   color?: string;
   /** Frame shape from `<<Node>>`, `<<Cloud>>`, …; a folder when absent. */

@@ -3,7 +3,7 @@ import type { ContainerAst, ContainerNode, ContainerRelationship } from '../../a
 import type { DiagramNote } from '../../parser/common/source.js';
 import { cssColor } from '../../parser/common/source.js';
 import type { Scene, Shape } from '../../scene/types.js';
-import { layoutClusters, linkedFrame, packageKey, type ClusterFrame } from '../common/clusters.js';
+import { TOGETHER, layoutClusters, linkedFrame, packageKey, type ClusterFrame } from '../common/clusters.js';
 import { computeLateralOffsets, drawLayeredEdge, drawLayeredSelfLoops, loopMargins, drawMemberEdge, viaOf, type MemberEnd } from '../common/edges.js';
 import { PAGE_MARGIN, PAGE_PAD } from '../common/levels.js';
 import { drawNoteNodes, noteMargins, noteNodes, placeNotes, withLineNotes } from '../common/notes.js';
@@ -36,17 +36,26 @@ export function layoutContainer(ast: ContainerAst): Scene {
   const order: string[] = [];
   const parentOf = new Map<string, string | undefined>();
   const pins = new Map<string, 'first' | 'last'>();
+  const groupsOf = new Map<string, string | undefined>();
   const visit = (nodes: ContainerNode[], parentId: string | undefined): void => {
     for (const node of nodes) {
+      let home = parentId;
+      for (const group of node.nodeKind === 'note' ? [] : node.together ?? []) {
+        if (!groupsOf.has(group)) {
+          groupsOf.set(group, home);
+          order.push(packageKey(group));
+        }
+        home = group;
+      }
       if (parentId !== undefined && isPort(node)) pins.set(node.id, node.nodeKind === 'portout' ? 'last' : 'first');
       parentOf.set(node.id, parentId);
       order.push(node.children.length > 0 ? packageKey(node.id) : node.id);
 if (node.nodeKind === 'note') notes.push(node);
       else if (node.children.length > 0) {
-        clusters.push({ node, parentId });
+        clusters.push({ node, parentId: home });
         visit(node.children, node.id);
       } else {
-        items.push({ id: node.id, parentId });
+        items.push({ id: node.id, parentId: home });
         elements.set(node.id, buildElement(node, opts));
         if (node.group) groups.add(node.id);
         if (node.nodeKind === 'usecase') round.add(node.id);
@@ -92,7 +101,7 @@ if (node.nodeKind === 'note') notes.push(node);
     order,
     margins,
     items,
-    clusters: clusters.map(({ node, parentId }) => ({ id: node.id, parentId, frame: linkedFrame(portFrame(node, elementFrame(node, opts)), node.link) })),
+    clusters: [...[...groupsOf].map(([id, parentId]) => ({ id, parentId, frame: TOGETHER })), ...clusters.map(({ node, parentId }) => ({ id: node.id, parentId, frame: linkedFrame(portFrame(node, elementFrame(node, opts)), node.link) }))],
     sizes: roomy,
     rels: [
       ...drawn.filter((r, i) => r.source !== r.target && !isLinkToNote(ast.relationships[i]!)), ...noted.rels,

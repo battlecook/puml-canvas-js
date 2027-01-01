@@ -57,6 +57,8 @@ export interface ContainerNode {
   nodeKind: ContainerNodeKind;
   attributes: string[];
   children: ContainerNode[];
+  /** The `together` groups around it inside of its container, outermost first. */
+  together?: string[];
   /** Populated only when nodeKind === 'map'. Each entry is one `key => value`
    * row inside a `map Name { ... }` block. */
   mapEntries?: MapEntry[];

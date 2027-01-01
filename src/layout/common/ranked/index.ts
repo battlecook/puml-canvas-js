@@ -117,12 +117,18 @@ export function layoutRanked(input: RankedInput): RankedLayout {
     ...flatRels.filter((r) => r.direction === 'left').reverse().flatMap((r) => [r.target, r.source]),
     ...flatRels.filter((r) => r.direction !== 'left').flatMap((r) => [r.source, r.target]),
   ]);
-  // Those of rows come first, then those on the page, then cluster by cluster.
-  const first = [...inFlat, ...loose.flatMap((ids) => {
+  // The ends of lines that lead up or to the left come first, the last of these lines at the front.
+  const ahead = new Set([
+    ...input.rels.filter((r) => r.direction === 'left' || r.direction === 'up' || r.inverted === true).reverse()
+      .flatMap((r) => (r.direction === 'left' ? [r.target, r.source] : r.direction === 'up' ? [r.target] : [])),
+    ...inFlat,
+  ]);
+  // Then those of rows, those on the page, and cluster by cluster.
+  const first = [...ahead, ...loose.flatMap((ids) => {
     const per = Math.ceil(Math.sqrt(ids.length));
     return ids.filter((_, i) => i % per > 0 || i + 1 < ids.length && (i + 1) % per > 0);
   })];
-  for (const n of input.nodes) if (input.early.has(n.id) && !inFlat.has(n.id)) first.push(n.id);
+  for (const n of input.nodes) if (input.early.has(n.id) && !ahead.has(n.id)) first.push(n.id);
   const turn = new Map([...first].map((id, i) => [id, i]));
   const inner = [undefined, ...input.groups.map((g) => g.key)];
   const place = new Map(inner.map((key, i) => [key, i]));
@@ -171,7 +177,7 @@ export function layoutRanked(input: RankedInput): RankedLayout {
     l.flat = rank[l.from] === rank[l.to];
   }
   // The lines of an element fan out in the order of their other ends.
-  lines.sort((a, b) => a.to - b.to);
+  lines.sort((a, b) => a.from - b.from || a.to - b.to);
 
   // Lines over several ranks go by way of a point on each rank in between.
   const labels = new Map<number, { w: number; h: number }>();
@@ -205,7 +211,7 @@ export function layoutRanked(input: RankedInput): RankedLayout {
     let last = l.from;
     for (let r = top + 1; r < bottom; r++) {
       const v = add(`~${names.length}`, shared);
-      vertices.push({ rank: r, home: shared, turn: 1e9 });
+      vertices.push({ rank: r, home: shared, turn: 1e9, passing: true });
       way.push(v);
       bundleAt.set(v, bundle);
       segments.push({ from: last, to: v, weight: 1, line: l, first: last === l.from, last: false });
@@ -224,7 +230,7 @@ export function layoutRanked(input: RankedInput): RankedLayout {
     .map(({ from, to }) => (lr && home[from]! < 0 ? { from: to, to: from } : { from, to }));
   const columns = grid.filter((g) => !g.flat);
   const rows = orderRanks({
-    vertices, flats, parents, flip: lr, leading: sorted.filter((n) => inFlat.has(n.id)).length,
+    vertices, flats, parents, flip: lr, leading: sorted.filter((n) => ahead.has(n.id)).length,
     segments: [...segments, ...columns.flatMap((g) => (vertices[g.to]!.rank - vertices[g.from]!.rank === 1 ? [{ ...g, weight: 1 }] : []))],
   });
   if (lr) for (const row of rows) row.reverse();

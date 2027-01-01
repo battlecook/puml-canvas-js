@@ -72,7 +72,8 @@ export function parseClass(source: string, styling = source): ClassAst {
   const hiding: HideStmt[] = [];
   const notes: DiagramNote[] = [];
   /** Enclosing blocks, innermost last. `together` groups carry no package. */
-  const scopes: Array<{ packageId?: string; namespace: boolean }> = [];
+  const scopes: Array<{ packageId?: string; namespace: boolean; together?: string }> = [];
+  let groupCount = 0;
   const packageAliases = new Map<string, string>();
   let lastClass: string | undefined;
   const lines = stripNonContent(extracted.source).split('\n');
@@ -98,6 +99,14 @@ export function parseClass(source: string, styling = source): ClassAst {
    * created intermediate package with the same path so multiple namespaced
    * classes can share parent frames.
    */
+  /** The `together` groups open right inside of a package, outermost first. */
+  const openGroups = (packageId: string | undefined): string[] | undefined => {
+    const groups: string[] = [];
+    let k = scopes.length - 1;
+    for (; k >= 0 && scopes[k]!.together !== undefined; k--) groups.unshift(scopes[k]!.together!);
+    return groups.length > 0 && packageId === scopes[k]?.packageId ? groups : undefined;
+  };
+
   const ensurePackageChain = (segments: string[], base?: string): string | undefined => {
     let parentId = base;
     let path = base ?? '';
@@ -107,6 +116,8 @@ export function parseClass(source: string, styling = source): ClassAst {
       if (!pkg) {
         pkg = { id: path, name: seg, classIds: [] };
         if (parentId !== undefined) pkg.parentId = parentId;
+        const groups = openGroups(parentId);
+        if (groups) pkg.together = groups;
         packageByPath.set(path, pkg);
         ast.packages.push(pkg);
       }
@@ -163,6 +174,8 @@ export function parseClass(source: string, styling = source): ClassAst {
       if (known) return known;
       decl.id = qualified;
     }
+    const groups = openGroups(decl.packageId);
+    if (groups && !byId.has(decl.id)) decl.together = groups;
     const stored = upsert(decl);
     if (stored !== decl && stored.classKind === 'class' && decl.classKind !== 'class') {
       stored.classKind = decl.classKind; // first seen as a bare arrow endpoint
@@ -315,7 +328,7 @@ export function parseClass(source: string, styling = source): ClassAst {
       continue;
     }
     if (TOGETHER_OPEN.test(text)) {
-      scopes.push({ namespace: false });
+      scopes.push({ namespace: false, together: `together:${groupCount++}` });
       continue;
     }
     if (BODY_CLOSE.test(text)) {

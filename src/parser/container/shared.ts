@@ -295,6 +295,9 @@ export function runContainerParser(source: string, opts: ContainerParserOptions,
   const parentOf = new Map<string, ContainerNode | undefined>();
   /** Open containers; `undefined` marks a `together` group at root level. */
   const parentStack: Array<ContainerNode | undefined> = [];
+  /** For each open container the `together` group it stands for. */
+  const groupStack: Array<string | undefined> = [];
+  let groupCount = 0;
   const removals: Array<{ on: boolean; target: string }> = [];
   /** Nodes created by a bare relationship end and not declared so far. */
   const implicit = new Set<string>();
@@ -320,6 +323,9 @@ export function runContainerParser(source: string, opts: ContainerParserOptions,
 
   const declare = (node: ContainerNode): ContainerNode => {
     const parent = parentStack[parentStack.length - 1];
+    const groups: string[] = [];
+    for (let i = parentStack.length - 1; i >= 0 && groupStack[i] !== undefined; i--) groups.unshift(groupStack[i]!);
+    if (groups.length > 0) node.together = groups;
     const existing = byId.get(node.id);
     if (!existing) return insert(node, parent);
     if (implicit.delete(node.id)) {
@@ -477,6 +483,7 @@ export function runContainerParser(source: string, opts: ContainerParserOptions,
     if (SPECIAL.test(text)) continue;
     if (/^together\b[^{]*\{$/i.test(text)) {
       parentStack.push(parentStack[parentStack.length - 1]);
+      groupStack[parentStack.length - 1] = `together:${groupCount++}`;
       continue;
     }
 
@@ -491,6 +498,7 @@ export function runContainerParser(source: string, opts: ContainerParserOptions,
       if (decl.hasOpenBrace) {
         node.group = true;
         parentStack.push(node);
+        groupStack[parentStack.length - 1] = undefined;
       }
       continue;
     }

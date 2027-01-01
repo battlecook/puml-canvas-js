@@ -21,6 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   packages, network simplex for ranks and positions, packages kept together,
   room for labels and passing lines, lines that go round what is in their way.
   Most elements now stand where PlantUML puts them; all these diagrams change.
+- `together { }` keeps its elements together, in class diagrams and in those with containers; it was ignored so far.
+- The order of elements within a rank follows PlantUML's more often: parts that are not joined are ordered one by
+  one, and the ends of upward and leftward lines come first.
 - Lines between a container and something in it have room of their own inside, clouds
   have uneven bumps, `-[#blue;#green]->` draws a line per colour, and the heads of thick lines are pointed.
 - Notes take part in the layout: above, below or beside their element, inside of

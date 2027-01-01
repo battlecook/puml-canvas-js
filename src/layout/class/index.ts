@@ -9,7 +9,7 @@ import { amount, edgeLook, isOn } from '../common/looks.js';
 import { fitCanvas, type Rect } from '../common/shapes.js';
 import { drawNoteNodes, noteMargins, noteNodes, placeNotes, withLineNotes } from '../common/notes.js';
 import { expandTextShapes } from '../common/text.js';
-import { packageKey, layoutClusters, linkedFrame } from '../common/clusters.js';
+import { TOGETHER, packageKey, layoutClusters, linkedFrame } from '../common/clusters.js';
 import { PAGE_MARGIN, PAGE_PAD } from '../common/levels.js';
 import { buildClassBox, isBox, symbolOutline, visibilityIcon } from './box.js';
 import { packageFrame } from './packages.js';
@@ -49,13 +49,28 @@ export function layoutClass(ast: ClassAst): Scene {
 
   const margins = noteMargins(noted.rest);
   loopMargins(loops, style.labelFontSize, margins);
+  // `together` groups are clusters without a frame.
+  const groups = new Map<string, string | undefined>();
+  const homeOf = (together: string[] | undefined, owner: string | undefined): string | undefined => {
+    let home = owner;
+    for (const group of together ?? []) {
+      if (!groups.has(group)) groups.set(group, home);
+      home = group;
+    }
+    return home;
+  };
+  const items = ast.classes.map((c) => ({ id: c.id, parentId: homeOf(c.together, c.packageId) }));
+  const packageHomes = new Map(ast.packages.map((p) => [p.id, homeOf(p.together, p.parentId)]));
   const level = layoutClusters({
     margins,
     items: [
-      ...ast.classes.map((c) => ({ id: c.id, parentId: c.packageId })),
+      ...items,
       ...noted.nodes.map(({ id, parentId }) => ({ id, parentId })),
     ],
-    clusters: ast.packages.map((p) => ({ id: p.id, parentId: p.parentId, frame: linkedFrame(packageFrame(p), p.link) })),
+    clusters: [
+      ...[...groups].map(([id, parentId]) => ({ id, parentId, frame: TOGETHER })),
+      ...ast.packages.map((p) => ({ id: p.id, parentId: packageHomes.get(p.id), frame: linkedFrame(packageFrame(p), p.link) })),
+    ],
     sizes: roomy,
     rels: [...relationships.filter((r) => r.source !== r.target), ...noted.rels],
     pagePad: PAGE_PAD,
