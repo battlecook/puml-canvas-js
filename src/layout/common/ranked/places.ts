@@ -1,4 +1,4 @@
-import { straighten, type Apart, type Pull } from '../straighten.js';
+import { centre, straighten, type Apart, type Pull } from '../straighten.js';
 
 /**
  * Places along the ranks: lines as straight as the order allows, by the network
@@ -11,6 +11,8 @@ export interface PlaceInput {
   extent: number[];
   /** What of it is drawn. */
   ink: number[];
+  /** Points of lines on their way; the page does not get wider for them. */
+  passing: boolean[];
   /** The innermost cluster around each vertex, -1 outside. */
   home: number[];
   clusters: Array<{
@@ -79,9 +81,8 @@ export function placeRows(input: PlaceInput): { center: number[]; borders: Array
       if (p !== undefined && q !== undefined) apartOnce(right(p), left(q), CLUSTER_GAP);
       else if (p !== undefined) aparts.push({ a: right(p), b: v, apart: input.beside(v) + half(v) });
       else if (q !== undefined) aparts.push({ a: before, b: left(q), apart: input.beside(before) + half(before) });
-    } else aparts.push({ a: page[0], b: v, apart: half(v) });
+    }
     const next = row[i + 1];
-    if (next === undefined) aparts.push({ a: v, b: page[1], apart: half(v) });
     // The outermost elements of a cluster keep its borders away.
     for (const c of mine) {
       const room = input.within(v, c);
@@ -89,6 +90,12 @@ export function placeRows(input: PlaceInput): { center: number[]; borders: Array
       if (next === undefined || !chains[next]!.includes(c)) aparts.push({ a: v, b: right(c), apart: room.end + half(v) });
     }
   }));
+  for (const row of rows) {
+    const own = row.filter((v) => !input.passing[v]);
+    if (own.length === 0) continue;
+    const [first, last] = [own[0]!, own[own.length - 1]!];
+    aparts.push({ a: page[0], b: first, apart: half(first) }, { a: last, b: page[1], apart: half(last) });
+  }
   // A cluster may have a rank without anything on it.
   const heads = new Map<number, number[]>();
   clusters.forEach((c, i) => {
@@ -122,9 +129,11 @@ export function placeRows(input: PlaceInput): { center: number[]; borders: Array
 
   const start = earliest(count + clusters.length * 2 + 2, aparts);
   const x = straighten(start, pulls, aparts);
+  centre(x, count, pulls, aparts.filter((s) => s.a !== page[0] && s.b !== page[1]));
+  const own = rows.flat().filter((v) => !input.passing[v]);
   const zero = Math.min(
-    ...rows.flat().map((v) => x[v]! - input.ink[v]! / 2), ...clusters.map((_, c) => x[left(c)]! + EDGE));
-  const end = Math.max(...rows.flat().map((v) => x[v]! + input.ink[v]! / 2), ...clusters.map((_, c) => x[right(c)]! - EDGE));
+    ...own.map((v) => x[v]! - input.ink[v]! / 2), ...clusters.map((_, c) => x[left(c)]! + EDGE));
+  const end = Math.max(...own.map((v) => x[v]! + input.ink[v]! / 2), ...clusters.map((_, c) => x[right(c)]! - EDGE));
   return {
     center: x.slice(0, count).map((v) => v - zero),
     borders: clusters.map((_, c) => [x[left(c)]! - zero, x[right(c)]! - zero]),

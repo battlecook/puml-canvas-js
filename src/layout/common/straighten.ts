@@ -145,3 +145,34 @@ export function straighten(start: number[], pulls: Pull[], aparts: Apart[]): num
   }
   return x.slice(0, start.length);
 }
+
+/** Items that are as good anywhere between two others go halfway, one at a time. */
+export function centre(x: number[], count: number, pulls: Pull[], aparts: Apart[]): void {
+  const ends: Array<Array<{ other: number; shift: number; weight: number }>> = Array.from({ length: count }, () => []);
+  const walls: Array<Array<{ other: number; apart: number; before: boolean }>> = Array.from({ length: count }, () => []);
+  for (const { from, to, shift, weight = 1 } of pulls) {
+    ends[from]?.push({ other: to, shift: -shift, weight });
+    ends[to]?.push({ other: from, shift, weight });
+  }
+  for (const { a, b, apart } of aparts) {
+    walls[a]?.push({ other: b, apart: -apart, before: false });
+    walls[b]?.push({ other: a, apart, before: true });
+  }
+  for (let round = 0; round < 3; round++) {
+    for (let v = 0; v < count; v++) {
+      const want = ends[v]!.map((e) => ({ at: x[e.other]! + e.shift, weight: e.weight })).sort((a, b) => a.at - b.at);
+      if (want.length < 2) continue;
+      const half = want.reduce((sum, w) => sum + w.weight, 0) / 2;
+      let i = 0;
+      for (let sum = want[0]!.weight; sum < half - EPS; sum += want[i]!.weight) i++;
+      const before = want.slice(0, i + 1).reduce((sum, w) => sum + w.weight, 0);
+      if (before > half + EPS) continue;
+      let [low, high] = [want[i]!.at, want[i + 1]!.at];
+      for (const w of walls[v]!) {
+        if (w.before) low = Math.max(low, x[w.other]! + w.apart);
+        else high = Math.min(high, x[w.other]! + w.apart);
+      }
+      if (low <= high) x[v] = (low + high) / 2;
+    }
+  }
+}

@@ -6,7 +6,8 @@ import {
 } from '../common/clusters.js';
 import { computeLateralOffsets, drawLayeredEdge, drawLayeredSelfLoops, loopMargins } from '../common/edges.js';
 import { PAGE_MARGIN, PAGE_PAD } from '../common/levels.js';
-import { noteMargins, placeNotes } from '../common/notes.js';
+import type { DiagramNote } from '../../parser/common/source.js';
+import { drawNoteNodes, noteMargins, noteNodes, placeNotes, withLineNotes } from '../common/notes.js';
 import { decoratePage } from '../common/page.js';
 import { linked } from '../common/links.js';
 import { edgeLook } from '../common/looks.js';
@@ -26,7 +27,7 @@ const EMPTY: Scene = {
 
 const REGION_FRAME: ClusterFrame = { minWidth: 0, header: 0, pad: { left: 7, top: 6, right: 7, bottom: 8 }, draw: () => [] };
 /** Room between the ranks in a composite state that no line leads into. */
-const INNER_GAPS = { node: 35, rank: 36 };
+const INNER_GAPS = { node: 18, rank: 36 };
 const regionId = (state: string, index: number): string => `${state}::region${index}`;
 
 export function layoutState(ast: StateAst): Scene {
@@ -85,19 +86,32 @@ export function layoutState(ast: StateAst): Scene {
 
   const compositeIds = new Set(composites.map((c) => c.id));
   const keyOf = (id: string): string => (compositeIds.has(id) ? packageKey(id) : id);
-  const rels = ast.transitions.map((t) => toRelationship(t, keyOf));
-  const loops = rels.filter((r) => r.source === r.target);
+  const given = ast.transitions.map((t) => toRelationship(t, keyOf));
+  const loops = given.filter((r) => r.source === r.target);
 
-  const notes = (ast.notes ?? []).map((n) => ({
+  const { rels, notes } = withLineNotes(given, (ast.notes ?? []).map((n) => ({
     ...n, connections: n.connections.map(keyOf), ...(n.target ? { target: keyOf(n.target) } : {}),
-  }));
-  const margins = noteMargins(notes);
+  })), () => true);
+  const byItem = new Map(items.map((i) => [i.id, i.parentId]));
+  /** In the region of what the note is about. */
+  const homeOf = (n: DiagramNote): string | undefined => {
+    const near = byItem.get(n.target ?? n.connections[0] ?? '');
+    const regions = composites.find((c) => c.id === n.scope)?.regions?.length ?? 0;
+    if (regions === 0) return n.scope;
+    return near?.startsWith(regionId(n.scope!, 0).slice(0, -1)) ? near : regionId(n.scope!, regions - 1);
+  };
+  const noted = noteNodes(notes, (id) => byItem.has(id) || compositeIds.has(id.replace(/^package:/, '')), homeOf, direction);
+  for (const { id, parentId } of noted.nodes) {
+    items.push({ id, parentId });
+    order.push(id);
+  }
+  const margins = noteMargins(noted.rest);
   loopMargins(loops, style.labelFontSize, margins);
 
   const level = layoutClusters({
     items, clusters, margins, order,
-    sizes: new Map([...boxes].map(([id, b]) => [id, b.size])),
-    rels: rels.filter((r) => r.source !== r.target),
+    sizes: new Map([...[...boxes].map(([id, b]) => [id, b.size] as const), ...noted.nodes.map(({ id, box }) => [id, { w: box.w, h: box.h }] as const)]),
+    rels: [...rels.filter((r) => r.source !== r.target), ...noted.rels],
     pagePad: PAGE_PAD,
     direction, oneRow: true, pins,
   });
@@ -129,9 +143,11 @@ export function layoutState(ast: StateAst): Scene {
     new Set([...boxes].filter(([, b]) => b.outline === outline).map(([id]) => id));
   const [ellipses, diamonds] = [ids('ellipse'), ids('diamond')];
   for (const [id, box] of boxes) shapes.push(...linked(box.draw(positions.get(id)!), links.get(id)));
+  const notesDrawn = drawNoteNodes(noted.nodes, level.drawable, rectOf, () => false);
+  const drawable = level.drawable.filter((e) => !notesDrawn.tips.has(e));
   const placedLabels: Rect[] = [];
-  const offsets = computeLateralOffsets(level.drawable);
-  for (const edge of level.drawable) {
+  const offsets = computeLateralOffsets(drawable);
+  for (const edge of drawable) {
     shapes.push(...linked(drawLayeredEdge({
       ...edge, positions, sizes, centers, style, lateralOffset: offsets.get(edge) ?? 0, curve: 'bezier',
       placedLabels, ellipses, diamonds, lr: direction === 'LR',
@@ -140,8 +156,9 @@ export function layoutState(ast: StateAst): Scene {
   for (const id of new Set(loops.map((r) => r.source))) {
     drawLayeredSelfLoops(loops.filter((r) => r.source === id), positions.get(id)!, sizes.get(id)!, style, (_, drawn) => shapes.push(...drawn));
   }
+  shapes.push(...notesDrawn.shapes);
   const anchors = new Map([...positions].filter(([key]) => !regionKeys.has(key)).map(([key]) => [key, rectOf(key)]));
-  let canvas = placeNotes(shapes, { width: level.width, height: level.height }, anchors, notes, rels, PAGE_PAD);
+  let canvas = placeNotes(shapes, { width: level.width, height: level.height }, anchors, noted.rest, rels, PAGE_PAD);
   canvas = fitCanvas(shapes, canvas.width, canvas.height, PAGE_PAD);
   canvas = { width: canvas.width + PAGE_MARGIN.after, height: canvas.height + PAGE_MARGIN.after };
   return decoratePage(

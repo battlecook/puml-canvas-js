@@ -1252,17 +1252,18 @@ describe('state layout — multi-edge spline separation (F2b)', () => {
     '@enduml',
   ].join('\n');
 
-  it('draws two parallel A→B edges as geometrically distinct splines', () => {
-    const scene = compile(PARALLEL);
+  /** As in PlantUML output the left line bends away and the right one is straight. */
+  const apart = (src: string): void => {
+    const scene = compile(src);
     const ps = paths(scene.children);
-    // The two parallel A↔B edges each become a separated bezier path.
-    expect(ps.length).toBe(2);
-    const off0 = bowSignedOffset(ps[0]!.d);
-    const off1 = bowSignedOffset(ps[1]!.d);
-    // Their interior control points are displaced from the baseline by a
-    // clearly non-trivial gap (not just label offsets) — distinct PATHS.
-    expect(Math.abs(off0 - off1)).toBeGreaterThan(10);
-  });
+    expect(ps.length).toBe(1);
+    const { start, end } = pathStartEnd(ps[0]!.d);
+    const straight = scene.children.filter((s): s is LineShape => s.type === 'line' && s.x1 === s.x2);
+    const middle = (start[0] + end[0]) / 2 - Math.abs(bowSignedOffset(ps[0]!.d));
+    expect(straight.some((l) => l.x1 - middle > 15)).toBe(true);
+  };
+
+  it('draws two parallel A→B edges apart', () => apart(PARALLEL));
 
   it('keeps the ends of parallel edges on the boxes', () => {
     const scene = compile(PARALLEL);
@@ -1282,18 +1283,7 @@ describe('state layout — multi-edge spline separation (F2b)', () => {
     }
   });
 
-  it('keeps the two lines of an A↔B pair apart', () => {
-    const scene = compile(BIDIR);
-    const ps = paths(scene.children);
-    expect(ps.length).toBe(2);
-    // As in PlantUML output one of them bends away and the other is (nearly)
-    // straight, with room for the label of the first between them.
-    const middle = (d: string): number => {
-      const { start, end } = pathStartEnd(d);
-      return (start[0] + end[0]) / 2 - Math.sign(end[1] - start[1]) * bowSignedOffset(d);
-    };
-    expect(Math.abs(middle(ps[0]!.d) - middle(ps[1]!.d))).toBeGreaterThan(20);
-  });
+  it('keeps the two lines of an A↔B pair apart', () => apart(BIDIR));
 
   it('leaves a single edge straight (no curve injected, endpoints on boundary)', () => {
     const src = [

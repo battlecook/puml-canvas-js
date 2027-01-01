@@ -1,3 +1,4 @@
+import type { Shape } from '../scene/types.js';
 import type { DiagramNote } from '../parser/common/source.js';
 import type { PageElements } from '../parser/common/page.js';
 import type { ContainerNode, MapEntry } from './container.js';
@@ -147,7 +148,16 @@ export type LabelDirection = 'forward' | 'backward' | 'none';
  */
 export type RelationDirection = 'left' | 'right' | 'up' | 'down';
 
+/** A note on a line; it stands next to the label. Added by the layout. */
+export interface LineNote {
+  w: number;
+  h: number;
+  side: 'left' | 'right' | 'top' | 'bottom';
+  draw(x: number, y: number): Shape[];
+}
+
 export interface ClassRelationship {
+  note?: LineNote;
   /** Written from the lower to the upper end: `A <-- B` in state diagrams. */
   inverted?: boolean;
   /** Inside of the `[[url{tooltip}]]` behind it. */

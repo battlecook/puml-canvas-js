@@ -1,3 +1,6 @@
+import type { ClassRelationship } from '../../ast/class.js';
+import { plainLink } from '../../parser/class/relationships.js';
+import type { DrawableEdge } from '../class/sugiyama.js';
 import type { Margin } from './types.js';
 import type { Shape } from '../../scene/types.js';
 import type { DiagramNote, NoteSide } from '../../parser/common/source.js';
@@ -21,13 +24,15 @@ const CLEARANCE = 6;
 /** Beyond this distance a dashed line reads better than a long spike. */
 const MAX_SPIKE = 70;
 
+interface Point { x: number; y: number }
+
 type Row = { rule: 1 | 2 } | { spans: LabelSpan[]; height: number };
 
 export interface NoteBox {
   w: number;
   h: number;
   /** `width` stretches the box, keeping the text block centred. */
-  draw(x: number, y: number, tip?: { x: number; y: number }, width?: number): Shape[];
+  draw(x: number, y: number, tip?: Point, width?: number, base?: Point): Shape[];
 }
 
 export interface NoteLook {
@@ -56,23 +61,25 @@ export function buildNote(text: string, color?: string, look: NoteLook = {}): No
     const size = spans.reduce((mx, s) => Math.max(mx, s.size ?? FONT), FONT);
     return { spans, height: Math.max(LINE_H, size * LINE_HEIGHT_RATIO, ...spans.map((s) => s.art?.(s.size ?? FONT)?.h ?? 0), spans.some((s) => s.imgUrl) ? 44 : 0) };
   });
-  let w = padX * 2 + fold;
+  // The fold takes one pixel of the padding.
+  const fixed = padX * 2 + fold - (fold ? 1 : 0);
+  let w = fixed;
   let h = padY * 2;
   for (const r of rows) {
     if ('rule' in r) h += RULE_H;
     else {
-      w = Math.max(w, measureSpansWidth(r.spans, FONT) + padX * 2 + fold);
+      w = Math.max(w, measureSpansWidth(r.spans, FONT) + fixed);
       h += r.height;
     }
   }
   const natural = w;
   const style = { fill: color ?? skin.fill ?? FILL, stroke, strokeWidth };
-  const inner = natural - padX * 2 - fold;
+  const inner = natural - fixed;
 
   return {
     w,
     h,
-    draw(x, y, tip, width = natural) {
+    draw(x, y, tip, width = natural, base = tip) {
       const w = Math.max(natural, width);
       const textX = x + padX + (w - natural) / 2;
       const shapes: Shape[] = shape === 'rnote'
@@ -83,7 +90,7 @@ export function buildNote(text: string, color?: string, look: NoteLook = {}): No
             points: [[x + 10, y], [x + w - 10, y], [x + w, y + h / 2], [x + w - 10, y + h], [x + 10, y + h], [x, y + h / 2]],
           }]
           : [
-            roundedPolygon(outline(x, y, w, h, tip), [[x, y], [x + w, y + h], [x, y + h]], round, style),
+            roundedPolygon(outline(x, y, w, h, tip, base), [[x, y], [x + w, y + h], [x, y + h]], round, style),
             {
               type: 'polyline',
               points: [[x + w - FOLD, y], [x + w - FOLD, y + FOLD], [x + w, y + FOLD]],
@@ -116,12 +123,12 @@ export function buildNote(text: string, color?: string, look: NoteLook = {}): No
 
 function outline(
   x: number, y: number, w: number, h: number,
-  tip?: { x: number; y: number },
+  tip?: Point, base = tip,
 ): Array<[number, number]> {
   const r = x + w;
   const b = y + h;
-  const onV = tip ? Math.min(Math.max(tip.y, y + FOLD + 4), b - 4) : 0;
-  const onH = tip ? Math.min(Math.max(tip.x, x + 4), r - FOLD - 4) : 0;
+  const onV = base ? Math.min(Math.max(base.y, y + FOLD + 4), b - 4) : 0;
+  const onH = base ? Math.min(Math.max(base.x, x + 4), r - FOLD - 4) : 0;
   const pts: Array<[number, number]> = [[x, y]];
   if (tip && tip.y < y) pts.push([onH - 4, y], [tip.x, tip.y], [onH + 4, y]);
   pts.push([r - FOLD, y], [r, y + FOLD]);
@@ -169,6 +176,109 @@ function inkObstacles(shapes: Shape[]): Rect[] {
   return out;
 }
 
+/** A note that takes part in the layout like any other element. */
+export interface NodeNote {
+  id: string;
+  note: DiagramNote;
+  box: NoteBox;
+  parentId: string | undefined;
+  /** Its only line; that is drawn as the tip of the note when it can be. */
+  tip?: ClassRelationship;
+}
+
+export interface NoteNodes {
+  nodes: NodeNote[];
+  /** Lines between the notes and what they are about. */
+  rels: ClassRelationship[];
+  /** Notes that are placed when everything else is. */
+  rest: DiagramNote[];
+}
+
+/**
+ * Notes as elements: beside what they are about on the same rank, or on the
+ * rank before or after it. `known` tells elements and clusters by their ids.
+ */
+export function noteNodes(
+  notes: DiagramNote[], known: (id: string) => boolean, parentOf: (note: DiagramNote) => string | undefined, direction: 'TB' | 'LR',
+  /** The line to `end`, if there is one already. */
+  lineOf: (note: DiagramNote, end: string) => ClassRelationship | undefined = () => undefined,
+): NoteNodes {
+  const out: NoteNodes = { nodes: [], rels: [], rest: [] };
+  const before = direction === 'LR' ? 'left' : 'top';
+  const [first, second] = direction === 'LR' ? ['top', 'bottom'] : ['left', 'right'];
+  notes.forEach((note, i) => {
+    const ends = note.target === undefined ? note.connections : [note.target];
+    if (note.link !== undefined || note.member !== undefined || !ends.every(known)) {
+      out.rest.push(note);
+      return;
+    }
+    const id = note.id ?? `note:${note.alias ?? ''}:${i}`;
+    const rels = ends.map((end, k) => {
+      const given = lineOf(note, end);
+      if (given) return given;
+      if (note.target === undefined) {
+        const arrow = (note.arrows?.[k]?.match(/[-.=~]/g) ?? ['.', '.']).length === 1 ? '.' : '..';
+        return note.below?.includes(end) ? plainLink(id, end, arrow) : plainLink(end, id, arrow);
+      }
+      const arrow = note.side === first || note.side === second ? '.' : '..';
+      return note.side === before || note.side === first ? plainLink(id, end, arrow) : plainLink(end, id, arrow);
+    });
+    out.rels.push(...rels.filter((r) => !out.rels.includes(r)));
+    const parentId = parentOf(note);
+    out.nodes.push({ id, note, parentId, box: buildNote(note.text, note.color), ...(rels.length === 1 && !rels[0]!.label ? { tip: rels[0]! } : {}) });
+  });
+  return out;
+}
+
+/** Notes on lines become part of these lines, as far as they have room for one. */
+export function withLineNotes(
+  rels: ClassRelationship[], notes: DiagramNote[], can: (rel: ClassRelationship) => boolean,
+): { rels: ClassRelationship[]; notes: DiagramNote[] } {
+  const out = [...rels];
+  const rest = notes.filter((note) => {
+    const rel = note.link === undefined ? undefined : out[note.link];
+    if (!rel || rel.note || rel.source === rel.target || !can(rel)) return true;
+    const { w, h, draw } = buildNote(note.text, note.color);
+    out[note.link!] = { ...rel, note: { w, h, side: note.side, draw: (x, y) => draw(x, y) } };
+    return false;
+  });
+  return { rels: out, notes: rest };
+}
+
+/** Draws the notes; their lines that became tips are in `tips` and need no drawing. */
+export function drawNoteNodes(
+  nodes: NodeNote[], drawable: DrawableEdge[], rectOf: (id: string) => Rect, isBox: (id: string) => boolean,
+): { shapes: Shape[]; tips: Set<DrawableEdge> } {
+  const shapes: Shape[] = [];
+  const tips = new Set<DrawableEdge>();
+  for (const { id, box, tip } of nodes) {
+    const own = rectOf(id);
+    const edge = tip && drawable.find((e) => e.rel === tip);
+    const other = tip && (tip.source === id ? tip.target : tip.source);
+    const to = other !== undefined && !isBox(other) ? rectOf(other) : undefined;
+    const near = to && edge && edge.waypoints.length === 0
+      && (own.y > to.y + to.h || to.y > own.y + own.h || distance(own, to) <= MAX_SPIKE);
+    if (!near) {
+      shapes.push(...box.draw(own.x, own.y));
+      continue;
+    }
+    tips.add(edge);
+    const [a, b] = [center(own), center(to)];
+    shapes.push(...box.draw(own.x, own.y, borderPoint(to, a), undefined, borderPoint(own, b)));
+  }
+  return { shapes, tips };
+}
+
+const center = (r: Rect): Point => ({ x: r.x + r.w / 2, y: r.y + r.h / 2 });
+
+/** Where the line from the middle of `r` to `to` leaves it. */
+function borderPoint(r: Rect, to: Point): Point {
+  const c = center(r);
+  const [dx, dy] = [to.x - c.x, to.y - c.y];
+  const t = Math.min(dx === 0 ? Infinity : r.w / 2 / Math.abs(dx), dy === 0 ? Infinity : r.h / 2 / Math.abs(dy));
+  return Number.isFinite(t) ? { x: c.x + dx * t, y: c.y + dy * t } : c;
+}
+
 /** Room that notes written to the left or right of a box need next to it. */
 export function noteMargins(notes: DiagramNote[]): Map<string, Margin> {
   const out = new Map<string, Margin>();
@@ -176,7 +286,6 @@ export function noteMargins(notes: DiagramNote[]): Map<string, Margin> {
     if (!n.target || (n.side !== 'left' && n.side !== 'right')) continue;
     const box = buildNote(n.text, n.color);
     const m = out.get(n.target) ?? { left: 0, right: 0, height: 0 };
-    m.beside = true;
     m[n.side] += box.w + GAP;
     m.height = Math.max(m.height, box.h);
     out.set(n.target, m);
@@ -221,7 +330,6 @@ export function placeNotes(
   for (const note of notes) {
     const box = buildNote(note.text, note.color);
     const linkEnds = note.link !== undefined ? links[note.link] : undefined;
-    const center = (r: Rect): { x: number; y: number } => ({ x: r.x + r.w / 2, y: r.y + r.h / 2 });
     let anchor: Rect | undefined;
     if (linkEnds) {
       const a = boxes.get(linkEnds.source);

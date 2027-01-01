@@ -5,6 +5,7 @@ import type { Rect } from './shapes.js';
 import { withoutLinks } from './links.js';
 import { setting } from './looks.js';
 import { richText } from './text.js';
+import { labelBlock } from './labels.js';
 import { measureText } from '../sequence/measure.js';
 import { drawMarker, drawMiddle, markerLength, shortenPolyline, type Vec } from '../class/markers.js';
 import type {
@@ -182,7 +183,8 @@ export function drawLayeredEdge(
     shapes.push(...drawMiddle(kind, { ...mid }, { x: next[0], y: next[1] }, markerColor));
   }
 
-  if (rel.label) {
+  const block = labelBlock(rel, style.labelFontSize);
+  if (block) {
     const labelPlacement = computeLabelPlacement(
       mid,
       original,
@@ -193,7 +195,7 @@ export function drawLayeredEdge(
     // of the block still sits at the edge midpoint. Single-line labels keep
     // their previous y to preserve baseline-compatible positioning.
     const lines = rel.label.split('\n');
-    if (style.labelBeside && lateralOffset === 0) {
+    if (style.labelBeside && (lateralOffset === 0 || rel.note)) {
       const [a, b] = [original[0]!, original[original.length - 1]!];
       const flat = params.labelPoint ? params.lr ?? false : Math.abs(b.y - a.y) < Math.abs(b.x - a.x) * 0.2;
       if (!flat && params.placedLabels && !params.labelPoint) {
@@ -211,6 +213,12 @@ export function drawLayeredEdge(
       labelPlacement.x = flat ? mid.x : mid.x + 1;
       labelPlacement.y = flat ? mid.y - (lines.length * style.labelFontSize * 1.2) / 2 - 3 : mid.y;
       labelPlacement.anchor = flat ? 'middle' : 'start';
+      if (rel.note) {
+        // A label and a note share the place next to the line.
+        const [x, y] = flat ? [mid.x - block.w / 2, mid.y - block.h - 3] : [mid.x, mid.y - block.h / 2];
+        shapes.push(...rel.note.draw(x + block.note.x, y + block.note.y));
+        Object.assign(labelPlacement, { x: x + block.text.x, y: y + block.text.y, anchor: 'middle' });
+      }
     }
     const labelColor = rel.textColor ?? style.labelColor ?? '#000';
     if (lines.length > 1) {
@@ -232,7 +240,7 @@ export function drawLayeredEdge(
           font: { family: style.fontFamily, size: style.labelFontSize, color: labelColor },
         });
       }
-    } else {
+    } else if (rel.label) {
       shapes.push({
         type: 'text',
         x: labelPlacement.x,

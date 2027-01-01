@@ -6,7 +6,7 @@ import type { Scene, Shape } from '../../scene/types.js';
 import { layoutClusters, linkedFrame, packageKey, type ClusterFrame } from '../common/clusters.js';
 import { computeLateralOffsets, drawLayeredEdge, drawLayeredSelfLoops, loopMargins } from '../common/edges.js';
 import { PAGE_MARGIN, PAGE_PAD } from '../common/levels.js';
-import { buildNote, noteMargins, placeNotes } from '../common/notes.js';
+import { drawNoteNodes, noteMargins, noteNodes, placeNotes, withLineNotes } from '../common/notes.js';
 import { linked } from '../common/links.js';
 import { edgeLook, setting } from '../common/looks.js';
 import { decoratePage } from '../common/page.js';
@@ -30,9 +30,6 @@ export function layoutContainer(ast: ContainerAst): Scene {
   const items: Array<{ id: string; parentId?: string | undefined }> = [];
   const clusters: Array<{ node: ContainerNode; parentId?: string | undefined }> = [];
   const notes: ContainerNode[] = [];
-  // A note joined to elements by explicit lines takes part in the layout.
-  const joinedNote = (n: ContainerNode): boolean => n.anchorId === undefined && n.anchorLink === undefined
-    && ast.relationships.some((r) => r.source === n.id || r.target === n.id);
   const elements = new Map<string, Element>();
   const groups = new Set<string>();
   const round = new Set<string>();
@@ -44,11 +41,7 @@ export function layoutContainer(ast: ContainerAst): Scene {
       if (parentId !== undefined && isPort(node)) pins.set(node.id, node.nodeKind === 'portout' ? 'last' : 'first');
       parentOf.set(node.id, parentId);
       order.push(node.children.length > 0 ? packageKey(node.id) : node.id);
-      if (node.nodeKind === 'note' && joinedNote(node)) {
-        const box = buildNote(node.text ?? node.name, node.fill);
-        items.push({ id: node.id, parentId });
-        elements.set(node.id, { size: { w: box.w, h: box.h }, draw: ({ x, y }) => box.draw(x, y) });
-      } else if (node.nodeKind === 'note') notes.push(node);
+if (node.nodeKind === 'note') notes.push(node);
       else if (node.children.length > 0) {
         clusters.push({ node, parentId });
         visit(node.children, node.id);
@@ -63,6 +56,7 @@ export function layoutContainer(ast: ContainerAst): Scene {
   visit(ast.nodes, undefined);
 
   const clusterIds = new Set(clusters.map((c) => c.node.id));
+  const clusterKeys = new Set([...clusterIds].map(packageKey));
   const noteIds = new Set(notes.map((n) => n.id));
   const keyOf = (id: string): string => (clusterIds.has(id) ? packageKey(id) : id);
   const isLinkToNote = (r: ContainerRelationship): boolean => noteIds.has(r.source) || noteIds.has(r.target);
@@ -70,12 +64,19 @@ export function layoutContainer(ast: ContainerAst): Scene {
     sourceMult: '', targetMult: '', kind: 'association', labelDirection: 'none', ...r,
     source: keyOf(r.source), target: keyOf(r.target),
   }));
-  const drawn = rels.filter((_, i) => !isLinkToNote(ast.relationships[i]!));
-  const loops = drawn.filter((r) => r.source === r.target);
+  const loops = rels.filter((r) => r.source === r.target);
 
   const roomy = new Map([...elements].map(([id, e]) => [id, e.size]));
 
-  const attached = notes.map((n) => toNote(n, ast.relationships, keyOf));
+  const { rels: drawn, notes: unplaced } = withLineNotes(
+    rels, notes.map((n) => toNote(n, ast.relationships, keyOf)), () => true);
+  const noted = noteNodes(
+    unplaced, (id) => elements.has(id) || noteIds.has(id) || clusterKeys.has(id), (n) => parentOf.get(n.id!), ast.direction ?? 'TB',
+    (n, end) => rels.find((r) => (r.source === n.id && r.target === end) || (r.target === n.id && r.source === end)));
+  for (const { id, box, parentId } of noted.nodes) {
+    items.push({ id, parentId });
+    roomy.set(id, { w: box.w, h: box.h });
+  }
   /** Whether an element is the end `key` of an edge, or in it. */
   const within = (id: string, key: string): boolean => {
     for (let at: string | undefined = id; at !== undefined; at = parentOf.get(at)) if (at === key || packageKey(at) === key) return true;
@@ -85,7 +86,7 @@ export function layoutContainer(ast: ContainerAst): Scene {
   for (const [id, size] of roomy) {
     if (groups.has(id) && !size.inset) roomy.set(id, { ...size, inset: { left: 0, top: 0, right: 0, bottom: 0 } });
   }
-  const margins = noteMargins(attached);
+  const margins = noteMargins(noted.rest);
   loopMargins(loops, edgeStyle.labelFontSize, margins);
   const level = layoutClusters({
     order,
@@ -93,7 +94,9 @@ export function layoutContainer(ast: ContainerAst): Scene {
     items,
     clusters: clusters.map(({ node, parentId }) => ({ id: node.id, parentId, frame: linkedFrame(portFrame(node, elementFrame(node, opts)), node.link) })),
     sizes: roomy,
-    rels: drawn.filter((r) => r.source !== r.target),
+    rels: [
+      ...drawn.filter((r, i) => r.source !== r.target && !isLinkToNote(ast.relationships[i]!)), ...noted.rels,
+    ],
     pagePad: PAGE_PAD,
     direction: ast.direction ?? 'TB', pins,
   });
@@ -103,7 +106,6 @@ export function layoutContainer(ast: ContainerAst): Scene {
   snapPorts(ast.nodes, positions, sizes, level.centers);
 
   const shapes: Shape[] = [...level.frames];
-  const drawable = level.drawable;
   // Edges end on the circle of an interface, not on its name.
   const [endAt, endSize] = [new Map(positions), new Map(sizes)];
   for (const [id, { core }] of elements) {
@@ -113,6 +115,9 @@ export function layoutContainer(ast: ContainerAst): Scene {
     endSize.set(id, core);
     if (core.w !== PORT_SIZE) round.add(id);
   }
+  const notesDrawn = drawNoteNodes(
+    noted.nodes, level.drawable, (id) => ({ ...endAt.get(id)!, ...endSize.get(id)! }), (id) => clusterKeys.has(id) || noteIds.has(id));
+  const drawable = level.drawable.filter((e) => !notesDrawn.tips.has(e));
   const placedLabels: Rect[] = [];
   const offsets = computeLateralOffsets(drawable);
   const solid = [...elements.keys()].map((id): [string, Rect] => [id, { ...positions.get(id)!, ...sizes.get(id)! }]);
@@ -130,10 +135,12 @@ export function layoutContainer(ast: ContainerAst): Scene {
   }
   for (const [id, element] of elements) shapes.push(...element.draw(positions.get(id)!));
 
+  shapes.push(...notesDrawn.shapes);
+
   const boxes = new Map([...positions].map(([id, p]) => [id, { ...p, ...sizes.get(id)! }]));
   let canvas = placeNotes(
     shapes, { width: level.width, height: level.height }, boxes,
-    attached, rels, PAGE_PAD);
+    noted.rest, rels, PAGE_PAD);
   canvas = fitCanvas(shapes, canvas.width, canvas.height, PAGE_PAD);
   canvas = { width: canvas.width + PAGE_MARGIN.after, height: canvas.height + PAGE_MARGIN.after };
 
@@ -148,7 +155,7 @@ export function layoutContainer(ast: ContainerAst): Scene {
 
 function toNote(n: ContainerNode, rels: ContainerRelationship[], keyOf: (id: string) => string): DiagramNote {
   const connections = rels.flatMap((r) => (r.source === n.id ? [r.target] : r.target === n.id ? [r.source] : []));
-  const note: DiagramNote = { text: n.text ?? n.name, side: n.anchorSide ?? 'right', connections: connections.map(keyOf) };
+  const note: DiagramNote = { id: n.id, text: n.text ?? n.name, side: n.anchorSide ?? (n.anchorLink === undefined ? 'right' : 'bottom'), connections: connections.map(keyOf) };
   if (n.anchorId !== undefined) note.target = keyOf(n.anchorId);
   else if (n.anchorLink !== undefined) note.link = n.anchorLink;
   if (n.fill) note.color = n.fill;

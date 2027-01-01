@@ -235,6 +235,8 @@ export function parseState(input: string, styling = input): StateAst {
       } else if (!note.alias && !note.target && lastState) {
         note.target = lastState;
       }
+      const owner = parentStack[parentStack.length - 1];
+      if (owner) note.scope = owner.id;
       notes.push(note);
       li = end;
       continue;

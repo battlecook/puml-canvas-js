@@ -214,9 +214,7 @@ export function layoutClusters(input: ClusterInput): ClusterLayout {
     const usual = closed?.gaps ?? input.gaps ?? GAPS;
     const res = layoutRanked({
       nodes, groups, sizes, attach, rels: links.map((l) => l.here), direction: input.direction, oneRow: input.oneRow ?? false,
-      pins: input.pins ?? new Map(), early: new Set([
-        ...nodes.map((n) => n.id).filter((id) => results.has(id)), ...[...input.margins ?? []].filter(([, m]) => m.beside).map(([id]) => id),
-      ]),
+      pins: input.pins ?? new Map(), early: new Set(nodes.map((n) => n.id).filter((id) => results.has(id))),
       gaps: { node: amount('nodesep') ?? usual.node, rank: amount('ranksep') ?? usual.rank },
     });
     results.set(graph, res);

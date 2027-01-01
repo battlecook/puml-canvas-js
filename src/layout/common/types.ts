@@ -1,4 +1,4 @@
-import type { EndMarker, LabelDirection, MiddleMark } from '../../ast/class.js';
+import type { EndMarker, LabelDirection, LineNote, MiddleMark } from '../../ast/class.js';
 
 export interface Position {
   x: number;
@@ -36,14 +36,13 @@ export interface Margin {
   right: number;
   /** Height the box and its surroundings need at least. */
   height: number;
-  /** Something stands in the left or right margin. */
-  beside?: boolean;
 }
 
 /** Offset of the aiming point of a box from its middle. */
 export const anchorOffset = (s: BoxSize): number => (s.anchorX === undefined ? 0 : s.anchorX - s.w / 2);
 
 export interface EdgeAttrs {
+  note?: LineNote;
   source: string;
   target: string;
   style: 'solid' | 'dashed';

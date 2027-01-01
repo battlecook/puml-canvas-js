@@ -80,11 +80,13 @@ describe('nested container edge routing', () => {
         '@enduml',
       ].join('\n'),
     );
+    // The left one bends away, the right one is straight.
     const curves = scene.children.flatMap((s) => (s.type === 'path' && s.d.includes('C') ? [s.d] : []));
-    expect(curves).toHaveLength(2);
-    // Where the first curve bends into the second.
-    const middle = curves.map((d) => Number(/C [^C]* (\S+) \S+ C/.exec(d)![1]));
-    expect(Math.abs(middle[0]! - middle[1]!)).toBeGreaterThan(10);
+    expect(curves).toHaveLength(1);
+    const middle = Number(/C [^C]* (\S+) \S+ C/.exec(curves[0]!)![1]);
+    const straight = findShape(scene, isLine).find((l) => l.y2 - l.y1 > 50)!;
+    expect(straight.x1).toBeCloseTo(straight.x2, 0);
+    expect(straight.x1 - middle).toBeGreaterThan(10);
   });
 });
 
@@ -477,7 +479,7 @@ describe('component diagram — attached notes around a single component', () =>
 });
 
 describe('component diagram — free-standing `note as N` (Bug A)', () => {
-  it('renders a folded-corner note and a dashed link from C to N', () => {
+  it('renders a folded-corner note with its tip at C', () => {
     const scene = compile([
       '@startuml',
       '[Component] as C',
@@ -495,11 +497,9 @@ describe('component diagram — free-standing `note as N` (Bug A)', () => {
       (p) => p.style?.fill === '#FEFFDD',
     );
     expect(noteShapes).toHaveLength(1);
-    // A dashed line in the scene confirms the `..` link reached the note.
-    const dashed = findShape(scene, isLine).filter(
-      (l) => (l as { style?: { strokeDasharray?: string } }).style?.strokeDasharray,
-    );
-    expect(dashed.length).toBeGreaterThanOrEqual(1);
+    // Its only line is the tip of the note, which ends at the component.
+    const box = findShape(scene, isRect).find((r) => r.w >= 80 && r.h >= 30)!;
+    expect(Math.min(...noteShapes[0]!.points.map(([, y]) => y))).toBeCloseTo(box.y + box.h, 0);
     // Note body text is rendered.
     const texts = findShape(scene, isText);
     expect(texts.some((t) => t.text.includes('floating note'))).toBe(true);

@@ -277,6 +277,8 @@ export function parseClass(source: string, styling = source): ClassAst {
       } else if (!note.alias && lastClass) {
         note.target = lastClass;
       }
+      const scope = currentPackage();
+      if (scope !== undefined) note.scope = scope;
       notes.push(note);
       i = end;
       continue;
@@ -476,6 +478,7 @@ export function parseClass(source: string, styling = source): ClassAst {
         const first = joined.alias === rel.source;
         const other = resolve(first ? rel.target : rel.source);
         joined.connections.push(other);
+        (joined.arrows ??= []).push(rel.arrowToken);
         if (first) (joined.below ??= []).push(other);
         continue;
       }

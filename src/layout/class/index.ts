@@ -7,11 +7,10 @@ import { decoratePage } from '../common/page.js';
 import { linked } from '../common/links.js';
 import { amount, edgeLook, isOn } from '../common/looks.js';
 import { fitCanvas, type Rect } from '../common/shapes.js';
-import { buildNote, noteMargins, placeNotes } from '../common/notes.js';
+import { drawNoteNodes, noteMargins, noteNodes, placeNotes, withLineNotes } from '../common/notes.js';
 import { expandTextShapes } from '../common/text.js';
-import { layoutClusters, linkedFrame } from '../common/clusters.js';
+import { packageKey, layoutClusters, linkedFrame } from '../common/clusters.js';
 import { PAGE_MARGIN, PAGE_PAD } from '../common/levels.js';
-import { plainLink } from '../../parser/class/relationships.js';
 import { buildClassBox, isBox, symbolOutline, visibilityIcon } from './box.js';
 import { packageFrame } from './packages.js';
 
@@ -36,27 +35,29 @@ export function layoutClass(ast: ClassAst): Scene {
   }
   const hidden = new Set(ast.classes.filter((c) => c.hidden).map((c) => c.id));
 
-  // A note joined to classes by explicit lines takes part in the layout.
-  const joined = new Map((ast.notes ?? []).filter((n) => n.alias && n.connections.length > 0)
-    .map((n) => [`note:${n.alias}`, { note: n, box: buildNote(n.text, n.color) }]));
-  const noteLinks = [...joined].flatMap(([id, { note }]) => note.connections.map((c) =>
-    (note.below?.includes(c) ? plainLink(id, c, '..') : plainLink(c, id, '..'))));
+  const byMemberRow = (r: ClassRelationship): boolean => r.sourceMember !== undefined || r.targetMember !== undefined;
+  const { rels: relationships, notes: unplaced } = withLineNotes(
+    ast.relationships, (ast.notes ?? []).filter((n) => !(n.target && hidden.has(n.target))), (r) => !byMemberRow(r));
+  const packages = new Set(ast.packages.map((p) => p.id));
+  const named = unplaced.map((n) => (n.target !== undefined && !boxes.has(n.target) && packages.has(n.target) ? { ...n, target: packageKey(n.target) } : n));
+  const noted = noteNodes(
+    named, (id) => boxes.has(id) || packages.has(id.replace(/^package:/, '')), (n) => n.scope, direction);
 
-  const loops = ast.relationships.filter((r) => r.source === r.target);
+  const loops = relationships.filter((r) => r.source === r.target);
   const roomy = new Map([...boxes].map(([id, b]) => [id, b.size]));
-  for (const [id, { box }] of joined) roomy.set(id, { w: box.w, h: box.h });
+  for (const { id, box } of noted.nodes) roomy.set(id, { w: box.w, h: box.h });
 
-  const margins = noteMargins(ast.notes ?? []);
+  const margins = noteMargins(noted.rest);
   loopMargins(loops, style.labelFontSize, margins);
   const level = layoutClusters({
     margins,
     items: [
       ...ast.classes.map((c) => ({ id: c.id, parentId: c.packageId })),
-      ...[...joined.keys()].map((id) => ({ id })),
+      ...noted.nodes.map(({ id, parentId }) => ({ id, parentId })),
     ],
     clusters: ast.packages.map((p) => ({ id: p.id, parentId: p.parentId, frame: linkedFrame(packageFrame(p), p.link) })),
     sizes: roomy,
-    rels: [...ast.relationships.filter((r) => r.source !== r.target), ...noteLinks],
+    rels: [...relationships.filter((r) => r.source !== r.target), ...noted.rels],
     pagePad: PAGE_PAD,
     direction,
   });
@@ -88,7 +89,9 @@ export function layoutClass(ast: ClassAst): Scene {
       index: i, style,
     }), rel.link));
   });
-  const drawable = level.drawable.filter((e) => !byMember.includes(e) && visible(e.rel));
+  const notesDrawn = drawNoteNodes(
+    noted.nodes, level.drawable, (id) => ({ ...(positions.get(id) ?? level.positions.get(id))!, ...(sizes.get(id) ?? level.sizes.get(id))! }), (id) => !roomy.has(id));
+  const drawable = level.drawable.filter((e) => !notesDrawn.tips.has(e) && !byMember.includes(e) && visible(e.rel));
   const placedLabels: Rect[] = [];
   const offsets = computeLateralOffsets(drawable);
   for (const edge of drawable) {
@@ -112,14 +115,11 @@ export function layoutClass(ast: ClassAst): Scene {
   }
   for (const [id, box] of boxes) if (!hidden.has(id)) shapes.push(...box.draw(level.positions.get(id)!));
 
-  for (const [id, { box }] of joined) {
-    const p = level.positions.get(id)!;
-    shapes.push(...box.draw(p.x, p.y));
-  }
+  shapes.push(...notesDrawn.shapes);
 
   const anchors = new Map<string, Rect>([...level.positions].map(([id, p]) => [id, { ...p, ...level.sizes.get(id)! }]));
   for (const [id, b] of boxes) anchors.set(id, { ...level.positions.get(id)!, ...b.size });
-  const notes = (ast.notes ?? []).filter((n) => !joined.has(`note:${n.alias}`) && !(n.target && hidden.has(n.target))).map((n) => {
+  const notes = noted.rest.map((n) => {
     const row = n.target ? rowRect(n.target, n.member) : undefined;
     if (!row) return n;
     const key = `${n.target}::${n.member}`;
@@ -127,7 +127,7 @@ export function layoutClass(ast: ClassAst): Scene {
     return { ...n, target: key };
   });
   let canvas = placeNotes(
-    shapes, { width: level.width, height: level.height }, anchors, notes, ast.relationships, PAGE_PAD);
+    shapes, { width: level.width, height: level.height }, anchors, notes, relationships, PAGE_PAD);
   canvas = fitCanvas(shapes, canvas.width, canvas.height, PAGE_PAD);
   canvas = { width: canvas.width + PAGE_MARGIN.after, height: canvas.height + PAGE_MARGIN.after };
 

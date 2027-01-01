@@ -77,12 +77,28 @@ describe('placement as in PlantUML output', () => {
     const [a, b, c] = [box('One'), box('Two'), box('Six')];
     expect(b.y - (a.y + a.h)).toBeCloseTo(60, 0);
     expect(c.x - (b.x + b.w)).toBeCloseTo(35, 0);
-    expect(a.x + a.w / 2).toBeCloseTo((b.x + c.x + c.w) / 2, 0);
+    expect(a.x + a.w / 2).toBeCloseTo((b.x + b.w / 2 + c.x + c.w / 2) / 2, 0);
   });
   it('puts an element next to a cluster when nothing else stands between them', () => {
     const box = boxes('rectangle R {', '[A]', '[B]', '}', '[C]', 'A --> B', 'A --> C');
     expect(box('C').y).toBeCloseTo(box('B').y, 0);
     expect(box('C').x).toBeGreaterThan(box('B').x + box('B').w);
+  });
+  it('treats notes like elements', () => {
+    const at = boxes('class Foo', 'class Bar', 'Foo --> Bar', 'note top of Bar : over', 'note right of Foo : beside');
+    const text = (name: string): TextShape => all(compile(['@startuml', 'class Foo', 'class Bar', 'Foo --> Bar', 'note top of Bar : over',
+      'note right of Foo : beside', '@enduml'].join('\n')).children).find((s): s is TextShape => s.type === 'text' && s.text === name)!;
+    const middle = at('Foo').y + at('Foo').h / 2;
+    expect(text('over').y).toBeCloseTo(middle, 0);
+    expect(text('beside').y).toBeCloseTo(middle, 0);
+  });
+  it('makes room for a note on a line', () => {
+    const gap = (...more: string[]): number => {
+      const at = boxes('class Foo', 'class Bar', 'Foo --> Bar', ...more);
+      return at('Bar').y - at('Foo').y - at('Foo').h;
+    };
+    expect(gap()).toBeCloseTo(60, 0);
+    expect(gap('note on link : here')).toBeCloseTo(95, 0);
   });
   it('draws an arrow with sockets upwards', () => {
     const box = boxes('[A]', '[B]', 'A .up(0).> B');

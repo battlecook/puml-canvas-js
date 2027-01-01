@@ -1,3 +1,4 @@
+import { labelBlock } from '../labels.js';
 /**
  * Layout of elements in clusters in the way of Graphviz's `dot`: ranks for the
  * whole drawing, an order with few crossings, then places that keep the lines
@@ -5,8 +6,6 @@
  * Drawing Directed Graphs" (1993), and what the drawings of PlantUML look like.
  */
 import type { ClassRelationship } from '../../../ast/class.js';
-import { LINE_HEIGHT_RATIO, measureText } from '../../sequence/measure.js';
-import { withoutLinks } from '../links.js';
 import { flatGap, isSameRank } from '../rows.js';
 import { anchorOffset, type BoxSize, type Insets, type NodeCenter, type Position } from '../types.js';
 import { orderRanks, type Segment, type Vertex } from './order.js';
@@ -41,7 +40,7 @@ export interface RankedInput {
   oneRow: boolean;
   /** Elements alone on the first or last rank of their cluster, such as ports. */
   pins: ReadonlyMap<string, 'first' | 'last'>;
-  /** Elements that come first: those with a note beside them, and drawings of their own. */
+  /** Elements that come first: drawings of their own. */
   early: ReadonlySet<string>;
 }
 
@@ -67,9 +66,12 @@ const OVER = 3.5;
 const INNER = 16;
 /** Lines weigh more the longer they are: ends, then the pieces in between. */
 const PULL = [1, 1, 8] as const;
+/** Too little to matter unless everything else is equal. */
+const LEAN = 0.01;
 /** A line between clusters may run upwards, but only if much else gets shorter. */
 const UPWARDS = 10;
-const MARKUP = /\*\*|\/\/|""|__|<[^<>]+>/g;
+/** Whether something stands next to a line. */
+const named = (l: Line): boolean => Boolean(l.rel.label || l.rel.note);
 
 /** Ranks an arrow spans: one less than its dashes, so `--->` is one longer than `-->`. */
 const rankSpan = (rel: ClassRelationship): number =>
@@ -159,7 +161,7 @@ export function layoutRanked(input: RankedInput): RankedLayout {
 
   const rank = assignRanks(real, home, parents, lines, grid, names.map((name) => input.pins.get(name)));
   // Labels get ranks of their own halfway between the boxes.
-  const steps = lines.some((l) => l.rel.label && rank[l.from] !== rank[l.to]) ? 2 : 1;
+  const steps = lines.some((l) => named(l) && rank[l.from] !== rank[l.to]) ? 2 : 1;
   const sourceTurn = new Map(input.nodes.map((n, i) => [n.id, i]));
   /** Empty clusters are last. */
   const turnOf = (v: number): number => (sourceTurn.get(names[v]!) ?? 1e9) + (sizes.get(names[v]!)?.inset ? 1e6 : 0);
@@ -184,7 +186,7 @@ export function layoutRanked(input: RankedInput): RankedLayout {
     const edge: DrawableEdge = { rel: l.rel, fromId: id(l.from), toId: id(l.to), reversed: l.turned, waypoints: [] };
     drawable.set(l, edge);
     if (l.flat) continue;
-    const key = l.rel.label ? '' : `${l.from},${l.to}`;
+    const key = named(l) ? '' : `${l.from},${l.to}`;
     const mates = bundles.get(key);
     if (key && mates) {
       mates.push(l);
@@ -210,18 +212,14 @@ export function layoutRanked(input: RankedInput): RankedLayout {
       last = v;
     }
     segments.push({ from: last, to: l.to, weight: 1, line: l, first: last === l.from, last: true });
-    if (l.rel.label && way.length > 0) {
+    if (named(l) && way.length > 0) {
       edge.labelPoint = names[way[Math.floor((way.length - 1) / 2)]!]!;
-      const text = withoutLinks(l.rel.label).split(/\\n|\n/);
-      labels.set(index.get(edge.labelPoint)!, {
-        w: Math.max(...text.map((t) => measureText(t.replace(MARKUP, ''), 13).width)) + (lr ? 0 : LABEL_ROOM),
-        h: text.length * 13 * LINE_HEIGHT_RATIO + 2,
-      });
+      labels.set(index.get(edge.labelPoint)!, labelBlock(l.rel, 13, lr ? 0 : LABEL_ROOM)!);
     }
   }
 
   // From left to right the first of a rank is at the bottom, except on the page.
-  const flats = [...lines.filter((l) => l.flat && l.from !== l.to && home[l.from] === home[l.to]), ...grid.filter((g) => g.flat)]
+  const flats = [...lines.filter((l) => l.flat && l.from !== l.to && (home[l.from] === home[l.to] || points.has(l.from) || points.has(l.to))), ...grid.filter((g) => g.flat)]
     .map(({ from, to }) => (lr && home[from]! < 0 ? { from: to, to: from } : { from, to }));
   const columns = grid.filter((g) => !g.flat);
   const rows = orderRanks({
@@ -268,6 +266,14 @@ export function layoutRanked(input: RankedInput): RankedLayout {
     from: s.from, to: s.to, shift: portOf(s.from, s.line) - portOf(s.to, s.line),
     weight: s.weight * PULL[s.first && s.last ? 0 : s.first || s.last ? 1 : 2],
   }));
+  // Of two lines with labels between the same boxes the right one is straight.
+  segments.forEach((g, i) => {
+    const mine = wayOf.get(g.line)!;
+    if (!named(g.line) || mine.length === 0) return;
+    const right = lines.every((o) => o === g.line || o.flat || o.from !== g.line.from || o.to !== g.line.to || !named(o)
+      || seat.get(wayOf.get(o)![0]!)! < seat.get(mine[0]!)!);
+    if (right) pulls[i]!.weight = pulls[i]!.weight! * (1 + LEAN);
+  });
   for (const g of columns) pulls.push({ from: g.from, to: g.to, shift: 0, weight: 1 });
   const aparts: Apart[] = [];
   const wide = new Map<string, number>();
@@ -275,7 +281,7 @@ export function layoutRanked(input: RankedInput): RankedLayout {
     const [a, b] = seat.get(f.from)! < seat.get(f.to)! ? [f.from, f.to] : [f.to, f.from];
     if (a === b) continue;
     const near = seat.get(b)! - seat.get(a)! === 1;
-    const gap = 'rel' in f ? flatGap((f as Line).rel, lr) : gaps.node;
+    const gap = 'rel' in f ? flatGap((f as Line).rel, lr, gaps.node) : gaps.node;
     const apart = (across[a]! + across[b]!) / 2 + gap;
     if (near) wide.set(`${a},${b}`, Math.max(wide.get(`${a},${b}`) ?? 0, gap));
     else aparts.push({ a, b, apart });
@@ -283,7 +289,7 @@ export function layoutRanked(input: RankedInput): RankedLayout {
   }
 
   const placed = placeRows({
-    rows, extent: across, ink: boxed.map((s, v) => (lr ? across[v]! : s.ink ?? across[v]!)), home, pulls, aparts,
+    rows, extent: across, ink: boxed.map((s, v) => (lr ? across[v]! : s.ink ?? across[v]!)), passing: names.map((_, v) => v >= real && !labels.has(v)), home, pulls, aparts,
     clusters: input.groups.map((g, c) => ({
       parent: parents[c]!, span: spans[c]!,
       start: lr ? pads[c]!.top : pads[c]!.left, end: lr ? pads[c]!.bottom : pads[c]!.right,
@@ -306,8 +312,8 @@ export function layoutRanked(input: RankedInput): RankedLayout {
 
   const depths = placeRanks({
     rows, along, home, parents, spans, steps, gap: gaps.rank,
-    above: lr ? 0 : Math.max(0, ...lines.filter((l) => l.flat && l.rel.label && vertices[l.from]!.rank === 0)
-      .map((l) => OVER + withoutLinks(l.rel.label).split(/\\n|\n/).length * 13 * LINE_HEIGHT_RATIO + 2)),
+    above: lr ? 0 : Math.max(0, ...lines.filter((l) => l.flat && named(l) && vertices[l.from]!.rank === 0)
+      .map((l) => OVER + labelBlock(l.rel)!.h)),
     clusters: input.groups.map((g, c) => ({
       lead: lr ? pads[c]!.left : pads[c]!.top, trail: lr ? pads[c]!.right : pads[c]!.bottom, least: lr ? g.minWidth : 0, around: g.around,
     })),
@@ -400,19 +406,20 @@ export function layoutRanked(input: RankedInput): RankedLayout {
     const way = wayOf.get(l)!;
     const gates = way.map((v): Gate => {
       const r = vertices[v]!.rank;
-      return { lo: limit(l, v, -1), hi: limit(l, v, 1), top: depths.center[r]! - half[r]!, bottom: depths.center[r]! + half[r]! };
+      const hi = Math.min(limit(l, v, 1), Math.max(placed.extent, placed.center[v]!));
+      return { lo: Math.min(hi, Math.max(0, limit(l, v, -1))), hi, top: depths.center[r]! - half[r]!, bottom: depths.center[r]! + half[r]! };
     });
     const [from, to] = [end(l.from, l), end(l.to, l)];
     let bends = shortestWay(from, to, gates);
     const bundle = bundles.get(`${l.from},${l.to}`);
-    if (!l.rel.label && bundle && bundle.length > 1) {
+    if (!named(l) && bundle && bundle.length > 1) {
       const lane = (bundle.indexOf(l) - (bundle.length - 1) / 2) * LANE;
       if (bends.length === 0) bends = [0.25, 0.5, 0.75].map((t) => ({ n: from.n + (to.n - from.n) * t, m: from.m + (to.m - from.m) * t }));
       bends = bends.map((p) => {
         const t = (p.m - from.m) / (to.m - from.m);
         return { n: p.n + lane * 3 * t * (1 - t), m: p.m };
       });
-    } else if (bends.length === 0 && l.rel.label && way.length > 0) {
+    } else if (bends.length === 0 && named(l) && way.length > 0) {
       // Two labels between the same boxes are not on the same straight line.
       const twins = lines.filter((o) => !o.flat && o.from === l.from && o.to === l.to);
       if (twins.length > 1) {

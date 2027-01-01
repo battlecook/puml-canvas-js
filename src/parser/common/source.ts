@@ -54,6 +54,8 @@ export type NoteSide = 'left' | 'right' | 'top' | 'bottom';
 
 /** A note parsed from a class or state diagram. */
 export interface DiagramNote {
+  /** Name it has in the layout. */
+  id?: string;
   text: string;
   side: NoteSide;
   /** Set for `note "..." as N1` / `note as N1`. */
@@ -68,6 +70,10 @@ export interface DiagramNote {
   connections: string[];
   /** The `connections` written after the note (`N1 .. Foo`), which go below it. */
   below?: string[];
+  /** The arrows to the `connections`, in the same order. */
+  arrows?: string[];
+  /** Package or state it is written in. */
+  scope?: string;
   color?: string;
 }
 
@@ -123,7 +129,7 @@ export function parseNoteAt(
   if ((m = NOTE_AS_INLINE.exec(text))) return finish(m[1] || ' ', m[3], { alias: m[2]! });
   if ((m = NOTE_AS.exec(text))) return finish(undefined, m[2], { alias: m[1]! });
   if ((m = NOTE_LINK.exec(text))) {
-    return finish(m[3], m[2], { side: (m[1]?.toLowerCase() as NoteSide) ?? 'right' }, true);
+    return finish(m[3], m[2], { side: (m[1]?.toLowerCase() as NoteSide) ?? 'bottom' }, true);
   }
   if ((m = NOTE_SIDE.exec(text))) {
     const extra: Partial<DiagramNote> = { side: m[1]!.toLowerCase() as NoteSide };

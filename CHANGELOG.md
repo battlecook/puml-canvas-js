@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   packages, network simplex for ranks and positions, packages kept together,
   room for labels and passing lines, lines that go round what is in their way.
   Most elements now stand where PlantUML puts them; all these diagrams change.
+- Notes take part in the layout: above, below or beside their element, inside of
+  the package they are written in. Notes on links stand next to the label.
 - Lines are smoother, lines from an element to itself are curves, and labels
   with several lines are centred.
 - **Sizes and distances follow PlantUML's.** Text is measured with the widths

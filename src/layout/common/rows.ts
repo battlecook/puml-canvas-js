@@ -1,5 +1,5 @@
 import type { ClassRelationship } from '../../ast/class.js';
-import { withoutLinks } from './links.js';
+import { labelBlock } from './labels.js';
 import { measureText } from '../sequence/measure.js';
 
 /**
@@ -12,14 +12,12 @@ export function isSameRank(rel: ClassRelationship): boolean {
   return (rel.arrowToken.match(/[-.=~]/g) ?? []).length === 1;
 }
 
-const GAP = 36;
-
-/** Room between two neighbours of a rank for the line between them and its texts. */
-export function flatGap(rel: ClassRelationship, lr: boolean): number {
-  const lines = withoutLinks(rel.label).split(/\\n|\n/);
-  if (lr) return Math.max(GAP, lines.length * 14 + 40);
+/** Room between two neighbours of a rank for the line between them and its texts; `gap` is that without a line. */
+export function flatGap(rel: ClassRelationship, lr: boolean, gap: number): number {
+  const block = labelBlock(rel);
+  if (lr) return block ? Math.max(gap + 1, block.h + gap + 3) : gap;
   const ends = [rel.sourceMult, rel.targetMult, rel.sourceQualifier, rel.targetQualifier]
     .reduce((w, t) => w + (t ? measureText(t, 13).width + 12 : 0), 0);
-  const label = Math.max(...lines.map((t) => (t ? measureText(t.replace(/\*\*|\/\/|""|<[^>]+>/g, ''), 13).width + 36 : 0)));
-  return Math.max(GAP, label + ends);
+  const line = rel.targetMarker === 'none' && rel.sourceMarker === 'none' && !block ? gap : gap + 1;
+  return Math.max(line, block ? block.w + gap + 1 + ends : ends);
 }
