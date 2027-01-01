@@ -708,7 +708,7 @@ export function elementFrame(source: ContainerNode, opts: ElementOptions = {}): 
       const tabH = title.h + 6;
       const shapes: Shape[] = [];
       if (tabbed) {
-        const tab = Math.min(w - 8, title.w + 7);
+        const tab = Math.min(w - 8, title.w + 6);
         shapes.push(
           folder([[x, y], [x + tab, y], [x + tab + 7, y + tabH], [x + w, y + tabH], [x + w, y + h], [x, y + h]], node.round ?? ROUND, style),
           { type: 'line', x1: x, y1: y + tabH, x2: x + tab + 7, y2: y + tabH, style: line },

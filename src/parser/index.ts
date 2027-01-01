@@ -82,6 +82,8 @@ export function parsePreprocessed(source: string): DiagramAst {
 /** A line between two bare names that is drawn with `dash`. */
 const LOOSE_LINE = (dash: '~' | '=' | '@[-.]'): RegExp =>
   new RegExp(String.raw`^[ \t]*[\w.]+[ \t]+${dash}+(?:\[[^\]]*\]${dash}*)?[>|*o#+^(0)]*[ \t]+[\w.]+[ \t]*(?::.*)?$`, 'm');
+/** A line with a ring or socket, which only elements have. */
+const SOCKET_LINE = /^[ \t]*[\w.]+[ \t]+(?=[-0()]*[0()])(?=[-0()]*-)[-0()]+[ \t]+[\w.]+[ \t]*(?::.*)?$/m;
 const BOX_KEYWORDS = /^\s*(?:class|enum|interface|abstract|annotation|exception|struct|participant|actor|boundary|control|entity|database|collections|queue)\b/im;
 
 function readScale(source: string): DiagramExtras['scale'] {
@@ -137,6 +139,7 @@ function parseDiagram(source: string, sprites: Record<string, Sprite>, themed: s
     const body = extractPage(source).source;
     if (!BOX_KEYWORDS.test(body)) {
       if (/^\s*archimate\s+[#"\w]/im.test(body) || LOOSE_LINE('~').test(body) || LOOSE_LINE('@[-.]').test(body)) return parseDeployment(source, styling);
+      if (SOCKET_LINE.test(body)) return (/^\s*label\s/im.test(body) ? parseDeployment : parseClass)(source, styling);
       if (LOOSE_LINE('=').test(body)) return parseClass(source, styling);
     }
   }

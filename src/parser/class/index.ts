@@ -81,6 +81,8 @@ export function parseClass(source: string, styling = source): ClassAst {
   // value comes from `set separator <token>`. `null` means `set separator
   // none` was used — auto package creation is disabled.
   let separator: string | null = DEFAULT_SEPARATOR;
+  /** Packages with a declaration of their own. */
+  const opened = new Set<string>();
 
   const upsert = (decl: ClassDecl): ClassDecl => {
     const existing = byId.get(decl.id);
@@ -294,6 +296,7 @@ export function parseClass(source: string, styling = source): ClassAst {
       const split = pm[2] === undefined && separator !== null ? name.split(separator) : [name];
       const id = ensurePackageChain(split.filter(Boolean), currentPackage());
       const pkg = id !== undefined ? packageByPath.get(id) : undefined;
+      if (pkg) opened.add(pkg.id);
       if (pkg) {
         if (pm[4]) packageAliases.set(pm[4], pkg.id);
         packageAliases.set(name, pkg.id);
@@ -527,7 +530,21 @@ export function parseClass(source: string, styling = source): ClassAst {
   applyHiding(ast, hiding);
   applySkin(ast, styling);
   if (notes.length > 0) ast.notes = notes;
+  if (/^\s*!pragma\s+useIntermediatePackages\s+false\b/im.test(styling)) joinPackages(ast, opened, separator ?? DEFAULT_SEPARATOR);
   return ast;
+}
+
+/** A package that only exists as a part of a longer name, and holds one other, goes into the name of that. */
+function joinPackages(ast: ClassAst, opened: ReadonlySet<string>, separator: string): void {
+  for (const outer of [...ast.packages]) {
+    if (opened.has(outer.id) || outer.classIds.length > 0) continue;
+    const [p, other] = ast.packages.filter((q) => q.parentId === outer.id);
+    if (!p || other) continue;
+    p.name = `${outer.name}${separator}${p.name}`;
+    if (outer.parentId !== undefined) p.parentId = outer.parentId;
+    else delete p.parentId;
+    ast.packages.splice(ast.packages.indexOf(outer), 1);
+  }
 }
 
 /** Fold `skinparam` / `<style>` settings into the declarations; inline styles win. */

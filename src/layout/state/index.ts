@@ -10,10 +10,10 @@ import type { DiagramNote } from '../../parser/common/source.js';
 import { drawNoteNodes, noteMargins, noteNodes, placeNotes, withLineNotes } from '../common/notes.js';
 import { decoratePage } from '../common/page.js';
 import { linked } from '../common/links.js';
-import { edgeLook } from '../common/looks.js';
+import { edgeLook, setting } from '../common/looks.js';
 import { snapToBorder } from '../common/ports.js';
 import { fitCanvas, type Rect } from '../common/shapes.js';
-import { expandTextShapes } from '../common/text.js';
+import { expandTextShapes, recolorText, richText } from '../common/text.js';
 import type { BoxSize } from '../common/types.js';
 import { borderTrim, buildStateBox, compositeFrame, isEntry, isExit, type StateBox } from './box.js';
 
@@ -86,7 +86,25 @@ export function layoutState(ast: StateAst): Scene {
 
   const compositeIds = new Set(composites.map((c) => c.id));
   const keyOf = (id: string): string => (compositeIds.has(id) ? packageKey(id) : id);
-  const given = ast.transitions.map((t) => toRelationship(t, keyOf));
+  const parents = new Map([...items, ...clusters.map((c) => ({ ...c, id: packageKey(c.id) }))].map((i) => [i.id, i.parentId]));
+  const given = ast.transitions.map((t) => toRelationship(t, keyOf)).flatMap((r, i): ClassRelationship[] => {
+    if (setting('stateDiagramEdgeLabelStyle') !== 'node' || !r.label || r.source === r.target) return [r];
+    // The label is an element of its own, which the line passes.
+    const id = `label:${i}`;
+    const text = richText(r.label, style.labelFontSize);
+    const home = parents.get(r.source) === parents.get(r.target) ? parents.get(r.source) : undefined;
+    items.push({ id, parentId: home });
+    order.push(id);
+    boxes.set(id, {
+      size: { w: text.w + 8, h: text.h + 8 }, outline: 'rect',
+      draw: ({ x, y }) => recolorText(text.drawCentered(x + text.w / 2 + 4, y + text.h / 2 + 4), {
+        ...(r.textColor ?? style.labelColor ? { text: (r.textColor ?? style.labelColor)! } : {}), fontFamily: style.fontFamily,
+      }),
+    });
+    const { direction: _, ...rest } = r;
+    const bare = { ...rest, label: '', arrowToken: '-->' };
+    return [{ ...bare, target: id, targetMarker: 'none' }, { ...bare, source: id, sourceMarker: 'none' }];
+  });
   const loops = given.filter((r) => r.source === r.target);
 
   const { rels, notes } = withLineNotes(given, (ast.notes ?? []).map((n) => ({

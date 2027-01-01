@@ -95,20 +95,20 @@ function drawFrame(pkg: ClassPackage, { text: title, look }: Title, pos: Positio
       ];
     }
     default: {
-      const tab = Math.min(w, title.w + 14);
+      const tab = Math.min(w, title.w + (empty ? 14 : 6));
       if (round > 0) {
         const outline: Array<[number, number]> = [
           [x, y], [x + tab, y], [x + tab + 7, y + head], [x + w, y + head], [x + w, y + h], [x, y + h]];
         return [
           roundedPolygon(outline, outline.filter((_, i) => i !== 2), round, style),
           { type: 'line', x1: x, y1: y + head, x2: x + tab + 7, y2: y + head, style: line },
-          ...title.draw(x + 6, y + head / 2, 'start'),
+          ...title.draw(x + (empty ? 6 : 4), y + (empty ? head : title.h + 4) / 2, 'start'),
         ];
       }
       return [
         { type: 'polygon', points: [[x, y], [x + tab, y], [x + tab + 7, y + head], [x, y + head]], style },
         { type: 'rect', x, y: y + head, w, h: h - head, style },
-        ...title.draw(x + 6, y + head / 2, 'start'),
+        ...title.draw(x + (empty ? 6 : 4), y + (empty ? head : title.h + 4) / 2, 'start'),
       ];
     }
   }

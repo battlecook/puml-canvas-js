@@ -143,6 +143,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `MinimumWidth`, `MaximumWidth`, `HorizontalAlignment`, `Shadowing`, `DiagonalCorner` and
   `stereotype { … }` in `<style>`, `==Heading` in names, filled balls (`@--`) and half
   arrow heads (`--\\`) on lines.
+- `!pragma useIntermediatePackages false` and `skinparam stateDiagramEdgeLabelStyle node`.
 - **C4 diagrams**: C4-PlantUML 2.14.0 (MIT) comes along, for `!include <C4/C4_Container>`
   and the like. With it come `wrapWidth`, `defaultTextAlignment center`,
   `DiagonalCorner`, `StereotypeFontColor`, `skinparam arrow` and `legend`, arrows with
