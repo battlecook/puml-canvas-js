@@ -1,5 +1,6 @@
-import { render } from '../src/index.js';
+import { loadIncludes, render } from '../src/index.js';
 import { plantumlServerSvgUrl } from './plantuml-server.js';
+import { SAMPLES_LIBRARY_LIST } from './library-samples.js';
 import { SAMPLES_SEQUENCE_LIST } from './sequence-samples.js';
 import { SAMPLES_USECASE_LIST } from './usecase-samples.js';
 import { SAMPLES_CLASS_LIST } from './class-samples.js';
@@ -60,6 +61,7 @@ const KIND_ORDER: ReadonlyArray<KindEntry> = [
   { kind: 'chronology', label: 'Chronology', list: SAMPLES_CHRONOLOGY_LIST },
   { kind: 'ditaa',      label: 'Ditaa',      list: SAMPLES_DITAA_LIST },
   { kind: 'c4',         label: 'C4',         list: SAMPLES_C4_LIST },
+  { kind: 'library',    label: 'Icon libraries', list: SAMPLES_LIBRARY_LIST },
   { kind: 'math',       label: 'Math',       list: SAMPLES_MATH_LIST },
 ];
 
@@ -68,10 +70,25 @@ const galleryEl = document.getElementById('gallery') as HTMLElement;
 
 let activeKindBtn: HTMLButtonElement | null = null;
 
+const drawn = new WeakMap<HTMLElement, symbol>();
+
+/** Draws at once, or after the library files the source includes have arrived. */
 function renderInto(target: HTMLElement, source: string): void {
+  const token = Symbol('drawn');
+  drawn.set(target, token);
+  if (!/^\s*!include\w*\s+</m.test(source)) {
+    draw(target, source, {});
+    return;
+  }
+  loadIncludes(source).catch(() => ({})).then((includes) => {
+    if (drawn.get(target) === token) draw(target, source, includes);
+  });
+}
+
+function draw(target: HTMLElement, source: string, includes: Record<string, string>): void {
   target.replaceChildren();
   try {
-    const svg = render(source);
+    const svg = render(source, { includes });
     target.appendChild(svg);
   } catch (err) {
     const pre = document.createElement('pre');

@@ -3,6 +3,7 @@ import type { TreeNode } from '../../ast/tree.js';
 import type { Scene, Shape, Style } from '../../scene/types.js';
 import { resolveStyle, type BlockStyle, type StyleRule } from '../../parser/common/style-block.js';
 import { creoleBlock } from '../common/block.js';
+import { setting } from '../common/looks.js';
 
 const LINE = '#181818';
 
@@ -41,11 +42,12 @@ export function nodeBox(node: TreeNode, look: NodeLook, place: Place): NodeBox {
     depth: place.depth, classes, inherited,
   });
   const line = resolveStyle(look.rules, { tags: [diagram, 'arrow'], depth: place.depth, classes, inherited });
+  const maxWidth = style.maxWidth ?? Number(setting('wrapWidth') ?? 0);
   const block = creoleBlock(node.text, {
     size: style.fontSize ?? look.size,
     ...(style.text ? { color: style.text } : {}), ...(style.fontFamily ? { family: style.fontFamily } : {}),
     ...(style.bold ? { bold: true } : {}), ...(style.italic ? { italic: true } : {}),
-    ...(style.align ? { align: style.align } : {}), ...(style.maxWidth ? { maxWidth: style.maxWidth } : {}),
+    ...(style.align ? { align: style.align } : {}), ...(maxWidth > 0 ? { maxWidth } : {}),
   });
   const [padX, padY] = node.boxless ? [3, 1] : [style.padding ?? 10, style.padding ?? 10];
   const w = block.w + padX * 2;

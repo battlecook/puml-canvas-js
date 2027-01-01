@@ -52,7 +52,7 @@ function measured(text: string, size: number, bold: boolean, maxWidth: number): 
         return [{ spans: [], h: table.h, w: table.w, table }];
       }
       const heading = /^\s*(={1,4})\s+(.*)$/.exec(line);
-      const spans = parseLabelMarkup(heading ? heading[2]! : line.replace(/^\s*\*+\s+/, '• '));
+      const spans = parseLabelMarkup(heading ? heading[2]! : line.replace(/^\s*\*+\s+(?=[^\s*])/, '• '));
       if (bold || heading) for (const s of spans) s.bold = true;
       if (heading) for (const s of spans) s.size ??= size + HEADING[heading[1]!.length]!;
       return (maxWidth > 0 ? wrap(spans, size, maxWidth) : [spans]).map((part) => {
@@ -60,7 +60,7 @@ function measured(text: string, size: number, bold: boolean, maxWidth: number): 
         const max = part.length > 0 && part.every((s) => s.size !== undefined)
           ? Math.max(...part.map((s) => s.size!)) : part.reduce((m, s) => Math.max(m, s.size ?? size), size);
         const art = Math.max(0, ...part.map((s) => s.art?.(s.size ?? size)?.h ?? 0));
-        const h = Math.max(max * LINE_HEIGHT_RATIO, art && art + 2, part.some((s) => s.imgUrl) ? IMAGE_LINE : 0);
+        const h = Math.max(max * LINE_HEIGHT_RATIO, art, part.some((s) => s.imgUrl) ? IMAGE_LINE : 0);
         return { spans: part, h, w: measureSpansWidth(part, size) };
       });
     });
@@ -113,7 +113,7 @@ export function recolorText(
   });
 }
 
-const MARKUP = /\n|<[&$:]\w|«\s*\$|\\t|\*\*|""|\/\/|~~|\[\[|<\/?(?:b|i|u|s|w|color|size|back|font|strike|plain)\b/i;
+const MARKUP = /\n|<[&$:]\w|<img\b|«\s*\$|\\t|\*\*|""|\/\/|~~|\[\[|<\/?(?:b|i|u|s|w|color|size|back|font|strike|plain)\b/i;
 
 /**
  * Replace text shapes that contain line breaks or inline markup with properly

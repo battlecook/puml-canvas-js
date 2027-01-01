@@ -1,6 +1,6 @@
 import type { ContainerNode } from '../../ast/container.js';
 import type { Shape, Style } from '../../scene/types.js';
-import { ARCHIMATE_LAYER_COLORS } from '../../parser/container/shared.js';
+import { LAYER_COLORS } from '../../parser/common/source.js';
 import type { SkinProps } from '../../parser/common/skin.js';
 import { cssColor } from '../../parser/common/source.js';
 import { spriteArt } from '../common/art.js';
@@ -30,7 +30,7 @@ const HEAD = 0.42;
 export const isPort = (n: ContainerNode): boolean => PORTS.has(n.nodeKind);
 
 function colorOf(token: string): string {
-  const layer = ARCHIMATE_LAYER_COLORS[token.replace(/^#/, '').toLowerCase()];
+  const layer = LAYER_COLORS[token.replace(/^#/, '').toLowerCase()];
   if (layer) return layer;
   // Keep the author's spelling of named colours; normalise hex and gradients.
   return /^#?[a-z]+$/i.test(token) && !/^#?(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(token) ? token.replace(/^#/, '') : cssColor(token);
@@ -121,7 +121,7 @@ function stereoText(node: ContainerNode & { look: SkinProps }, showStereotypes: 
 }
 
 /** `==Name` is a heading. */
-const heading = (name: string, size: number): string => name.replace(/^(={1,4})(?!=)\s*(\S.*)$/gm,
+const heading = (name: string, size: number): string => name.replace(/^={1,4}\s*$/gm, ' ').replace(/^(={1,4})(?!=)\s*(\S.*)$/gm,
   (_, mark: string, text: string) => `<size:${size + [4, 2, 1, 0][mark.length - 1]!}><b>${text}</b></size>`);
 
 /** Middle of a text that is `w` wide in an element with a `MinimumWidth`. */

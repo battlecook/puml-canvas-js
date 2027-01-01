@@ -2,6 +2,7 @@ import type { Link, Shape } from '../../scene/types.js';
 import { cssColor } from '../../parser/common/source.js';
 import { linkLook, readLink } from '../common/links.js';
 import { artOptions, iconArt, spriteArt, type Art } from '../common/art.js';
+import { imageArt } from '../common/image.js';
 import { measureText } from './measure.js';
 
 const FONT_FAMILY = 'sans-serif';
@@ -167,7 +168,7 @@ const plainSpan = (text: string): LabelSpan => ({
 
 export function parseLabelMarkup(s: string): LabelSpan[] {
   // A stereotype that names a sprite is drawn as that sprite.
-  s = s.replace(/«\s*\$([\w./-]+)\s*»/g, '<$$$1>');
+  s = s.replace(/«\s*\$([\w./-]+)\s*»/g, '<$$$1,fixed>');
   const out: LabelSpan[] = [];
   let bold = false;
   let italic = false;
@@ -312,7 +313,7 @@ export function parseLabelMarkup(s: string): LabelSpan[] {
           text: '', bold, italic, underline: false, strike: false, waved: false, mono: false,
           color: own ? cssColor(own) : color,
           ...(size !== undefined ? { size } : {}),
-          art: sigil === '&' ? (fs) => iconArt(name!.toLowerCase(), fs, scale) : () => spriteArt(name!, scale),
+          art: sigil === '&' ? (fs) => iconArt(name!.toLowerCase(), fs, scale) : (fs) => spriteArt(name!, scale, options === ',fixed' ? undefined : fs),
         });
         i += am[0].length;
         continue;
@@ -328,6 +329,14 @@ export function parseLabelMarkup(s: string): LabelSpan[] {
       }
 
       // Image: `<img:URL>` → literal `[img]` placeholder, URL on span.
+      const inline = /^<img[:\s]\s*(data:[^>{\s]+)\s*(\{[^>]*\})?\s*>/i.exec(rest);
+      const picture = inline && imageArt(inline[1]!, artOptions(inline[2] ?? '').scale);
+      if (inline && picture) {
+        flush();
+        out.push({ ...plainSpan(''), ...(size !== undefined ? { size } : {}), art: () => picture });
+        i += inline[0].length;
+        continue;
+      }
       const im = /^<img:([^>]+)>/i.exec(rest);
       if (im) {
         flush();
@@ -350,8 +359,8 @@ export function parseLabelMarkup(s: string): LabelSpan[] {
         // generic `<tag>` branch below already handles that. Here we only
         // act on the colon-variant.
         if (tag === 'font' && val) { flush(); family = normaliseFamily(val); i += colonOpen[0].length; continue; }
-        if (tag === 'color' && val) { flush(); color = /^#(?![0-9a-f]{3,8}$)\w/i.test(val.trim()) ? val.trim().slice(1) : val.trim(); i += colonOpen[0].length; continue; }
-        if (tag === 'back' && val) { flush(); bgColor = val.trim(); i += colonOpen[0].length; continue; }
+        if (tag === 'color' && val) { flush(); color = /^#(?![0-9a-f]{3,8}$)\w/i.test(val.trim()) ? val.trim().slice(1) : val.trim().replace(/^(?=[0-9a-f]{6}$)/i, '#'); i += colonOpen[0].length; continue; }
+        if (tag === 'back' && val) { flush(); bgColor = cssColor(val.trim()); i += colonOpen[0].length; continue; }
         if (tag === 'size' && val) {
           const n = parseFloat(val);
           if (Number.isFinite(n) && n > 0) { flush(); size = n; }
@@ -461,7 +470,9 @@ export function drawLabelSpans(
     !spans[0]!.imgUrl &&
     !spans[0]!.art &&
     !spans[0]!.link &&
-    spans[0]!.size === undefined
+    spans[0]!.size === undefined &&
+    // SVG drops blanks at the start of a text.
+    !/^\s+\S/.test(spans[0]!.text)
   ) {
     return [{
       type: 'text',

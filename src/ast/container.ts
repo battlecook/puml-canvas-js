@@ -148,6 +148,8 @@ export interface ContainerRelationship {
   sourceMarker: EndMarker;
   targetMarker: EndMarker;
   label: string;
+  /** Direction in which the label is read, drawn as a small triangle. */
+  labelDirection?: 'forward' | 'backward' | 'none';
   sourceMult?: string;
   targetMult?: string;
   /** Rows of maps the line starts and ends at. */

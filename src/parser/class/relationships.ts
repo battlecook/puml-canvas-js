@@ -172,7 +172,8 @@ export function plainLink(source: string, target: string, arrow: string): ClassR
   };
 }
 
-export function parseRelationship(input: string): ClassRelationship | null {
+/** With `reading`, `>` and `<` around a label say in which direction it is read. */
+export function parseRelationship(input: string, reading = true): ClassRelationship | null {
   const { line, style: impliedStyle, closed, middle, joints } = normalizeArrow(input);
   // Order matters: excise the inline style bracket (`-[#red,dashed]->`) FIRST,
   // because a direction word can sit immediately before it (`-left[...]->`)
@@ -200,12 +201,10 @@ export function parseRelationship(input: string): ClassRelationship | null {
     // PlantUML reading-direction marker: `< label` (right-to-left in source order)
     // or `label >` (left-to-right). Capture and strip; the layout draws a
     // small triangle next to the label oriented to match.
-    if (/^<\s+/.test(label)) {
-      labelDirection = 'backward';
-      label = label.replace(/^<\s+/, '').trim();
-    } else if (/\s+>$/.test(label)) {
-      labelDirection = 'forward';
-      label = label.replace(/\s+>$/, '').trim();
+    const mark = reading ? /^([<>])\s+(?=\S)|(?<=\S)\s+([<>])$/.exec(label) : null;
+    if (mark) {
+      labelDirection = (mark[1] ?? mark[2]) === '<' ? 'backward' : 'forward';
+      label = label.replace(mark[0], '').trim();
     }
   }
 

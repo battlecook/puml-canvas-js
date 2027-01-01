@@ -98,6 +98,8 @@ export interface UCRelationship {
   link?: string;
   source: string;
   target: string;
+  /** Direction in which the label is read, as the line is written. */
+  labelDirection?: 'forward' | 'backward' | 'none';
   /**
    * The arrow was written head first (`(B) <-- A`): `source` is the second
    * endpoint of the line. Layout ranks endpoints in written order.

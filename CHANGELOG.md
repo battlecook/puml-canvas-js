@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `!define` macros work as in PlantUML: quotes around an argument are dropped, macros of one name differ by
+  their number of arguments, `$name` holds the parameter `name`, commas in an argument do not split further calls.
+- Of `skinparam` and `<style>`, what is written last counts.
+- Sprites grow with the text they stand in, mind maps have the margins of PlantUML and obey `skinparam wrapWidth`.
 - **Elements are placed the way Graphviz does it**, in class, object, component,
   deployment, use case, state and DOT diagrams: ranks over the borders of
   packages, network simplex for ranks and positions, packages kept together,
@@ -144,6 +148,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `stereotype { … }` in `<style>`, `==Heading` in names, filled balls (`@--`) and half
   arrow heads (`--\\`) on lines.
 - `!pragma useIntermediatePackages false` and `skinparam stateDiagramEdgeLabelStyle node`.
+- **Icon libraries**: `loadIncludes(source)` fetches what a diagram includes of PlantUML's public
+  libraries (`<awslib/…>`, `<azure/…>`, `<tupadr3/…>`, `<logos/…>`, …) to be passed to `render`.
+- Pictures inside of labels (`<img data:image/png;base64,…>`, also GIF and JPEG), and the colours named
+  after the layers of ArchiMate (`#Business`, `#Application`, …) in every diagram.
+- `goes >` and `goes <` draw the direction to read a label in, on both sides of the label
+  and in all diagrams with elements; classes next to other elements with `allow_mixing`.
 - **C4 diagrams**: C4-PlantUML 2.14.0 (MIT) comes along, for `!include <C4/C4_Container>`
   and the like. With it come `wrapWidth`, `defaultTextAlignment center`,
   `DiagonalCorner`, `StereotypeFontColor`, `skinparam arrow` and `legend`, arrows with

@@ -87,7 +87,7 @@ export function wrap(spans: LabelSpan[], size: number, max: number): LabelSpan[]
     const { text: _, ...style } = s;
     const { text: __, ...before } = last ?? { text: '' };
     // Neighbours in the same style become one text again.
-    if (last && !s.art && !s.imgUrl && JSON.stringify(style) === JSON.stringify(before)) last.text += s.text;
+    if (last && !last.art && !last.imgUrl && !s.art && !s.imgUrl && JSON.stringify(style) === JSON.stringify(before)) last.text += s.text;
     else out.push(s);
     return out;
   }, []));

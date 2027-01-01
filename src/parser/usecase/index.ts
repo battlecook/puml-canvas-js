@@ -809,6 +809,7 @@ export function parseUseCase(source: string): UseCaseAst {
       // the hint still refers to the visual source after normalization, so
       // we preserve it verbatim without flipping.
       if (reverse) ucRel.headFirst = true;
+      if (rel.labelDirection !== 'none') ucRel.labelDirection = rel.labelDirection;
       if (rel.direction) ucRel.direction = rel.direction;
       // Inline `#<styleBlock>` tokens are independent of arrow direction —
       // they describe how the line is drawn, not which end it points at —

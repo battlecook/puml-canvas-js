@@ -33,6 +33,7 @@ export function parseToAst(source: string, options?: PreprocessOptions): Diagram
 }
 
 export { preprocess } from './preprocessor/index.js';
+export { loadIncludes, type LoadOptions } from './preprocessor/load.js';
 export type {
   IncludeResolver,
   PreprocessOptions,

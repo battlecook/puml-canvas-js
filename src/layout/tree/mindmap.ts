@@ -101,7 +101,8 @@ export function layoutMindmap(ast: MindmapAst): Scene {
     return { far, near, rects: [own, ...rects] };
   });
   const start = Math.min(...trees.flatMap((t) => t.rects.map((r) => r.u0)));
-  const end = Math.max(...trees.flatMap((t) => t.rects.map((r) => r.u1)));
+  // A root on its own keeps room for the lines to its children.
+  const end = Math.max(...trees.flatMap((t) => t.rects.map((r) => r.u1 + (t.rects.length > 1 ? 0 : vertical ? 25 : 50))));
 
   const children: Shape[] = [];
   const u = PAGE - start;
@@ -112,6 +113,6 @@ export function layoutMindmap(ast: MindmapAst): Scene {
     v += v1 - v0;
   }
   const [along, across] = [u + end + PAGE, v + PAGE];
-  const size = vertical ? { width: across, height: along } : { width: along, height: across };
+  const size = vertical ? { width: across + PAGE, height: along } : { width: along + PAGE, height: across };
   return decoratePage({ ...size, background: pageColor(rules, 'mindmap', ast.background), children }, ast.page);
 }

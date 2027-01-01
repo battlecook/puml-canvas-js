@@ -273,6 +273,10 @@ export function detectKind(source: Token[]): DetectionResult {
       }
       // `Object <|-- List` is about a class of that name.
       const named = tokens[i + 1]?.kind === 'Identifier' || tokens[i + 1]?.kind === 'String';
+      // `label lab` in an activity has no quotes.
+      if (lower === 'label' && tokens[i + 1]?.kind === 'String') {
+        return { kind: 'deployment', wrapperStartIndex: startIdx, wrapperEndIndex: endIdx };
+      }
       const k = (lower === 'object' || lower === 'map') && !named ? undefined : UML_KEYWORD_TO_KIND[lower];
       // `interface` also exists in component diagrams, where `[Component]`
       // gives the diagram away.

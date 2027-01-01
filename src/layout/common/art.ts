@@ -69,10 +69,13 @@ const lookup = (name: string): Sprite | undefined => {
     : key.startsWith('archimate/') ? archimateIcon(key.slice(10)) : undefined;
 };
 
-export function spriteArt(name: string, scale = 1): Art | null {
+/** With `fontSize` it grows with the text; at 13 px it has its own size. */
+export function spriteArt(name: string, scale = 1, fontSize = 13): Art | null {
   const sprite = lookup(name);
   if (!sprite) return null;
   if (sprite.math) return mathArt(sprite.math, scale);
+  // Diagrams inside of labels stay as they are.
+  if (sprite.pixels || sprite.shapes?.every((s) => s.type === 'path')) scale *= fontSize / 13;
   return {
     w: sprite.w * scale, h: sprite.h * scale,
     draw(x, y, color) {

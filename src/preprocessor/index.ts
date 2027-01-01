@@ -251,7 +251,7 @@ class Preprocessor implements Env, Host {
 
   private define(c: Callable): void {
     const others = (this.callables.get(c.name) ?? []).filter((o) =>
-      o.kind !== 'macro' && c.kind !== 'macro' && o.params?.length !== c.params?.length);
+      o.params && c.params && o.params.length !== c.params.length);
     this.callables.set(c.name, [...others, c]);
   }
 
@@ -441,6 +441,7 @@ class Preprocessor implements Env, Host {
   }
 
   call(name: string, args: string[]): Value {
+    args = args.map(unguard);
     const native = builtin(name);
     if (native) return native(args.map((a) => this.eval(a)), this);
     const c = this.overload(name, args.length)!;
@@ -459,7 +460,7 @@ class Preprocessor implements Env, Host {
         bound.set(kw[1]!, read(kw[2]!));
       } else {
         const p = params[position++];
-        if (p) bound.set(p.name, c.kind === 'macro' ? this.expand(arg) : read(arg));
+        if (p) bound.set(p.name, read(arg));
       }
     }
     for (const p of params) {
@@ -490,16 +491,22 @@ class Preprocessor implements Env, Host {
     });
   }
 
+  /** The text of `!define` with `args` put in; their commas and brackets do not split further calls. */
   private macroText(c: Callable, args: Array<[string, Value]>): string {
     const map = new Map(args);
-    return this.nested(() => c.body
+    return unguard(this.nested(() => c.body
       .map((n) => (n.type === 'line' ? n.text : ''))
       .join('\n')
-      .replace(NAME_GLOBAL, (n) => (map.has(n) ? toText(map.get(n)!) : n))
+      .replace(NAME_GLOBAL, (n) => {
+        if (map.has(n)) return guard(toText(map.get(n)!));
+        // `$name` holds the parameter `name` too, as in `<$sprite>`.
+        const bare = n.startsWith('$') ? n.slice(1) : n;
+        return map.has(bare) ? `$${guard(toText(map.get(bare)!))}` : n;
+      })
       .replace(/##/g, '')
       .split('\n')
       .map((l) => this.expand(l, c.name))
-      .join('\n'));
+      .join('\n')));
   }
 
   /** Substitute variables, macros and calls in ordinary diagram text. */
@@ -564,6 +571,12 @@ class Preprocessor implements Env, Host {
     return [toText(v), end];
   }
 }
+
+// --- macro arguments -----------------------------------------------------------
+
+const GUARDED = ',()';
+const guard = (text: string): string => text.replace(/[,()]/g, (c) => String.fromCharCode(0xe100 + GUARDED.indexOf(c)));
+const unguard = (text: string): string => text.replace(/[\ue100-\ue102]/g, (c) => GUARDED[c.charCodeAt(0) - 0xe100]!);
 
 // --- files -------------------------------------------------------------------
 

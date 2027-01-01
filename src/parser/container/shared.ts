@@ -9,7 +9,7 @@ import type { LabelBlock } from '../../ast/usecase.js';
 import { parseRelationship } from '../class/relationships.js';
 import { readSkin, resolveSkin, type Skin } from '../common/skin.js';
 import { extractPage } from '../common/page.js';
-import { cssColor, parseNoteAt, stripNonContent } from '../common/source.js';
+import { LAYER_COLORS, cssColor, parseNoteAt, stripNonContent } from '../common/source.js';
 import { jsonTextRows } from '../common/json-rows.js';
 
 export const WRAPPER = /^@(start|end)\w+/i;
@@ -392,6 +392,7 @@ export function runContainerParser(source: string, opts: ContainerParserOptions,
       targetMarker: rel.targetMarker,
       label: unescapeLabel(rel.label),
     };
+    if (rel.labelDirection !== 'none') out.labelDirection = rel.labelDirection;
     if (rel.sourceMult) out.sourceMult = rel.sourceMult;
     if (rel.targetMult) out.targetMult = rel.targetMult;
     if (rel.direction) out.direction = rel.direction;
@@ -668,32 +669,13 @@ function normalizeStyleColor(raw: string): string {
 }
 
 /**
- * Archimate layer-color lookup. PlantUML's archimate diagrams tag each element
- * with a layer hint (`#Business`, `#Application`, `#Technology`, …) that
- * conventionally selects a layer-appropriate pastel fill. The table maps the
- * layer name (case-insensitive) to a CSS color string the renderer accepts.
- * Used by the `archimate` declaration in the component parser; layers not in
- * the table fall through as-is so users can still pass a literal color
- * (`#Yellow`, `#FFAA00`).
- */
-export const ARCHIMATE_LAYER_COLORS: Record<string, string> = {
-  business:       '#FFFFCC',
-  application:    '#C2F0FF',
-  technology:     '#C9FFC9',
-  motivation:     '#CCCCFF',
-  strategy:       '#F8E7C0',
-  implementation: '#FFE0E0',
-  physical:       '#97FF97',
-};
-
-/**
  * Resolve a layer hint token (with or without leading `#`) to its conventional
  * pastel fill. Returns `null` when the token is not a known layer name so the
  * caller can fall back to treating it as a literal color.
  */
 export function resolveArchimateLayer(raw: string): string | null {
   const trimmed = raw.startsWith('#') ? raw.slice(1) : raw;
-  return ARCHIMATE_LAYER_COLORS[trimmed.toLowerCase()] ?? null;
+  return LAYER_COLORS[trimmed.toLowerCase()] ?? null;
 }
 
 /**

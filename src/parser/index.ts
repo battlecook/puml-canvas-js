@@ -144,6 +144,11 @@ function parseDiagram(source: string, sprites: Record<string, Sprite>, themed: s
     }
   }
 
+  // Classes next to elements of other diagrams.
+  if (/^\s*allow_?mixing\s*$/im.test(source) && /^\s*(?:abstract\s+)?(?:class|enum|annotation)\s+[\w"]/im.test(source)) {
+    return parseClass(source, styling);
+  }
+
   if (detection.kind === 'unknown') {
     return { kind: 'unknown', reason: 'No @start... wrapper found' };
   }

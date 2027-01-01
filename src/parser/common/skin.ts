@@ -160,18 +160,23 @@ function stereotypeProperty(name: string, value: string): SkinProps | null {
 
 export function readSkin(source: string): Skin {
   const skin: Skin = { rules: [], globals: new Map() };
+  /** What is said later counts, whether as `skinparam` or as a style. */
+  const places = new Map<Rule, number>();
+  let place = 0;
   const add = (kind: string | undefined, stereotype: string | undefined, props: SkinProps | null, broad = false): void => {
     if (!props) return;
     const rule: Rule = broad ? { props, broad } : { props };
     // ArchiMate elements are rectangles here.
     if (kind) rule.kind = kind.toLowerCase().replace(/^archimate$/, 'rectangle');
     if (stereotype) rule.stereotype = stereotype.trim().replace(/^\$/, '').toLowerCase();
+    places.set(rule, place);
     skin.rules.push(rule);
   };
 
   // `skinparam` one-liners and blocks.
-  let scope: { kind?: string | undefined; stereotype?: string | undefined } | null = null;
-  for (const raw of source.replace(/<style>[\s\S]*?<\/style>/gi, '').split(/\r\n|\r|\n/)) {
+  let scope: { kind?: string | undefined; stereotype?: string | undefined; sequence?: boolean } | null = null;
+  for (const raw of source.replace(/<style>[\s\S]*?<\/style>/gi, (block) => block.replace(/[^\n]/g, '')).split('\n')) {
+    place++;
     let text = raw.trim();
     if (scope && text.startsWith('}')) {
       scope = null;
@@ -182,7 +187,7 @@ export function readSkin(source: string): Skin {
       if (open) {
         const stereo = /<<\s*([^>]+?)\s*>>/.exec(open[1]!);
         const kind = open[1]!.replace(/<<.*/, '').trim();
-        scope = { kind: /^sequence$/i.test(kind) ? undefined : kind || undefined, stereotype: stereo?.[1] };
+        scope = { kind: /^sequence$/i.test(kind) ? undefined : kind || undefined, stereotype: stereo?.[1], sequence: /^sequence$/i.test(kind) };
         continue;
       }
       const one = /^skinparam\s+(.*)$/i.exec(text);
@@ -213,12 +218,14 @@ export function readSkin(source: string): Skin {
     const arrows = scope?.kind && /^arrow(?=.)/i.test(name) ? name.slice(5) : '';
     if (arrows) add('arrow', stereotype, property(arrows, value));
     if (isElement) add(kind, stereotype, property(name, value));
-    if (!stereotype) skin.globals.set(full, value);
+    // The ground of sequence diagrams is not that of every page.
+    if (!stereotype && !(scope?.sequence && full === 'backgroundcolor')) skin.globals.set(full, value);
   }
 
   // `<style>` blocks: the innermost selector decides what a rule applies to.
   for (const block of source.matchAll(/<style>([\s\S]*?)<\/style>/gi)) {
     const path: string[] = [];
+    place = source.slice(0, block.index).split('\n').length;
     for (const line of block[1]!.replace(/\{/g, '{\n').replace(/\}/g, '\n}\n').split(/\r\n|\r|\n|;/)) {
       const text = line.trim();
       const open = /^([^{]+)\{$/.exec(text);
@@ -253,6 +260,7 @@ export function readSkin(source: string): Skin {
       }
     }
   }
+  skin.rules.sort((a, b) => places.get(a)! - places.get(b)!);
   return skin;
 }
 

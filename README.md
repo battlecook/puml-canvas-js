@@ -77,6 +77,21 @@ compressed `[16x16/16z]` data or inline `<svg>`).
 by their address on GitHub. All of its files are there: context, container,
 component, deployment, dynamic and sequence.
 
+## Icon libraries (AWS, Azure, Font Awesome, …)
+
+The other libraries of PlantUML are too large to come along. `loadIncludes`
+fetches just the files a diagram includes from the
+[public repository](https://github.com/plantuml/plantuml-stdlib), before it is drawn:
+
+```ts
+const source = '@startuml\n!include <awslib/AWSCommon>\n!include <awslib/Compute/Lambda>\nLambda(f, "Worker", "node")\n@enduml';
+render(source, { includes: await loadIncludes(source) });
+```
+
+Nothing is fetched unless you call it, and only the names of the files are sent.
+`base` takes the files from a copy of your own, `fetch` lets you keep them, and
+`maxFiles` limits their number. The libraries have licences of their own.
+
 ## ArchiMate
 
 `archimate #Technology "Server" as s <<technology-device>>` draws an element with
@@ -192,7 +207,6 @@ The following are recognized but not yet implemented:
 - in formulas: LaTeX macros (`\newcommand`) and packages; signs come from the
   serif fonts of the viewer, so they look a little different from PlantUML's
 - in DOT: other engines than `dot` (`layout=neato`), Brewer colour schemes, images
-- other libraries of PlantUML (`<awslib/…>`, `<tupadr3/…>`), unless passed as `includes`
 
 Layout caveats: text width comes from a built-in Helvetica-like width table, so
 box sizes are approximate for other fonts. Deeply nested deployment diagrams use straight-line

@@ -336,7 +336,7 @@ export function parseState(input: string, styling = input): StateAst {
       continue;
     }
 
-    const rel = parseRelationship(text);
+    const rel = parseRelationship(text, false);
     if (rel) {
       // A line between a state and a note alias attaches the note.
       const joined = notes.find((n) => n.alias === rel.source || n.alias === rel.target);

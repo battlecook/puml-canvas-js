@@ -35,6 +35,17 @@ export function expandNewlines(s: string): string {
   return s.replace(/\\n/g, '\n');
 }
 
+/** Colours PlantUML names after the layers of ArchiMate; they work in every diagram. */
+export const LAYER_COLORS: Readonly<Record<string, string>> = {
+  business:       '#FFFFCC',
+  application:    '#C2F0FF',
+  technology:     '#C9FFC9',
+  motivation:     '#CCCCFF',
+  strategy:       '#F8E7C0',
+  implementation: '#FFE0E0',
+  physical:       '#97FF97',
+};
+
 /**
  * Convert a PlantUML colour token to a paint value: `#pink` → `pink`,
  * `#FFF` / `FFF` → `#FFF`, `#red/white` → a gradient (see `scene/paint.ts`).
@@ -43,7 +54,7 @@ export function cssColor(raw: string): string {
   if (raw.startsWith('gradient(')) return raw;
   const one = (token: string): string => {
     const body = token.trim().replace(/^#/, '');
-    return /^(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(body) ? `#${body}` : body.toLowerCase();
+    return /^(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(body) ? `#${body}` : LAYER_COLORS[body.toLowerCase()] ?? body.toLowerCase();
   };
   const stops = /^#?(\w+)([\\/|-])#?(\w+)$/.exec(raw.trim());
   if (!stops) return one(raw.split(/[\\/|-]/)[0]!);

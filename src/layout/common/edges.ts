@@ -5,7 +5,7 @@ import type { Rect } from './shapes.js';
 import { withoutLinks } from './links.js';
 import { setting } from './looks.js';
 import { richText } from './text.js';
-import { labelBlock } from './labels.js';
+import { labelBlock, leadOf } from './labels.js';
 import { measureText } from '../sequence/measure.js';
 import { drawMarker, drawMiddle, markerLength, shortenPolyline, type Vec } from '../class/markers.js';
 import type {
@@ -245,6 +245,10 @@ export function drawLayeredEdge(
         Object.assign(labelPlacement, { x: x + block.text.x, y: y + block.text.y, anchor: 'middle' });
       }
     }
+    const lead = leadOf(rel, style.labelFontSize);
+    if (lead && !rel.note) labelPlacement.x += labelPlacement.anchor === 'start' ? lead : labelPlacement.anchor === 'middle' ? lead / 2 : 0;
+    const textWidth = lead && Math.max(...lines.map((l) => richText(l, style.labelFontSize).w));
+    const textLeft = labelPlacement.x - (labelPlacement.anchor === 'start' ? 0 : labelPlacement.anchor === 'end' ? textWidth : textWidth / 2);
     const labelColor = rel.textColor ?? style.labelColor ?? '#000';
     if (lines.length > 1) {
       const lineHeight = style.labelFontSize * 1.2;
@@ -282,6 +286,7 @@ export function drawLayeredEdge(
       original,
       fromId,
       style.labelFontSize,
+      textLeft,
     );
     if (triangle) shapes.push(triangle);
   }
@@ -822,6 +827,8 @@ function computeLabelDirectionTriangle(
   original: Vec[],
   fromId: string,
   fontSize: number,
+  /** Where the text starts. */
+  left: number,
 ): Shape | null {
   const dir = rel.labelDirection;
   if (dir !== 'forward' && dir !== 'backward') return null;
@@ -844,27 +851,10 @@ function computeLabelDirectionTriangle(
   const ux = dx / len;
   const uy = dy / len;
 
-  const labelW = (rel.label?.length ?? 0) * fontSize * 0.55;
-  let labelLeftX: number;
-  switch (labelPlacement.anchor) {
-    case 'start':  labelLeftX = labelPlacement.x; break;
-    case 'end':    labelLeftX = labelPlacement.x - labelW; break;
-    case 'middle':
-    default:       labelLeftX = labelPlacement.x - labelW / 2; break;
-  }
-
-  const SIZE = 7;
-  const GAP = 3;
-  const cx = labelLeftX - GAP - SIZE / 2;
+  const cx = left - fontSize + 4;
   const cy = labelPlacement.y;
-  const apex: [number, number] = [cx + ux * (SIZE / 2), cy + uy * (SIZE / 2)];
-  const baseCx = cx - ux * (SIZE / 2);
-  const baseCy = cy - uy * (SIZE / 2);
-  const px = -uy;
-  const py = ux;
-  const half = SIZE * 0.45;
-  const b1: [number, number] = [baseCx + px * half, baseCy + py * half];
-  const b2: [number, number] = [baseCx - px * half, baseCy - py * half];
+  const at = (along: number, across: number): [number, number] => [cx + ux * along - uy * across, cy + uy * along + ux * across];
+  const [apex, b1, b2] = [at(4.5, 0), at(-4.5, 2.9), at(-4.5, -2.9)];
 
   return {
     type: 'polygon',
