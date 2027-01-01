@@ -174,3 +174,28 @@ describe('fonts', () => {
     expect([font(s, 'ttl').size, font(s, 'R').size]).toEqual([14, 20]);
   });
 });
+
+describe('themes', () => {
+  it('have sizes of their own, which settings in the source override', () => {
+    const s = scene('!theme cerulean', 'title Ttt', 'class Kls {', 'attr', '}');
+    expect(s.scale).toBeCloseTo(100 / 96);
+    expect([fontOf(s, 'Ttt').size, fontOf(s, 'Kls').size, fontOf(s, 'attr').size]).toEqual([20, 11, 11]);
+    expect(fontOf(s, 'attr').color).toBe(fontOf(s, 'Kls').color);
+    expect(scene('!theme cerulean', 'skinparam dpi 96', 'class Kls').scale ?? 1).toBe(1);
+  });
+  it('box the title and colour the bars of a fork', () => {
+    expect(styles(scene('!theme cerulean', 'title Ttt', 'class Kls')).some((x) => x.stroke === '#BABDBF')).toBe(true);
+    expect(styles(scene('!theme cerulean', 'start', 'fork', ':a;', 'fork again', ':b;', 'end fork')).some((x) => x.fill === '#73A839')).toBe(true);
+  });
+  it('leave no text unreadable', () => {
+    expect(fontOf(scene('!theme cerulean', 'caption Ccc', 'rectangle R'), 'Ccc').color).not.toMatch(/^#FFF/i);
+  });
+});
+
+it('a note after a partition belongs to the last action in it', () => {
+  const s = scene('start', 'partition P {', ':a;', '}', 'note right : nnn', 'stop');
+  const note = shapes(s).find((x) => x.type === 'text' && x.text === 'nnn');
+  const frame = shapes(s).find((x) => x.type === 'rect' && x.style?.strokeWidth === 1.5);
+  if (note?.type !== 'text' || frame?.type !== 'rect') throw new Error('missing');
+  expect(note.x).toBeLessThan(frame.x + frame.w);
+});

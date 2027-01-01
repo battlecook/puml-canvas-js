@@ -222,7 +222,8 @@ function buildCompartments(c: ClassDecl, opts: ClassBoxOptions): ClassBox {
     hide.stereotype || !c.stereotype ? '' : c.stereotype.split(', ').map((s) => `«${s}»`).join('\n'), small, isHeavy(look.stereoStyle)), stereotypeLook(look));
   const spot = hide.circle || setting('style') === 'strictuml' ? undefined : c.spot ? [c.spot.letter, c.spot.color] as const : SPOTS[c.classKind];
   const scope = opts.textVisibility ? undefined : ICONS[c.visibility ?? 'none'];
-  const textW = Math.max(name.w, stereo.w);
+  // A stereotype needs less room beside it than the name.
+  const textW = Math.max(name.w, stereo.w - 4);
   const headW = (spot ? spotW : 0) + (scope ? 9 : 0) + textW;
   const headH = Math.max(HEAD_H, spot ? spotR * 2 + 10 : 0, stereo.h + name.h + (stereo.h > 0 ? 10 : 14));
 
@@ -261,7 +262,7 @@ function buildCompartments(c: ClassDecl, opts: ClassBoxOptions): ClassBox {
         { type: 'circle', cx: cx + spotR, cy, r: spotR, style: { fill: spot[1], stroke: spotLine(c.classKind), strokeWidth: 1 } },
         {
           type: 'text', x: cx + spotR, y: cy, text: spot[0], anchor: 'middle', baseline: 'middle',
-          font: { family: 'monospace', size: amount('circledCharacterFontSize') ?? SPOT_FONT, weight: 'bold', color: '#000' },
+          font: { family: 'monospace', size: amount('circledCharacterFontSize') ?? SPOT_FONT, weight: 'bold', color: setting('letterInk') ?? '#000' },
         });
       cx += spotW;
     }

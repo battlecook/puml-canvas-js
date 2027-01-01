@@ -66,7 +66,7 @@ export function decoratePage(scene: Scene, page: PageElements | undefined, margi
     const t = block ?? richText(item.text, size, isHeavy(look.fontStyle, bold));
     const boxed = legend || look.fill !== undefined || look.stroke !== undefined;
     const pad = legend ? 5 : boxed ? 5 : 0;
-    const [w, h] = [t.w + pad * 2, t.h + pad * 2];
+    const [w, h] = look.inset ? [t.w + look.inset[0], t.h + look.inset[1]] : [t.w + pad * 2, t.h + pad * 2];
     const round = look.round !== undefined ? look.round / 2 : legend ? 7.5 : 0;
     const color = look.text ?? (/^(?:header|footer)$/.test(kind) ? setting('defaultFontColor') ?? '#888888' : undefined);
     const dress = (shapes: Shape[]): Shape[] => recolorText(shapes, {

@@ -186,11 +186,17 @@ function isTerminator(text: string): boolean {
   return TERMINATORS.some((re) => re.test(text));
 }
 
+/** A note after a partition belongs to the last thing in it. */
+function landing(out: ActivityNode[], node: ActivityNode): ActivityNode[] {
+  const last = out[out.length - 1];
+  return node.type === 'note' && !node.floating && last?.type === 'partition' && last.body.length > 0 ? landing(last.body, node) : out;
+}
+
 function parseStatements(ctx: Ctx): ActivityNode[] {
   const out: ActivityNode[] = [];
   while (ctx.i < ctx.lines.length && !isTerminator(ctx.lines[ctx.i]!)) {
     const node = parseStatement(ctx);
-    if (node) out.push(node);
+    if (node) landing(out, node).push(node);
   }
   return out;
 }

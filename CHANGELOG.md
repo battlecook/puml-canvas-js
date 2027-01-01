@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   replaces the usual one (also of link labels and states), `FontColor automatic` is readable on the fill, and
   `element { }` leaves titles, headers and legends alone.
 - The options of C4 have a dollar sign as in PlantUML: `!$NEW_C4_STYLE = 1`.
+- The themes of `!theme` have the text sizes, paddings, title boxes, corners and header colours of PlantUML, too.
+  Text that would be invisible on a white page is still drawn in black or white.
+- Boxes of stereotyped elements, states with a description, conditions, dividers and references are as wide as in
+  PlantUML, activity outlines as thin. A note after a `partition` belongs to the last action in it.
 - Sprites grow with the text they stand in, mind maps have the margins of PlantUML and obey `skinparam wrapWidth`.
 - **Elements are placed the way Graphviz does it**, in class, object, component,
   deployment, use case, state and DOT diagrams: ranks over the borders of

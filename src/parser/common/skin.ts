@@ -33,6 +33,8 @@ export interface SkinProps {
   nameFamily?: string;
   nameSize?: number;
   nameStyle?: string;
+  /** Room beside and above the text, both sides together: `Inset 20*10`, which only themes have. */
+  inset?: [number, number];
   /** `SequenceGroupBodyBackgroundColor`. */
   body?: string;
   /** `SequenceGroupHeaderFontName` and `…FontSize`. */
@@ -74,7 +76,7 @@ export interface Skin {
 const KINDS = 'actor|agent|artifact|boundary|card|circle|cloud|collections|component|control|database|entity|' +
   'file|folder|frame|hexagon|interface|label|map|node|object|package|person|port|process|action|queue|rectangle|' +
   'sequencebox|legend|stack|storage|usecase|arrow|note|class|state|participant|lifeline|delay|reference|divider|box|group|diamond|' +
-  'activitydiamond|activity|partition|swimlane|title|header|footer|caption';
+  'activitydiamond|activity|stop|partition|swimlane|title|header|footer|caption';
 /** Texts around a diagram, which `<style>` has at the top or right in the diagram. */
 const PAGE = /^(?:title|header|footer|legend|caption)$/i;
 const KIND_PREFIX = new RegExp(`^(${KINDS})(?=[A-Z]|$|<<)`, 'i');
@@ -122,6 +124,8 @@ function property(name: string, value: string): SkinProps | null {
     const c = color(v);
     return c ? { [`${dot}Color`]: c } : null;
   }
+  const inset = /^inset$/i.test(name) && /^(\d+)\*(\d+)$/.exec(v);
+  if (inset) return { inset: [Number(inset[1]), Number(inset[2])] };
   const stereo = /^stereotypefont(color|size|name|style)$/i.exec(name)?.[1]?.toLowerCase();
   if (stereo === 'name') return { stereoFamily: v.replace(/["<>]/g, '') };
   if (stereo === 'style') return { stereoStyle: v.toLowerCase() };

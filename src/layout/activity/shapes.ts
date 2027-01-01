@@ -25,10 +25,11 @@ function build(node: ActionNode, minW: number, fill: string, line: string): Acti
     draw: (x: number, cy: number, anchor: 'start' | 'middle' | 'end'): Shape[] =>
       recolorText(centered && anchor === 'middle' ? block.drawCentered(x, cy) : block.draw(x, cy, anchor), look),
   };
-  const round = radiusOf(look, 12);
+  const round = radiusOf(look, 12.5);
   line = look.stroke ?? line;
-  const strokeWidth = look.lineWidth ?? 0.75;
-  const h = text.h + PAD_Y * 2;
+  const strokeWidth = look.lineWidth ?? 0.5;
+  const [padW, padH] = look.inset ?? [PAD_X * 2, PAD_Y * 2];
+  const h = text.h + padH;
   const style: Style = { fill: node.color ?? look.fill ?? fill, stroke: line, strokeWidth };
   const kind = node.shape ?? '';
 
@@ -59,7 +60,7 @@ function build(node: ActionNode, minW: number, fill: string, line: string): Acti
     };
   }
 
-  const w = Math.max(minW, text.w + PAD_X * 2 + left + right);
+  const w = Math.max(minW, text.w + padW + left + right);
   return {
     w, h,
     draw(cx, y) {

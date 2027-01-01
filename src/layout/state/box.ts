@@ -82,7 +82,7 @@ function plainBox(node: StateNode, style: Style, opts: StateBoxOptions): StateBo
   const { name, body } = texts(node);
   const bare = body.h === 0 && opts.hideEmptyDescription;
   const head = name.h + 10;
-  const w = Math.max(MIN_SIZE, name.w + 20, body.w + 10);
+  const w = Math.max(MIN_SIZE, name.w + 20, body.w > 0 ? body.w + 20 : 0);
   const h = bare ? Math.max(40, head) : Math.max(MIN_SIZE, head + (body.h > 0 ? body.h + 10 : 0));
   return {
     size: { w, h }, outline: 'rect',

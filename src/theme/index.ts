@@ -15,11 +15,23 @@ interface Slot { fill: string; stroke: string; width: number; text: string; roun
 interface Palette {
   background: string;
   title: string;
+  titleInk: string;
   /** `text` as given; it is only checked against what it is written on. */
   arrow: { stroke: string; width: number; text: string };
   lifeline: { stroke: string; fill: string };
   dot: { fill: string; stroke: string };
   spots: string[];
+  boxes: Map<string, string[]>;
+  /** That of a class, where it is not that of the rest of it. */
+  header?: string;
+  /** The tab of a reference has no fill. */
+  bare: boolean;
+  bar?: string;
+  /** Of the letters in circles. */
+  letterInk?: string;
+  stop?: string;
+  sizes: Map<string, string>;
+  ink: Map<string, string>;
   font?: string;
   slots: Map<string, Slot>;
 }
@@ -78,11 +90,18 @@ function readPalette(name: string): Palette | null {
   const visible = readable(paint(titleText), background);
   return {
     background, slots,
+    titleInk: paint(titleText),
     title: visible === paint(titleText) || !titleFill || titleFill === '-' ? visible : readable(paint(titleFill), background),
     arrow: { stroke: paint(get('arrow')[0]), width: Number(get('arrow')[1]), text: paint(get('arrow')[2]) },
     lifeline: { stroke: paint(get('lifeline')[0]), fill: paint(get('lifeline')[1]) },
     dot: { fill: paint(get('dot')[0]), stroke: paint(get('dot')[1]) },
     spots: get('spots'),
+    boxes: new Map([['title', get('titleBox')], ['legend', get('legendBox')]]),
+    bare: entries.has('referenceTab'), ...(entries.has('classHeader') ? { header: paint(get('classHeader')[0]) } : {}),
+    ...(entries.has('letterInk') ? { letterInk: get('letterInk')[0]! } : {}),
+    ...(entries.has('bar') ? { bar: paint(get('bar')[0]) } : {}), ...(entries.has('stop') ? { stop: paint(get('stop')[0]) } : {}),
+    ink: new Map(get('ink').map((e) => e.split(':') as [string, string])),
+    sizes: new Map(get('sizes').map((e) => e.split(':') as [string, string])),
     ...(entries.has('font') ? { font: get('font').join(' ') } : {}),
   };
 }
@@ -93,10 +112,17 @@ const LIKE: Record<string, string> = {
   actor: 'actor', person: 'rectangle', boundary: 'actor', control: 'actor', entity: 'actor',
   usecase: 'usecase', interface: 'interface', circle: 'interface', cloud: 'cloud', folder: 'folder', artifact: 'artifact', file: 'artifact',
   node: 'node', frame: 'node', stack: 'node', storage: 'node', package: 'package', rectangle: 'rectangle', card: 'rectangle',
-  agent: 'element', component: 'element', hexagon: 'element', label: 'element', action: 'element', process: 'element',
+  agent: 'agent', component: 'component', hexagon: 'element', label: 'element', action: 'element', process: 'element',
   class: 'class', object: 'class', map: 'class', state: 'state', diamond: 'diamond',
+  activity: 'activity', activityDiamond: 'activityDiamond', partition: 'partition',
   box: 'box', group: 'group', divider: 'divider', reference: 'reference',
 };
+
+/** What `elements` in the sizes of a palette means. */
+const STYLED = [
+  'classAttribute', 'state', 'node', 'component', 'rectangle', 'actor', 'usecase', 'database', 'cloud', 'interface', 'queue', 'boundary', 'control',
+  'entity', 'participant', 'collections', 'activity', 'activityDiamond', 'arrow', 'note',
+];
 
 /** A slot colour as a `skinparam` value. */
 const token = (color: string): string => {
@@ -112,21 +138,61 @@ export function themeSkinparams(name: string): string {
   if (!p) return '';
   const element = p.slots.get('element')!;
   const tab = p.slots.get('tab');
+  const size = (kind: string, n: string | undefined): string[] => (n ? [`skinparam ${kind}FontSize ${n}`] : []);
   const out = [
+    ...(p.sizes.get('dpi') ? [`skinparam dpi ${p.sizes.get('dpi')}`] : []),
+    ...size('default', p.sizes.get('default')), ...size('title', p.sizes.get('title')),
+    ...size('classAttribute', p.sizes.get('class')), ...size('state', p.sizes.get('state')),
+    ...STYLED.flatMap((kind) => size(kind, p.sizes.get('elements'))),
+    ...[...STYLED, 'object'].flatMap((kind) => size(`${kind}Stereotype`, p.sizes.get('stereotype'))),
     `skinparam BackgroundColor ${token(p.background)}`,
     `skinparam ArrowColor ${token(p.arrow.stroke)}`,
     `skinparam ArrowThickness ${p.arrow.width}`,
     'skinparam lifeline {', `BorderColor ${token(p.lifeline.stroke)}`, `BackgroundColor ${token(p.lifeline.fill)}`, '}',
   ];
+  const groundOf = (kind: string): string => {
+    const fill = kind === 'title' || kind === 'legend' ? paint(p.boxes.get(kind)?.[0]) : /Header$/.test(kind) && tab ? tab.fill : p.slots.get(LIKE[kind] ?? kind)?.fill;
+    return fill && fill !== 'none' && !/^(?:partition|group|reference|package|database|actor)$/.test(kind) ? fill : p.background;
+  };
+  const ink = (kind: string, color: string): void => {
+    for (const k of kind === 'header' ? ['header', 'footer'] : kind === 'class' ? ['classAttribute'] : [kind]) out.push(`skinparam ${k}FontColor ${token(readable(paint(color), groundOf(kind)))}`);
+  };
+  // That of a partition would count for the titles of everything else, too.
+  const partition = p.ink.get('partition');
+  if (partition) ink('partition', partition);
+  for (const kind of ['title', 'legend']) {
+    const [fill, stroke, width, round] = p.boxes.get(kind) ?? [];
+    if (stroke) out.push(`skinparam ${kind} {`, `BackgroundColor ${token(paint(fill))}`, `BorderColor ${token(paint(stroke))}`, `BorderThickness ${width}`, `RoundCorner ${round}`, '}');
+  }
+  out.push(`skinparam titleFontColor ${token(p.boxes.get('title')?.[1] ? readable(p.titleInk, groundOf('title')) : p.title)}`);
+  const inset = (kind: string, n: string | undefined): void => {
+    if (n) out.push(`skinparam ${kind}Inset ${n}`);
+  };
+  for (const kind of ['header', 'caption', 'footer']) inset(kind, p.sizes.get('band'));
+  inset('title', p.sizes.get('titleBox'));
+  inset('legend', p.sizes.get('legendBox'));
+  inset('participant', p.sizes.get('participant'));
+  inset('activity', p.sizes.get('activity'));
+  if (p.sizes.get('letter')) out.push(`skinparam circledCharacterRadius ${p.sizes.get('letter')}`);
+  if (p.sizes.get('note')) out.push(`skinparam noteBorderThickness ${p.sizes.get('note')}`);
+  if (p.sizes.get('page')) out.push(`skinparam pageMargin ${p.sizes.get('page')}`);
+  if (p.letterInk) out.push(`skinparam letterInk ${p.letterInk}`);
+  if (p.bar) out.push(`skinparam activityBarColor ${token(p.bar)}`);
+  if (p.stop) out.push(`skinparam stopBackgroundColor ${token(p.stop)}`);
   for (const [kind, like] of Object.entries(LIKE)) {
+    if (kind === like && !p.slots.has(kind)) continue;
     const s = p.slots.get(like) ?? element;
     out.push(`skinparam ${kind} {`, `BackgroundColor ${token(s.fill)}`, `BorderColor ${token(s.stroke === 'none' ? s.fill : s.stroke)}`,
-      `FontColor ${token(s.text)}`);
+      // The font of a partition is that of other titles, too.
+      ...(kind === 'partition' ? [] : [`FontColor ${token(s.text)}`]));
+    if (kind === 'class' && p.header) out.push(`HeaderBackgroundColor ${token(p.header)}`);
+    if (kind === 'class') out.push(`AttributeFontColor ${token(s.text)}`);
     if (s.width > 0) out.push(`BorderThickness ${s.width}`);
-    if (s.round > 0 && !/usecase|interface|circle|actor|diamond/.test(kind)) out.push(`RoundCorner ${s.round}`);
-    if (tab && (kind === 'group' || kind === 'reference')) out.push(`HeaderBackgroundColor ${token(tab.fill)}`, `HeaderFontColor ${token(tab.text)}`);
+    if (!/usecase|interface|circle|actor|diamond|cloud/i.test(kind)) out.push(`RoundCorner ${s.round}`);
+    if (tab && (kind === 'group' || kind === 'reference')) out.push(`HeaderBackgroundColor ${token(kind === 'reference' && p.bare ? 'none' : tab.fill)}`, `HeaderFontColor ${token(tab.text)}`);
     out.push('}');
   }
+  for (const [kind, color] of p.ink) if (kind !== 'partition') ink(kind, color);
   p.spots.forEach((c, i) => {
     if (c !== '-') out.push(`skinparam stereotype${'CIE'[i]}BackgroundColor ${token(cssColor(c))}`);
   });
@@ -156,6 +222,7 @@ export function applyPalette(scene: Scene, name: string, kind: string, title = '
   const ground = scene.background;
   // These take their background from the settings, the theme's included.
   const settled = ['sequence', 'class', 'usecase', 'state', 'component', 'deployment', 'object'].includes(kind);
+  const drawn = settled || kind === 'activity';
   const own = ground !== undefined && (settled || !/^(?:#fff(?:fff)?|white)$/i.test(ground));
   /** Colour of text that is not on anything. */
   const free = readable(p.arrow.text, own ? ground : p.background);
@@ -165,10 +232,13 @@ export function applyPalette(scene: Scene, name: string, kind: string, title = '
     const box = boxOf(shape);
     if (box) areas.push({ box, text: text ?? readable(p.arrow.text, fill) });
   };
+  // What the settings of the theme have coloured already.
+  const mine = new Set((PALETTES[name.toLowerCase()] ?? '').match(/#\w+|-[\dA-F]{3,6}\b/g)?.map((c) => cssColor(c.replace('-', '#')).toUpperCase()));
   const line = (style: Style): Style => {
+    if (drawn && style.stroke && mine.has(style.stroke.toUpperCase())) return style;
     const next = style.stroke && LINES.test(style.stroke) ? { ...style, stroke: p.arrow.stroke } : style;
     // Sequence arrows have their width from the settings; tables keep theirs.
-    return next.stroke === p.arrow.stroke && next.strokeWidth === 1 && !['sequence', 'timing', 'json', 'yaml', 'ebnf', 'regex'].includes(kind)
+    return next.stroke === p.arrow.stroke && next.strokeWidth === 1 && !drawn && !['sequence', 'timing', 'json', 'yaml', 'ebnf', 'regex'].includes(kind)
       ? { ...next, strokeWidth: p.arrow.width } : next;
   };
 
@@ -176,7 +246,7 @@ export function applyPalette(scene: Scene, name: string, kind: string, title = '
     const next: FontStyle = { ...f };
     if (p.font && (!f?.family || f.family === 'sans-serif')) next.family = `${/[\s,]/.test(p.font) && !p.font.includes(',') ? `"${p.font}"` : p.font}, sans-serif`;
     const color = f?.color ?? '#000';
-    if (BLACK.test(color) || /^#(?:222|333|333333|181818|888888)$/.test(color)) {
+    if (BLACK.test(color) || /^#(?:333|181818|888888)$/.test(color)) {
       let ink: string | undefined;
       for (const a of areas) if (x >= a.box[0] && x <= a.box[2] && y >= a.box[1] && y <= a.box[3]) ink = a.text;
       next.color = ink ?? (color === '#888888' ? color : titles.has(text) ? p.title : free);
@@ -200,6 +270,10 @@ export function applyPalette(scene: Scene, name: string, kind: string, title = '
         if (fill === 'none' || fill === 'transparent') return { ...s, style: line(style) };
         // Days off are a tint of the ground.
         if (kind === 'gantt' && fill === '#F1E5E5') return { ...s, style: { ...style, fill: free, opacity: 0.18 } };
+        if (drawn && mine.has(fill.toUpperCase())) {
+          cover(s, fill);
+          return { ...s, style: line(style) };
+        }
         const slot = slotOf(fill);
         if (slot) {
           const next = {

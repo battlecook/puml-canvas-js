@@ -72,7 +72,7 @@ export function parsePreprocessed(source: string): DiagramAst {
   if (theme) ast.look!.globals.set('theme', theme);
   if (sketched) ast.sketched = true;
   if (theme) ast.theme = theme;
-  const scale = readScale(plain);
+  const scale = readScale(`${themed}\n${plain}`);
   // `scale` means something else in a timing diagram.
   if (scale && !(ast.kind === 'timing' && ast.scale)) (ast as DiagramExtras).scale = scale;
   if (Object.keys(sprites).length > 0) ast.sprites = sprites;
@@ -89,6 +89,7 @@ const BOX_KEYWORDS = /^\s*(?:class|enum|interface|abstract|annotation|exception|
 function readScale(source: string): DiagramExtras['scale'] {
   const num = String.raw`(\d*\.?\d+)`;
   let scale: DiagramExtras['scale'];
+  let density = 1;
   for (const line of source.split('\n')) {
     let m: RegExpExecArray | null;
     if ((m = new RegExp(String.raw`^\s*scale\s+${num}(?:\s*/\s*${num})?\s*$`, 'i').exec(line))) {
@@ -98,10 +99,11 @@ function readScale(source: string): DiagramExtras['scale'] {
     } else if ((m = new RegExp(String.raw`^\s*scale\s+(max\s+)?${num}\s+(width|height)\s*$`, 'i').exec(line))) {
       scale = { [m[3]!.toLowerCase()]: Number(m[2]), ...(m[1] ? { max: true } : {}) };
     } else if ((m = new RegExp(String.raw`^\s*skinparam\s+dpi\s+${num}\s*$`, 'i').exec(line))) {
-      scale ??= { factor: Number(m[1]) / 96 };
+      density = Number(m[1]) / 96;
     }
   }
-  return scale;
+  // The resolution comes on top of a factor; a given size is that of the picture.
+  return density === 1 || (scale && scale.factor === undefined) ? scale : { factor: (scale?.factor ?? 1) * density };
 }
 
 /** Pictures with their names, as a table. */

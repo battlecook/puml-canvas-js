@@ -419,7 +419,7 @@ export function layoutSequence(ast: SequenceAst): Scene {
       const own = group.spans.map((s) => s());
       const lo = own.length > 0 ? Math.min(...own.map((s) => s[0])) : content[0];
       const hi = own.length > 0 ? Math.max(...own.map((s) => s[1])) : content[1];
-      return [lo, Math.max(hi, lo + tabW + (group.second.w ? group.second.w + 30 : 15),
+      return [lo, Math.max(hi, lo + tabW + (group.second.w ? group.second.w + 31 : 15),
         ...group.branches.map((b) => lo + (b.label?.w ?? 0) + 15))];
     };
     if (!partition) addSpan(() => [span()[0] - 19, span()[1] + 19], false);
@@ -530,19 +530,21 @@ export function layoutSequence(ast: SequenceAst): Scene {
     const round = radiusOf(look, 0);
     const fill = look.fill ?? TAB_FILL;
     const stroke = look.stroke ?? '#000';
-    const [boxY, h] = [y + 18, text ? title.h + 7 : 6];
+    const [boxY, h] = [y + 18, text ? title.h + 8 : 6];
     y = boxY + h + 2;
-    extents.push(() => [middle() - title.w / 2 - 12, middle() + title.w / 2 + 12]);
+    // The title stands left in its box.
+    const wide = title.w + 18.5;
+    extents.push(() => [middle() - wide / 2 - 12, middle() + wide / 2 + 12]);
     items.push(() => {
       const [x0, x1] = content;
-      const [cx, cy, w] = [(x0 + x1) / 2, boxY + h / 2, title.w + 12];
+      const [cx, cy, w] = [(x0 + x1) / 2, boxY + h / 2, wide];
       const rule = (dy: number): Shape =>
         ({ type: 'line', x1: x0, y1: cy + dy, x2: x1, y2: cy + dy, style: { stroke, strokeWidth: 1 } });
       return recolorText([
         { type: 'rect', x: x0, y: cy - 1.5, w: x1 - x0, h: 3, style: { fill, stroke: 'none' } },
         rule(-1.5), rule(1.5),
         ...(text ? [{ type: 'rect', x: cx - w / 2, y: boxY, w, h, ...(round ? { rx: round, ry: round } : {}), style: { fill, stroke, strokeWidth: look.lineWidth ?? 2 } } satisfies Shape] : []),
-        ...title.drawCentered(cx, cy),
+        ...title.drawCentered(cx - 3.25, cy),
       ], look);
     });
   };
@@ -560,7 +562,7 @@ export function layoutSequence(ast: SequenceAst): Scene {
     const span = (): Span => {
       const lo = Math.min(...cols.map((c) => c.x - c.half)) + 2;
       const hi = Math.max(...cols.map((c) => c.x + c.half)) - 2;
-      return [lo, Math.max(hi, lo + body.w + 8, lo + tabW + 8)];
+      return [lo, Math.max(hi, lo + body.w + 8, lo + tabW + 1)];
     };
     addSpan(span);
     const stroke = look.stroke ?? '#000';

@@ -975,7 +975,7 @@ function hexagon(condition: string): Hex {
     const d = MERGE_R * 2;
     return { w: d, h: d, draw: (cx, y) => [diamond(cx, y), ...text.draw(cx + 6, y - text.h / 2 - 1, 'start')] };
   }
-  const w = text.w + 24;
+  const w = Math.max(24, text.w) + 24;
   const h = Math.max(24, text.h + 10);
   return {
     w, h,
@@ -996,7 +996,7 @@ function hexagon(condition: string): Hex {
 
 function diamondStyle(): Style {
   const look = lookOf('activitydiamond');
-  return { fill: look.fill ?? FILL, stroke: look.stroke ?? LINE, strokeWidth: look.lineWidth ?? lookOf('activity').lineWidth ?? 0.75 };
+  return { fill: look.fill ?? FILL, stroke: look.stroke ?? LINE, strokeWidth: look.lineWidth ?? lookOf('activity').lineWidth ?? 0.5 };
 }
 
 function diamond(cx: number, y: number): Shape {

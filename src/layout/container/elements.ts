@@ -479,7 +479,7 @@ function build(source: ContainerNode, opts: ElementOptions): Element {
   const kind = shapeOf(node, opts);
   if (kind === 'package' && !node.labelBlocks && stereo.h === 0) return emptyPackage(node, font);
   const pad = inset(kind);
-  const room = Math.max(body.w, stereo.w, node.look.minWidth ?? 0);
+  const room = Math.max(body.w, stereo.w > 0 ? stereo.w + 2 : 0, node.look.minWidth ?? 0);
   let w = room + pad.l + pad.r;
   let h = body.h + stereo.h + pad.t + pad.b;
   const around = kind === 'usecase' ? ellipseAround(stereo, body) : undefined;

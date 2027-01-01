@@ -32,6 +32,11 @@ export function layout(ast: DiagramAst): Scene {
   // Graphs in DOT have their own colours.
   if (ast.theme && ast.kind !== 'dot') scene = applyPalette(scene, ast.theme, ast.kind, 'title' in ast ? ast.title : '');
   if (ast.look) scene = finish(scene, ast.look);
+  const around = Number(ast.look?.globals.get('pagemargin'));
+  if (around > 0) {
+    translateShapes(scene.children, around, around);
+    scene = { ...scene, width: scene.width + around * 2, height: scene.height + around * 2 };
+  }
   if (ast.sketched) scene = sketch(scene);
   const scale = scaleOf(scene, (ast as DiagramExtras).scale);
   return scale === 1 ? scene : { ...scene, scale };

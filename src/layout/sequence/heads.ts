@@ -115,7 +115,8 @@ function build(p: Participant, skin: Skin, opts: HeadOptions): Head {
   const back = p.shape === 'collections' ? 4 : 0;
   const spot = p.stereotype?.spot;
   const spotW = spot ? SPOT_R * 2 + 6 : 0;
-  const [w, h] = [text.w + PAD * 2 + spotW, Math.max(text.h + PAD * 2, spot ? 36 : 0)];
+  const [padW, padH] = look.inset ?? [PAD * 2, PAD * 2];
+  const [w, h] = [text.w + padW + spotW, Math.max(text.h + padH, spot ? 36 : 0)];
   return {
     w: w + back, h: h + back,
     draw: (cx, y) => {
@@ -135,7 +136,7 @@ function build(p: Participant, skin: Skin, opts: HeadOptions): Head {
             font: { family: 'monospace', size: 17, weight: 'bold', color: '#000' },
           },
         ] satisfies Shape[] : []),
-        ...text.drawCentered(x + PAD + spotW + text.w / 2, y + back + PAD + text.h / 2),
+        ...text.drawCentered(x + padW / 2 + spotW + text.w / 2, y + back + padH / 2 + text.h / 2),
       ]);
     },
   };
