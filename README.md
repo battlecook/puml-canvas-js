@@ -7,6 +7,23 @@ PlantUML text and render to SVG directly.
 **[Live demo](https://battlecook.github.io/puml-canvas-js/)** — examples of every diagram type,
 editable in the browser, with a button to compare each with plantuml.com.
 
+From left to right: the source, the drawing of puml-canvas-js, and the original from plantuml.com.
+
+[![Sequence diagram: source, puml-canvas-js and plantuml.com side by side](https://raw.githubusercontent.com/battlecook/puml-canvas-js/main/docs/images/compare-sequence.png)](https://battlecook.github.io/puml-canvas-js/)
+
+[![Class diagram: source, puml-canvas-js and plantuml.com side by side](https://raw.githubusercontent.com/battlecook/puml-canvas-js/main/docs/images/compare-class.png)](https://battlecook.github.io/puml-canvas-js/)
+
+<details>
+<summary>More: activity and state diagrams</summary>
+
+[![Activity diagram: source, puml-canvas-js and plantuml.com side by side](https://raw.githubusercontent.com/battlecook/puml-canvas-js/main/docs/images/compare-activity.png)](https://battlecook.github.io/puml-canvas-js/)
+
+[![State diagram: source, puml-canvas-js and plantuml.com side by side](https://raw.githubusercontent.com/battlecook/puml-canvas-js/main/docs/images/compare-state.png)](https://battlecook.github.io/puml-canvas-js/)
+
+</details>
+
+Most drawings are close to the original; some still differ in placement, as the state diagram shows.
+
 - **15 diagram types** supported (Sequence, Class, Activity, Use case, State,
   Component, Deployment, Object, Mindmap, WBS, Gantt, JSON, YAML, EBNF, Regex, DOT, Ditaa, Math, Chronology).
 - **Zero runtime dependencies**. About 250 KB gzipped.
