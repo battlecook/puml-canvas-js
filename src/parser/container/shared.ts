@@ -676,13 +676,13 @@ function normalizeStyleColor(raw: string): string {
  * (`#Yellow`, `#FFAA00`).
  */
 export const ARCHIMATE_LAYER_COLORS: Record<string, string> = {
-  business:       '#FFFFB5',
-  application:    '#B5FFFF',
-  technology:     '#C9E7B7',
-  motivation:     '#E7B7E7',
-  strategy:       '#FFD9B5',
-  implementation: '#FFB5C5',
-  physical:       '#C9E7B7',
+  business:       '#FFFFCC',
+  application:    '#C2F0FF',
+  technology:     '#C9FFC9',
+  motivation:     '#CCCCFF',
+  strategy:       '#F8E7C0',
+  implementation: '#FFE0E0',
+  physical:       '#97FF97',
 };
 
 /**

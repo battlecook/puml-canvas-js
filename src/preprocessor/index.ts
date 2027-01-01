@@ -316,8 +316,10 @@ class Preprocessor implements Env, Host {
       if (!this.test(m[1]!)) this.warnings.add(`!assert failed${m[2] ? `: ${m[2]}` : ''}`);
     } else if (/^!exit\b/i.test(line)) {
       throw new Exit();
-    } else if ((m = /^!theme\b\s*(\S*)/i.exec(line))) {
+    } else if ((m = /^!theme\b\s*(\S*)(?:\s+from\s+(\S+))?/i.exec(line))) {
       const name = this.expand(m[1]!);
+      const file = m[2] && `${this.expand(m[2]).replace(/^(<.*)>$|\/$/, '$1')}/puml-theme-${name}${m[2].endsWith('>') ? '>' : '.puml'}`;
+      if (file && this.readFile(file) !== undefined) return this.include(file, {});
       if (isTheme(name)) this.emit(`!theme ${name}`); // applied by the parser and the layout
       else this.warnings.add(`!theme ${name}`.trim());
     } else if (/^!(?:pragma|option)\b/i.test(line)) {

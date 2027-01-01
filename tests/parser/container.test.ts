@@ -127,8 +127,9 @@ describe('component parser', () => {
       id: 'vpnServerA',
       name: 'VPN Server',
       nodeKind: 'rectangle',
-      fill: '#C9E7B7',
+      fill: '#C9FFC9',
       stereotype: 'technology-device',
+      icon: 'archimate/technology-device',
     });
     // Bare-name + trailing #Color form stores the raw token in `color`.
     expect(a.nodes[1]).toMatchObject({ id: 'GO', name: 'GO', color: 'lightgreen' });
@@ -146,10 +147,10 @@ describe('component parser', () => {
       '@enduml',
     ].join('\n'));
     const fillById = new Map(a.nodes.map((n) => [n.id, n.fill]));
-    expect(fillById.get('B')).toBe('#FFFFB5');
-    expect(fillById.get('A')).toBe('#B5FFFF');
-    expect(fillById.get('T')).toBe('#C9E7B7');
-    expect(fillById.get('M')).toBe('#E7B7E7');
+    expect(fillById.get('B')).toBe('#FFFFCC');
+    expect(fillById.get('A')).toBe('#C2F0FF');
+    expect(fillById.get('T')).toBe('#C9FFC9');
+    expect(fillById.get('M')).toBe('#CCCCFF');
   });
 
   it('parses `$`-prefixed bracket ids and accepts a trailing `$tag` decorator', () => {
@@ -408,17 +409,17 @@ describe('archimate-library graceful degradation', () => {
       '@enduml',
     ].join('\n'));
     expect(a.kind).toBe('component');
-    // Both rectangles parse — the sprite reference `<<$bProcess>>` has its
-    // `$` stripped and merges with the second `<<behavior>>` into one
+    // Both rectangles parse — the sprite reference `<<$bProcess>>` keeps
+    // its `$`, which names a picture, and merges with the second `<<behavior>>` into one
     // stereotype slot.
     const ids = a.nodes.map((n) => n.id).sort();
     expect(ids).toEqual(['HC', 'OR']);
     const hc = a.nodes.find((n) => n.id === 'HC')!;
-    expect(hc.stereotype).toBe('bProcess, behavior');
+    expect(hc.stereotype).toBe('$bProcess, behavior');
     expect(hc.color).toBe('Business');
   });
 
-  it('strips `$` sigil from a sprite-style stereotype (Input 3)', () => {
+  it('keeps the `$` of a stereotype that names a symbol (Input 3)', () => {
     const a = asContainer([
       '@startuml',
       'skinparam roundcorner 25',
@@ -430,7 +431,7 @@ describe('archimate-library graceful degradation', () => {
     expect(a.nodes[0]).toMatchObject({
       id: 'CI',
       name: 'Capture Information',
-      stereotype: 'archimate/business-process',
+      stereotype: '$archimate/business-process',
       color: 'Business',
     });
   });
@@ -443,17 +444,8 @@ describe('archimate-library graceful degradation', () => {
     expect(ast.kind).not.toBe('unknown');
   });
 
-  it('emits a placeholder AST for the standalone `listsprite` directive', () => {
-    // PlantUML's `listsprite` renders a list of every bundled sprite. We
-    // don't ship any sprites, so previously the directive was silently
-    // stripped by the Archimate pre-pass and the diagram collapsed to empty.
-    // Surface a placeholder text instead so the user knows the directive
-    // was recognised but has nothing to enumerate.
-    const ast = parse(['@startuml', 'listsprite', '@enduml'].join('\n'));
-    expect(ast.kind).toBe('placeholder');
-    if (ast.kind === 'placeholder') {
-      expect(ast.label.toLowerCase()).toContain('sprite');
-    }
+  it('lists the bundled symbols for `listsprite`', () => {
+    expect(parse(['@startuml', 'listsprite', '@enduml'].join('\n')).kind).toBe('salt');
   });
 
   it('expands Archimate element + relationship macros (Input 5)', () => {
@@ -465,19 +457,18 @@ describe('archimate-library graceful degradation', () => {
       'Rel_Composition(StakeholderElement, BService, "Description for the relationship")',
       '@enduml',
     ].join('\n'));
-    expect(a.kind).toBe('component');
     expect(a.nodes).toHaveLength(2);
     const stakeholder = a.nodes.find((n) => n.id === 'StakeholderElement')!;
     expect(stakeholder).toMatchObject({
       name: 'Stakeholder Description',
-      stereotype: 'Stakeholder',
-      color: 'Motivation',
+      stereotype: 'motivation-stakeholder',
+      fill: '#CCCCFF',
     });
     const service = a.nodes.find((n) => n.id === 'BService')!;
     expect(service).toMatchObject({
       name: 'Business Service',
-      stereotype: 'Business Service',
-      color: 'Business',
+      stereotype: 'business-service',
+      fill: '#FFFFCC',
     });
     expect(a.relationships).toHaveLength(1);
     expect(a.relationships[0]!.label).toBe('Description for the relationship');

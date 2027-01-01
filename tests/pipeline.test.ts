@@ -140,14 +140,15 @@ describe('end-to-end pipeline', () => {
     expect(texts).toContain('GO');
     expect(texts).toContain('STOP');
     expect(texts).toContain('WAIT');
-    // The technology-device stereotype appears above the archimate label.
-    expect(texts).toContain('«technology-device»');
+    // The symbol of a device stands above the label instead of the stereotype.
+    expect(texts).not.toContain('«technology-device»');
+    expect(svg.querySelectorAll('path')).toHaveLength(1);
     // Fills: the Archimate `#Technology` layer maps to a pastel green
-    // (#C9E7B7); the bare-rectangle `#color` tokens pass through as the
+    // (#C9FFC9); the bare-rectangle `#color` tokens pass through as the
     // literal CSS color name.
     const rectFills = Array.from(svg.querySelectorAll('rect'))
       .map((r) => r.getAttribute('fill'));
-    expect(rectFills).toContain('#C9E7B7');
+    expect(rectFills).toContain('#C9FFC9');
     expect(rectFills).toContain('lightgreen');
     expect(rectFills).toContain('red');
     expect(rectFills).toContain('orange');

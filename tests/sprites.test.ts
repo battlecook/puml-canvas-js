@@ -109,7 +109,7 @@ describe('text that used to get lost', () => {
   });
 
   it('expands ArchiMate relations with a direction', () => {
-    const ast = parse('@startuml\nBusiness_Actor(a, "A")\nBusiness_Role(b, "B")\nRel_Composition_Down(a, b, "has")\n@enduml');
+    const ast = parse('@startuml\n!include <archimate/Archimate>\nBusiness_Actor(a, "A")\nBusiness_Role(b, "B")\nRel_Composition_Down(a, b, "has")\n@enduml');
     expect(ast).toMatchObject({ relationships: [{ source: 'a', target: 'b' }] });
   });
 

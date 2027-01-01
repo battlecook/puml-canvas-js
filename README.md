@@ -77,6 +77,14 @@ compressed `[16x16/16z]` data or inline `<svg>`).
 by their address on GitHub. All of its files are there: context, container,
 component, deployment, dynamic and sequence.
 
+## ArchiMate
+
+`archimate #Technology "Server" as s <<technology-device>>` draws an element with
+the colour of its layer and its symbol. [Archimate-PlantUML](https://github.com/plantuml-stdlib/Archimate-PlantUML)
+comes along too: `!include <archimate/Archimate>` for its elements and relations,
+`!theme archimate-saturated from <archimate/themes>` for its themes. The symbols
+are also there as `<$archimate/business-process>` and `jar:archimate/…`; `listsprites` shows them.
+
 ## Links
 
 `[[url]]`, `[[url label]]` and `[[url{tooltip} label]]` can be clicked, inside texts
@@ -180,8 +188,7 @@ notes, arrows and the texts around a diagram. For the whole drawing there are
 The following are recognized but not yet implemented:
 
 - a few `skinparam` settings — consumed silently
-- `!theme … from …` and themes of your own
-- sprite libraries bundled with PlantUML (`jar:archimate/…`, `listsprites`)
+- themes of your own, unless `!theme … from …` finds them in `includes`
 - in formulas: LaTeX macros (`\newcommand`) and packages; signs come from the
   serif fonts of the viewer, so they look a little different from PlantUML's
 - in DOT: other engines than `dot` (`layout=neato`), Brewer colour schemes, images
@@ -259,6 +266,7 @@ This project is an **independent re-implementation** of PlantUML's public
 syntax specification. No code, assets, fonts, or sprites are derived from
 the upstream PlantUML project (GPL-3.0-licensed). The icons are Open Iconic,
 © 2014 Waybury, MIT License (see `src/icons/open-iconic.ts`). C4 diagrams use C4-PlantUML, © Ricardo Niepel, kirchsth
-and contributors, MIT License (see `src/stdlib/c4.ts`). PlantUML is a trademark
+and contributors, MIT License (see `src/stdlib/c4.ts`). ArchiMate
+elements use Archimate-PlantUML, MIT License (see `src/stdlib/archimate.ts`), with symbols drawn for this project. PlantUML is a trademark
 of Arnaud Roques; this project is not affiliated with or endorsed by
 the PlantUML team.

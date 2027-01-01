@@ -3,6 +3,7 @@ import type { Shape, Style } from '../../scene/types.js';
 import { ARCHIMATE_LAYER_COLORS } from '../../parser/container/shared.js';
 import type { SkinProps } from '../../parser/common/skin.js';
 import { cssColor } from '../../parser/common/source.js';
+import { spriteArt } from '../common/art.js';
 import type { ClusterFrame } from '../common/clusters.js';
 import { jsonGrid } from './json-table.js';
 import { linked } from '../common/links.js';
@@ -35,15 +36,16 @@ function colorOf(token: string): string {
   return /^#?[a-z]+$/i.test(token) && !/^#?(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(token) ? token.replace(/^#/, '') : cssColor(token);
 }
 
-function styleOf(node: ContainerNode, fallback: string, width: number): Style {
+function styleOf(node: ContainerNode & { look?: SkinProps }, fallback: string, width: number): Style {
   const fill = node.fill ?? node.color;
   const style: Style = {
     fill: fill ? colorOf(fill) : fallback,
     stroke: node.lineColor ?? STROKE,
     strokeWidth: node.lineWidth ?? width,
   };
+  if (node.look?.shadow) style.shadow = true;
   if (node.lineStyle === 'bold') style.strokeWidth = 2;
-  if (node.lineStyle === 'dashed') style.strokeDasharray = '7,7';
+  if (node.lineStyle === 'dashed') style.strokeDasharray = node.look?.lineStyle === 'dashed' && node.look.dash?.includes(',') ? node.look.dash : '7,7';
   if (node.lineStyle === 'dotted') style.strokeDasharray = '1,3';
   return style;
 }
@@ -103,13 +105,35 @@ const italic = (shapes: Shape[]): Shape[] => shapes.map((s) =>
 
 function stereoText(node: ContainerNode & { look: SkinProps }, showStereotypes: boolean): RichText {
   const names = node.stereotype?.split(', ') ?? [];
-  const text = richText(showStereotypes ? names.map((s) => `«${s}»`).join('\n') : '', node.stereoSize ?? node.look.stereoSize ?? amount('defaultFontSize') ?? STEREO_FONT);
+  const picture = node.icon ?? names.find((s) => s.startsWith('$'))?.slice(1);
+  const art = picture === undefined ? null : spriteArt(picture);
+  if (art) {
+    const draw = (cx: number, cy: number): Shape[] => art.draw(cx - art.w / 2, cy - art.h / 2, '#000');
+    return { w: art.w, h: art.h, draw, drawCentered: draw };
+  }
+  const text = richText(showStereotypes ? names.map((s) => `«${s.replace(/^\$/, '')}»`).join('\n') : '', node.stereoSize ?? node.look.stereoSize ?? amount('defaultFontSize') ?? STEREO_FONT);
   // One that is transparent still takes its room.
   if (node.stereoColor === 'none') return { ...text, w: 0, draw: () => [], drawCentered: () => [] };
   const own = { ...(node.stereoColor ? { text: node.stereoColor } : {}), ...(node.look.stereoFamily ? { fontFamily: node.look.stereoFamily } : {}) };
   return {
     ...text, draw: (...at) => recolorText(text.draw(...at), own), drawCentered: (...at) => recolorText(text.drawCentered(...at), own),
   };
+}
+
+/** `==Name` is a heading. */
+const heading = (name: string, size: number): string => name.replace(/^(={1,4})(?!=)\s*(\S.*)$/gm,
+  (_, mark: string, text: string) => `<size:${size + [4, 2, 1, 0][mark.length - 1]!}><b>${text}</b></size>`);
+
+/** Middle of a text that is `w` wide in an element with a `MinimumWidth`. */
+function textX(node: { look: SkinProps }, w: number, left: number, right: number): number {
+  if (!node.look.minWidth || node.look.align === 'center') return (left + right) / 2;
+  return node.look.align === 'right' ? right - w / 2 : left + w / 2;
+}
+
+/** Middle of a stereotype between `left` and `right`. */
+function stereoX(node: { look: SkinProps }, stereo: RichText, left: number, right: number): number {
+  const side = node.look.stereoAlign ?? setting('stereotypeAlignment');
+  return side === 'right' ? right - stereo.w / 2 : side === 'left' ? left + stereo.w / 2 : (left + right) / 2;
 }
 
 // --- outlines ----------------------------------------------------------------
@@ -421,12 +445,13 @@ function build(source: ContainerNode, opts: ElementOptions): Element {
     };
   }
 
-  const body = node.labelBlocks ? buildBlocks(node) : richText(node.name, font, isBold(node), opts.wrapWidth);
+  const body = node.labelBlocks ? buildBlocks(node) : richText(heading(node.name, font), font, isBold(node), opts.wrapWidth ?? node.look.maxWidth);
   if (SYMBOLS.has(node.nodeKind)) {
     const top = symbolHeight(node);
     const spot = node.nodeKind === 'interface';
-    const ink = Math.max(spot ? SPOT : node.nodeKind === 'actor' ? 26 : 41, body.w, stereo.w);
-    const w = spot ? Math.max(SPOT + 40, ink + 15) : ink;
+    const low = node.look.minWidth ?? 0;
+    const ink = Math.max(node.look.align === 'center' ? 0 : low, spot ? SPOT : node.nodeKind === 'actor' ? 26 : 41, body.w, stereo.w);
+    const w = spot ? Math.max(SPOT + 40, Math.max(ink, low) + 15) : Math.max(ink, low);
     // The middle of an interface is that of the circle, where edges end.
     const under = body.h + 4.7;
     const lead = spot ? Math.max(stereo.h, under) : stereo.h;
@@ -436,7 +461,7 @@ function build(source: ContainerNode, opts: ElementOptions): Element {
       draw: ({ x, y }) => tint([
         ...italic(stereo.drawCentered(x + w / 2, y + lead - stereo.h / 2)),
         ...symbol(node, x + w / 2, y + lead, styleOf(node, FILL, 0.5)),
-        ...body.draw(x + w / 2, y + lead + top + body.h / 2, 'middle'),
+        ...body.draw(textX(node, body.w, x + (w - ink) / 2, x + (w + ink) / 2), y + lead + top + body.h / 2, 'middle'),
       ], node),
     };
   }
@@ -444,17 +469,19 @@ function build(source: ContainerNode, opts: ElementOptions): Element {
   const kind = shapeOf(node, opts);
   if (kind === 'package' && !node.labelBlocks && stereo.h === 0) return emptyPackage(node, font);
   const pad = inset(kind);
-  let w = Math.max(body.w, stereo.w) + pad.l + pad.r;
+  const room = Math.max(body.w, stereo.w, node.look.minWidth ?? 0);
+  let w = room + pad.l + pad.r;
   let h = body.h + stereo.h + pad.t + pad.b;
   const around = kind === 'usecase' ? ellipseAround(stereo, body) : undefined;
   if (around) [w, h] = [around.w, around.h];
-  if (kind === 'hexagon') w = Math.max(body.w, stereo.w) * 2;
+  if (kind === 'hexagon') w = room * 2;
   if (kind === 'folder' || kind === 'package') w = Math.max(w, 70);
   if (kind === 'person') h += HEAD * Math.sqrt(w * h);
   return {
     size: { w, h },
     draw: ({ x, y }) => {
       const cx = kind === 'usecase' || kind === 'hexagon' ? x + w / 2 : x + pad.l + (w - pad.l - pad.r) / 2;
+      const tx = around ? cx : textX(node, body.w, cx - room / 2, cx + room / 2);
       const top = around ? y + around.top : y + pad.t + (kind === 'person' ? personHead(w, h) : 0);
       const cut = Math.min(node.diagonal ?? 0, w / 2, h / 2);
       const shapes = cut > 0 && kind === 'rectangle' ? [octagon(x, y, w, h, cut, styleOf(node, FILL, 0.5))]
@@ -464,10 +491,10 @@ function build(source: ContainerNode, opts: ElementOptions): Element {
       }
       return tint([
         ...shapes,
-        ...(isPlain(node) ? (all: Shape[]): Shape[] => all : italic)(stereo.drawCentered(cx, top + stereo.h / 2)),
+        ...(isPlain(node) ? (all: Shape[]): Shape[] => all : italic)(stereo.drawCentered(around ? cx : stereoX(node, stereo, cx - room / 2, cx + room / 2), top + stereo.h / 2)),
         ...(node.labelBlocks
           ? (body as BlockText).drawIn(x, w, pad, top + stereo.h)
-          : ink(kind === 'usecase' || setting('defaultTextAlignment') === 'center' ? body.drawCentered(cx, top + stereo.h + body.h / 2) : body.draw(cx, top + stereo.h + body.h / 2, 'middle'), node)),
+          : ink(kind === 'usecase' || setting('defaultTextAlignment') === 'center' ? body.drawCentered(tx, top + stereo.h + body.h / 2) : body.draw(tx, top + stereo.h + body.h / 2, 'middle'), node)),
       ], node);
     },
   };
@@ -650,8 +677,11 @@ export function elementFrame(source: ContainerNode, opts: ElementOptions = {}): 
   const node = skinned(source);
   const kind = shapeOf(node, opts);
   const plain = isPlain(node);
-  const title = richText(node.name, sizeOf(node.look, NAME_FONT), !plain, opts.wrapWidth);
+  const size = sizeOf(node.look, NAME_FONT);
+  const title = richText(heading(node.name, size), size, !plain, opts.wrapWidth);
   const stereo = stereoText(node, !opts.hideStereotypes);
+  // Even a tiny one takes some room.
+  const above = stereo.h > 0 ? Math.max(stereo.h, 10) : 0;
   const slant = plain ? (all: Shape[]): Shape[] => all : italic;
   const tabbed = kind === 'folder' || kind === 'package';
   const deep = kind === 'cloud' || kind === 'node' || kind === 'stack';
@@ -659,7 +689,7 @@ export function elementFrame(source: ContainerNode, opts: ElementOptions = {}): 
   // Ports sit on the top border; keep the title clear of them.
   const ports = node.children.some((c) => c.nodeKind === 'port' || c.nodeKind === 'portin') ? 8 : 0;
   // Up to the padding every cluster has.
-  const header = title.h + 2.7 + ports + (stereo.h > 0 ? stereo.h + 8 : 0)
+  const header = title.h + 2.7 + ports + above
     + (kind === 'node' ? 5 : kind === 'database' ? 15 : kind === 'person' ? 30 : 0);
   return {
     minWidth: Math.max(title.w, stereo.w) + 16,
@@ -687,9 +717,9 @@ export function elementFrame(source: ContainerNode, opts: ElementOptions = {}): 
       } else {
         const cx = x + (kind === 'node' ? w - 10 : w) / 2;
         shapes.push(...outline(kind === 'usecase' ? 'rectangle' : kind, x, y, w, h, style, node.round ?? ROUND),
-          ...slant(stereo.drawCentered(cx, y + lead + ports + stereo.h / 2)),
-          ...ink(title.drawCentered(cx, y + lead + ports + stereo.h + title.h / 2), node));
-        if (kind === 'card') shapes.push({ type: 'line', x1: x, y1: y + title.h + stereo.h + 4, x2: x + w, y2: y + title.h + stereo.h + 4, style: line });
+          ...slant(stereo.drawCentered(stereoX(node, stereo, x + 4, 2 * cx - x - 4), y + lead + ports + stereo.h / 2)),
+          ...ink(title.drawCentered(cx, y + lead + ports + above + title.h / 2), node));
+        if (kind === 'card') shapes.push({ type: 'line', x1: x, y1: y + title.h + above + 4, x2: x + w, y2: y + title.h + above + 4, style: line });
       }
       return tint(shapes, node);
     },

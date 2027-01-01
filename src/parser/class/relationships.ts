@@ -211,6 +211,10 @@ export function parseRelationship(input: string): ClassRelationship | null {
   const rightQualifier = /^\[([^\]]+)\]\s+(\S.*)$/.exec(rightRaw);
   if (rightQualifier) rightRaw = rightQualifier[2]!;
 
+  // Quotes around a whole label are not part of it.
+  const quoted = /^"([^"]*)"$/.exec(label);
+  if (quoted) label = quoted[1]!.trim();
+
   const left = REL_LEFT.exec(leftRaw);
   const right = REL_RIGHT.exec(rightRaw);
   if (!left || !right) return null;

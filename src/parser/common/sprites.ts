@@ -1,6 +1,7 @@
 /**
  * `sprite` definitions: grey-level pixel rows, compressed pixels and inline SVG.
  */
+import { archimateIcon } from '../../icons/archimate.js';
 import { apply, IDENTITY, multiply, transformPath, type Matrix } from '../../scene/path.js';
 import type { Sprite } from '../../scene/sprite.js';
 import type { Shape, Style } from '../../scene/types.js';
@@ -155,7 +156,9 @@ export function extractSprites(source: string): { source: string; sprites: Recor
       return body;
     };
     let sprite: Sprite | null = null;
-    if (/^<svg\b/i.test(rest)) sprite = svgSprite(upTo(/<\/svg>\s*$/i).join('\n'));
+    const jar = /^jar:archimate\/([\w-]+)$/i.exec(rest);
+    if (jar) sprite = archimateIcon(jar[1]!) ?? null;
+    else if (/^<svg\b/i.test(rest)) sprite = svgSprite(upTo(/<\/svg>\s*$/i).join('\n'));
     else if (rest.startsWith('{')) {
       const body = upTo(/\}\s*$/).join('\n').replace(/^\{|\}\s*$/g, '');
       sprite = z ? compressed(body.replace(/\s/g, ''), Number(w), Number(h), levels) : hexRows(body.split('\n'), levels);

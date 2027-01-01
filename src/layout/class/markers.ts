@@ -17,6 +17,9 @@ const PLUS_R = 8;
 const RING = 4;
 const JOINT_R = 6;
 
+/** A ball, and length, wing and width of half an arrow head. */
+const BALL_R = 6;
+const HALF = [8, 9, 4] as const;
 const COLOR = '#181818';
 const FILL_WHITE = '#FFF';
 
@@ -38,6 +41,9 @@ export function markerLength(m: EndMarker): number {
     case 'arrow-circle':   return ARROW_NOTCH + RING * 2;
     case 'circle-cross':   return PLUS_R;
     case 'ring':           return JOINT_R * 2;
+    case 'ball':           return BALL_R * 2;
+    case 'half-left':
+    case 'half-right':     return HALF[0];
     case 'socket':         return 10;
     case 'ring-socket':    return 10;
     case 'cross':          return 0;
@@ -57,6 +63,19 @@ export function drawMarker(m: EndMarker, end: Vec, prev: Vec, colorOverride?: st
     case 'ring': {
       const c = sub(end, scale(dir, JOINT_R));
       return { type: 'circle', cx: c.x, cy: c.y, r: JOINT_R, style: { ...joint, fill: FILL_WHITE } };
+    }
+    case 'ball': {
+      const c = sub(end, scale(dir, BALL_R));
+      return { type: 'circle', cx: c.x, cy: c.y, r: BALL_R, style: { ...joint, fill: color } };
+    }
+    case 'half-left': case 'half-right': {
+      const back = sub(end, scale(dir, HALF[0]));
+      const wing = add(sub(end, scale(dir, HALF[1])), scale(p, m === 'half-left' ? -HALF[2] : HALF[2]));
+      const style = { stroke: color, strokeWidth: 1 };
+      return { type: 'group', children: [
+        { type: 'line', x1: end.x, y1: end.y, x2: wing.x, y2: wing.y, style },
+        { type: 'line', x1: end.x, y1: end.y, x2: back.x, y2: back.y, style },
+      ] };
     }
     case 'socket': return { type: 'path', d: arc(end, scale(dir, -1), 9, 70), style: { ...joint, fill: 'none' } };
     case 'ring-socket': return {

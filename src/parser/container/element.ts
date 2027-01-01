@@ -1,4 +1,5 @@
 import type { ContainerNode, ContainerNodeKind } from '../../ast/container.js';
+import { archimateIcon } from '../../icons/archimate.js';
 import {
   SHAPE_KIND_KEYWORDS,
   applyContainerStyleSuffix,
@@ -115,6 +116,8 @@ function parseWords(line: string): DeclResult | null {
   if (business) node.business = true;
   if (tags.length > 0) node.tags = tags;
   if (stereotypes.length > 0) node.stereotype = stereotypes.join(', ');
+  const symbol = archimate && stereotypes.find((s) => archimateIcon(s));
+  if (symbol) node.icon = `archimate/${symbol}`;
   if (bracketed) {
     const blocks = parseLabelBlocks(node.name);
     if (blocks) node.labelBlocks = blocks;

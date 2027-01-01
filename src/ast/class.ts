@@ -120,6 +120,11 @@ export type EndMarker =
   | 'none'
   /** `--0`, `--(` and `--(0`. */
   | 'ring'
+  /** `@--`: a filled ball. */
+  | 'ball'
+  /** `--\\`: one half of an open arrow head. */
+  | 'half-left'
+  | 'half-right'
   | 'socket'
   | 'ring-socket'
   | 'arrow'

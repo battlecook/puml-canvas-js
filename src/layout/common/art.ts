@@ -1,5 +1,6 @@
 /** Pictures inside a line of text: `<&icon>` and `<$sprite>`. */
 import { OPEN_ICONIC } from '../../icons/open-iconic.js';
+import { archimateIcon } from '../../icons/archimate.js';
 import { mathArt } from '../math/index.js';
 import { translateShapes } from './shapes.js';
 import { transformPath } from '../../scene/path.js';
@@ -64,7 +65,8 @@ export function withSprites<T>(sprites: Sprites | undefined, run: () => T): T {
 
 const lookup = (name: string): Sprite | undefined => {
   const key = name.toLowerCase();
-  return Object.prototype.hasOwnProperty.call(current, key) ? current[key] : undefined;
+  return Object.prototype.hasOwnProperty.call(current, key) ? current[key]
+    : key.startsWith('archimate/') ? archimateIcon(key.slice(10)) : undefined;
 };
 
 export function spriteArt(name: string, scale = 1): Art | null {

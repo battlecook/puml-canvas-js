@@ -95,6 +95,8 @@ export interface ContainerNode {
    * the stereotype above the name in place of the kind-derived default.
    */
   stereotype?: string;
+  /** Symbol shown instead of the stereotype, e.g. `archimate/business-process`. */
+  icon?: string;
   /**
    * For note nodes (`nodeKind: 'note'`), the body text. Multi-line note bodies
    * are joined with real `\n` characters. Layout splits on `\n` and renders

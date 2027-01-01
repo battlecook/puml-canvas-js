@@ -149,7 +149,7 @@ describe('archimate node — `archimate #Layer "Name" as id <<stereo>>`', () => 
       rects.map((r) => (r as { style?: { fill?: string } }).style?.fill),
     );
     // Technology layer → green pastel; bare #Color rectangles pass through.
-    expect(fills.has('#C9E7B7')).toBe(true);
+    expect(fills.has('#C9FFC9')).toBe(true);
     expect(fills.has('lightgreen')).toBe(true);
     expect(fills.has('red')).toBe(true);
     expect(fills.has('orange')).toBe(true);
@@ -161,8 +161,8 @@ describe('archimate node — `archimate #Layer "Name" as id <<stereo>>`', () => 
     expect(texts.some((t) => t.text === 'GO')).toBe(true);
     expect(texts.some((t) => t.text === 'STOP')).toBe(true);
     expect(texts.some((t) => t.text === 'WAIT')).toBe(true);
-    // The stereotype renders in guillemets above the name.
-    expect(texts.some((t) => t.text === '«technology-device»')).toBe(true);
+    // A symbol stands for the stereotype.
+    expect(texts.some((t) => t.text === '«technology-device»')).toBe(false);
   });
 });
 

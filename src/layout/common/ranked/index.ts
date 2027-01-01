@@ -320,6 +320,14 @@ export function layoutRanked(input: RankedInput): RankedLayout {
     })),
   });
 
+  // The page ends at what is drawn, not at the room around it.
+  if (lr && input.groups.length === 0 && real > 0) {
+    const at = names.slice(0, real).map((_, v) => ({ m: depths.center[vertices[v]!.rank]!, half: (boxed[v]!.ink ?? along[v]!) / 2 }));
+    const [from, to] = [Math.min(...at.map((e) => e.m - e.half)), Math.max(...at.map((e) => e.m + e.half))];
+    depths.center = depths.center.map((m) => m - from);
+    depths.extent = to - from;
+  }
+
   const positions = new Map<string, Position>();
   const outSizes = new Map<string, BoxSize>();
   const centers = new Map<string, NodeCenter>();

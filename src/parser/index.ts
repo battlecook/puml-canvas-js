@@ -26,6 +26,7 @@ import { isDot, parseDot } from './dot/index.js';
 import { parseChronology } from './chronology/index.js';
 import { extractMath, parseMath } from './math/index.js';
 import { isDitaa, parseDitaa } from './ditaa/index.js';
+import { ARCHIMATE_ICONS } from '../icons/archimate.js';
 import { OPEN_ICONIC } from '../icons/open-iconic.js';
 import { extractEmbedded } from './common/embedded.js';
 import { extractLinks } from './common/links.js';
@@ -79,7 +80,7 @@ export function parsePreprocessed(source: string): DiagramAst {
 }
 
 /** A line between two bare names that is drawn with `dash`. */
-const LOOSE_LINE = (dash: '~' | '='): RegExp =>
+const LOOSE_LINE = (dash: '~' | '=' | '@[-.]'): RegExp =>
   new RegExp(String.raw`^[ \t]*[\w.]+[ \t]+${dash}+(?:\[[^\]]*\]${dash}*)?[>|*o#+^(0)]*[ \t]+[\w.]+[ \t]*(?::.*)?$`, 'm');
 const BOX_KEYWORDS = /^\s*(?:class|enum|interface|abstract|annotation|exception|struct|participant|actor|boundary|control|entity|database|collections|queue)\b/im;
 
@@ -101,21 +102,22 @@ function readScale(source: string): DiagramExtras['scale'] {
   return scale;
 }
 
+/** Pictures with their names, as a table. */
+function listing(title: string, icons: string[], columns: number): DiagramAst {
+  const rows = Math.ceil(icons.length / columns);
+  const table = Array.from({ length: rows }, (_, r) => icons.filter((__, i) => i % rows === r).join(' | '));
+  return parseSalt(`@startsalt\ntitle ${title}\n{\n${table.join('\n')}\n}\n@endsalt`);
+}
+
 function parseDiagram(source: string, sprites: Record<string, Sprite>, themed: string, linkless: string): DiagramAst {
-  // The pictures `listsprite` would list are not bundled; say so instead of
-  // drawing an empty diagram.
   if (/^\s*listsprites?\s*$/im.test(source)) {
-    return {
-      kind: 'placeholder',
-      detected: 'component',
-      label: '(sprite list — no sprites bundled)',
-    };
+    return listing('List Current Sprites', [
+      ...Object.keys(sprites).map((name) => `<$${name}> ${name}`),
+      ...ARCHIMATE_ICONS.map((name) => `<$archimate/${name}> archimate/${name}`),
+    ], 4);
   }
   if (/^\s*listopeniconic\s*$/im.test(source)) {
-    const icons = Object.keys(OPEN_ICONIC).map((name) => `<&${name}> ${name}`);
-    const rows = Math.ceil(icons.length / 7);
-    const table = Array.from({ length: rows }, (_, r) => icons.filter((__, i) => i % rows === r).join(' | '));
-    return parseSalt(`@startsalt\ntitle List of the Open Iconic icons\n{\n${table.join('\n')}\n}\n@endsalt`);
+    return listing('List of the Open Iconic icons', Object.keys(OPEN_ICONIC).map((name) => `<&${name}> ${name}`), 7);
   }
   const plain = source;
   // The settings of a theme come first, so that those of the source win.
@@ -128,13 +130,13 @@ function parseDiagram(source: string, sprites: Record<string, Sprite>, themed: s
     return parseState(legacyToState(plain), styling);
   }
   // The text of a title or legend says nothing about the kind.
-  const detection = detectKind(tokenize(extractPage(preprocessArchimateSource(linkless, sprites)).source));
+  const detection = detectKind(tokenize(extractPage(preprocessArchimateSource(linkless.replace(/<style>[\s\S]*?<\/style>/gi, ''), sprites)).source));
 
   // `a ~~ b` only joins elements that are not classes, `a == b` only classes.
   if (detection.kind === 'unknown' || detection.kind === 'sequence' || detection.kind === 'class') {
     const body = extractPage(source).source;
     if (!BOX_KEYWORDS.test(body)) {
-      if (LOOSE_LINE('~').test(body)) return parseDeployment(source, styling);
+      if (/^\s*archimate\s+[#"\w]/im.test(body) || LOOSE_LINE('~').test(body) || LOOSE_LINE('@[-.]').test(body)) return parseDeployment(source, styling);
       if (LOOSE_LINE('=').test(body)) return parseClass(source, styling);
     }
   }
@@ -152,7 +154,7 @@ function parseDiagram(source: string, sprites: Record<string, Sprite>, themed: s
     return parseSequence(source, styling);
   }
 
-  if (detection.kind === 'class' && /^\s*(?:\(\)\s*["\w]|label\s)/im.test(source) && !/^\s*(?:class|enum|abstract|annotation|exception|struct)\b/im.test(source)) {
+  if (detection.kind === 'class' && /^\s*(?:\(\)\s*["\w]|(?:label|component|node|cloud|artifact|storage|agent|card|file|hexagon)\s+[\w"])/im.test(source) && !/^\s*(?:class|enum|abstract|annotation|exception|struct)\b/im.test(source)) {
     return parseDeployment(source, styling);
   }
 

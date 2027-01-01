@@ -12,7 +12,8 @@ const ARROW = new RegExp(
 const MIDDLE: Record<string, MiddleMark> = { '0': 'ring', '(0': 'socket-start', '0)': 'socket-end', '(0)': 'sockets' };
 /** Ends that are no arrow heads. */
 const JOINTS: Record<string, EndMarker> = {
-  '0': 'ring', '(': 'socket', ')': 'socket', '(0': 'ring-socket', '0)': 'ring-socket',
+  '0': 'ring', '(': 'socket', ')': 'socket', '(0': 'ring-socket', '0)': 'ring-socket', '@': 'ball',
+  '\\\\': 'half-left', '//': 'half-right', '\\': 'half-left', '/': 'half-right',
 };
 const TOKEN = /"[^"]*"(?!\S)|\[[^\]]*\](?!\S)|\([^)]*\)(?!\S)|:[^:]+:(?!\S)|\S+/g;
 
@@ -45,8 +46,10 @@ export function normalizeArrow(line: string): PlainArrow {
     const style = body.includes('=') ? 'bold' : body.includes('~') ? 'dotted' : undefined;
     const plain = (s: string): string => s.replace(/=/g, '-').replace(/~/g, '.');
     const word = m[3] ?? m[5];
-    let left = plain(m[2]!);
-    let right = plain(m[7]!);
+    // `<-~` is dotted all along.
+    const even = (s: string): string => (/[.~]/.test(body) && /[-=]/.test(body) ? s.replace(/-/g, '.') : s);
+    let left = even(plain(m[2]!));
+    let right = even(plain(m[7]!));
     // A direction or style bracket needs a dash on both sides downstream.
     if ((word || m[4] || m[6]) && !right) right = left.length > 1 ? left.slice(1) : '';
     if (word && !right) right = left;

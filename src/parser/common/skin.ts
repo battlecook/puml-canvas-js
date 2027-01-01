@@ -38,9 +38,19 @@ export interface SkinProps {
   endColor?: string;
   barColor?: string;
   diagonal?: number;
+  /** Room for the text of an element, at least and at most. */
+  minWidth?: number;
+  maxWidth?: number;
+  /** `HorizontalAlignment` of the text, which only shows with a `MinimumWidth`. */
+  align?: 'left' | 'center' | 'right';
+  shadow?: boolean;
+  /** `HorizontalAlignment` of the stereotype. */
+  stereoAlign?: 'left' | 'center' | 'right';
 }
 
 interface Rule {
+  /** Set for every element in a way that counts as much as one for its kind. */
+  broad?: boolean;
   /** Element keyword (`rectangle`), or undefined for every element. */
   kind?: string;
   stereotype?: string;
@@ -77,6 +87,10 @@ function property(name: string, value: string): SkinProps | null {
   }
   if (/^round\s*corner$/i.test(name)) return { round: Number(v) || 0 };
   if (/^diagonal\s*corner$/i.test(name)) return { diagonal: Number(v) || 0 };
+  if (/^horizontalalignment$/i.test(name)) return /^(?:left|center|right)$/i.test(v) ? { align: v.toLowerCase() as 'left' } : null;
+  if (/^shadowing$/i.test(name)) return { shadow: /^true$/i.test(v) || Number(v) > 0 };
+  const room = /^(min|max)imum\s*width$/i.exec(name)?.[1]?.toLowerCase();
+  if (room) return Number(v) > 0 ? { [room === 'min' ? 'minWidth' : 'maxWidth']: Number(v) } : null;
   const font = /^font(name|size|style)$/i.exec(name)?.[1]?.toLowerCase();
   if (font === 'name') return { fontFamily: v.replace(/["<>]/g, '') };
   if (font === 'size') return Number(v) > 0 ? { fontSize: Number(v) } : null;
@@ -136,12 +150,21 @@ function property(name: string, value: string): SkinProps | null {
     ? { lineStyle: style as NonNullable<SkinProps['lineStyle']> } : null;
 }
 
+/** What `stereotype { … }` inside an element says, as properties of that element. */
+function stereotypeProperty(name: string, value: string): SkinProps | null {
+  const side = /^horizontalalignment$/i.test(name) && /^(?:left|center|right)$/i.exec(value.trim())?.[0];
+  if (side) return { stereoAlign: side.toLowerCase() as 'left' };
+  const font = /^font(?:color|size|name)$/i.test(name) ? property(`Stereotype${name}`, value) : null;
+  return font;
+}
+
 export function readSkin(source: string): Skin {
   const skin: Skin = { rules: [], globals: new Map() };
-  const add = (kind: string | undefined, stereotype: string | undefined, props: SkinProps | null): void => {
+  const add = (kind: string | undefined, stereotype: string | undefined, props: SkinProps | null, broad = false): void => {
     if (!props) return;
-    const rule: Rule = { props };
-    if (kind) rule.kind = kind.toLowerCase();
+    const rule: Rule = broad ? { props, broad } : { props };
+    // ArchiMate elements are rectangles here.
+    if (kind) rule.kind = kind.toLowerCase().replace(/^archimate$/, 'rectangle');
     if (stereotype) rule.stereotype = stereotype.trim().replace(/^\$/, '').toLowerCase();
     skin.rules.push(rule);
   };
@@ -203,20 +226,25 @@ export function readSkin(source: string): Skin {
       else if (text.startsWith('}')) path.pop();
       else {
         const m = /^(\w+)\s*:?\s+(\S.*)$/.exec(text) ?? /^(\w+):(\S.*)$/.exec(text);
-        const selector = path[path.length - 1];
+        // `rectangle { stereotype { … } }` is about a part of the rectangle.
+        const inner = path.length > 1 && /^stereotype$/i.test(path[path.length - 1]!);
+        const way = inner ? path.slice(0, -1) : path;
+        const selector = way[way.length - 1];
         if (!m || !selector) continue;
         if (/^document$/i.test(selector) && /^BackgroundColor$/i.test(m[1]!)) skin.globals.set('backgroundcolor', m[2]!);
+        // What everything is filled with unless it says otherwise.
+        if (/^root$/i.test(selector) && /^BackgroundColor$/i.test(m[1]!)) add(undefined, undefined, property(m[1]!, m[2]!));
         // Lines have a `LineColor` here, not a `BorderColor`.
         if (/^(?:document|root|group)$/i.test(selector) || /^BorderColor$/i.test(m[1]!)) continue;
         // `header` is also a part of some elements.
         if (PAGE.test(selector) && !path.slice(0, -1).every((p) => /^document$|diagram$/i.test(p))) continue;
         // `.warning { state { … } }` styles states with that stereotype.
-        const scope = path.slice(0, -1).reverse().find((p) => p.startsWith('.'))?.slice(1);
+        const scope = way.slice(0, -1).reverse().find((p) => p.startsWith('.'))?.slice(1);
         for (const sel of selector.split(',').map((s) => s.trim())) {
-          const props = property(m[1]!, m[2]!);
+          const props = inner ? stereotypeProperty(m[1]!, m[2]!) : property(m[1]!, m[2]!);
           if (sel.startsWith('.')) add(undefined, sel.slice(1), props);
           else if (/diagram$|^element$/i.test(sel)) {
-            add(undefined, undefined, props);
+            add(undefined, undefined, props, /^element$/i.test(sel));
             if (props?.fill && /diagram$/i.test(sel) && !skin.globals.has('backgroundcolor')) {
               skin.globals.set('backgroundcolor', m[2]!);
             }
@@ -231,7 +259,7 @@ export function readSkin(source: string): Skin {
 /** Combined style of one element; stereotype rules win over kind rules. */
 export function resolveSkin(skin: Skin, kind: string, stereotypes: string[]): SkinProps {
   const names = stereotypes.map((s) => s.trim().toLowerCase());
-  const weight = (r: Rule): number => (r.stereotype ? 2 : 0) + (r.kind ? 1 : 0);
+  const weight = (r: Rule): number => (r.stereotype ? 2 : 0) + (r.kind || r.broad ? 1 : 0);
   return Object.assign({}, ...skin.rules
     .filter((r) => (!r.kind || r.kind === kind) && (!r.stereotype || names.includes(r.stereotype)))
     .sort((a, b) => weight(a) - weight(b))
