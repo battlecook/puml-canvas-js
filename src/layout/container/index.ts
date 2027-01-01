@@ -4,8 +4,8 @@ import type { DiagramNote } from '../../parser/common/source.js';
 import { cssColor } from '../../parser/common/source.js';
 import type { Scene, Shape } from '../../scene/types.js';
 import { layoutClusters, linkedFrame, packageKey, type ClusterFrame } from '../common/clusters.js';
-import { SELF_LOOP_OUT, computeLateralOffsets, drawLayeredEdge, drawLayeredSelfLoop } from '../common/edges.js';
-import { PAGE_MARGIN, PAGE_PAD, layoutLevel } from '../common/levels.js';
+import { computeLateralOffsets, drawLayeredEdge, drawLayeredSelfLoops, loopMargins } from '../common/edges.js';
+import { PAGE_MARGIN, PAGE_PAD } from '../common/levels.js';
 import { buildNote, noteMargins, placeNotes } from '../common/notes.js';
 import { linked } from '../common/links.js';
 import { edgeLook, setting } from '../common/looks.js';
@@ -22,7 +22,7 @@ export function layoutContainer(ast: ContainerAst): Scene {
   const common = edgeLook(ast.arrowColor);
   const edgeStyle: EdgeStyle = {
     ...common, labelFontSize: ast.arrowFontSize ?? common.labelFontSize,
-    ...(ast.arrowTextColor ? { labelColor: ast.arrowTextColor } : {}), ...(ast.centered ? { labelCentered: true } : {}),
+    ...(ast.arrowTextColor ? { labelColor: ast.arrowTextColor } : {}),
   };
   const opts = { componentStyle: ast.componentStyle, hideStereotypes: ast.hideStereotypes, wrapWidth: ast.wrapWidth };
 
@@ -38,8 +38,10 @@ export function layoutContainer(ast: ContainerAst): Scene {
   const round = new Set<string>();
   const order: string[] = [];
   const parentOf = new Map<string, string | undefined>();
+  const pins = new Map<string, 'first' | 'last'>();
   const visit = (nodes: ContainerNode[], parentId: string | undefined): void => {
     for (const node of nodes) {
+      if (parentId !== undefined && isPort(node)) pins.set(node.id, node.nodeKind === 'portout' ? 'last' : 'first');
       parentOf.set(node.id, parentId);
       order.push(node.children.length > 0 ? packageKey(node.id) : node.id);
       if (node.nodeKind === 'note' && joinedNote(node)) {
@@ -71,12 +73,7 @@ export function layoutContainer(ast: ContainerAst): Scene {
   const drawn = rels.filter((_, i) => !isLinkToNote(ast.relationships[i]!));
   const loops = drawn.filter((r) => r.source === r.target);
 
-  // Self-loops hang off the right edge; give them room.
   const roomy = new Map([...elements].map(([id, e]) => [id, e.size]));
-  for (const r of loops) {
-    const size = elements.get(r.source)?.size;
-    if (size) roomy.set(r.source, { ...size, w: size.w + SELF_LOOP_OUT + 28 });
-  }
 
   const attached = notes.map((n) => toNote(n, ast.relationships, keyOf));
   /** Whether an element is the end `key` of an edge, or in it. */
@@ -88,16 +85,17 @@ export function layoutContainer(ast: ContainerAst): Scene {
   for (const [id, size] of roomy) {
     if (groups.has(id) && !size.inset) roomy.set(id, { ...size, inset: { left: 0, top: 0, right: 0, bottom: 0 } });
   }
+  const margins = noteMargins(attached);
+  loopMargins(loops, edgeStyle.labelFontSize, margins);
   const level = layoutClusters({
     order,
-    margins: noteMargins(attached),
+    margins,
     items,
     clusters: clusters.map(({ node, parentId }) => ({ id: node.id, parentId, frame: linkedFrame(portFrame(node, elementFrame(node, opts)), node.link) })),
     sizes: roomy,
     rels: drawn.filter((r) => r.source !== r.target),
     pagePad: PAGE_PAD,
-    layoutLevel: (ids, sizes, levelRels, hints) =>
-      layoutLevel(ids, sizes, levelRels, ast.direction ?? 'TB', hints),
+    direction: ast.direction ?? 'TB', pins,
   });
   const { positions } = level;
   const sizes = new Map<string, BoxSize>([...level.sizes, ...[...elements].map(([id, e]) => [id, e.size] as const)]);
@@ -125,10 +123,10 @@ export function layoutContainer(ast: ContainerAst): Scene {
       obstacles: solid.filter(([id]) => !within(id, edge.fromId) && !within(id, edge.toId)).map(([, r]) => r), lr: ast.direction === 'LR',
     }), edge.rel.link));
   }
-  for (const r of loops) {
-    const pos = positions.get(r.source);
-    const size = sizes.get(r.source);
-    if (pos && size) shapes.push(...linked(drawLayeredSelfLoop(r, pos, size, edgeStyle), r.link));
+  for (const id of new Set(loops.map((r) => r.source))) {
+    const [pos, size] = [positions.get(id), sizes.get(id)];
+    const own = loops.filter((r) => r.source === id);
+    if (pos && size) drawLayeredSelfLoops(own, pos, size, edgeStyle, (r, drawn) => shapes.push(...linked(drawn, own.find((o) => o === r)?.link)));
   }
   for (const [id, element] of elements) shapes.push(...element.draw(positions.get(id)!));
 

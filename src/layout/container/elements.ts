@@ -421,12 +421,13 @@ function build(source: ContainerNode, opts: ElementOptions): Element {
   if (SYMBOLS.has(node.nodeKind)) {
     const top = symbolHeight(node);
     const spot = node.nodeKind === 'interface';
-    const w = Math.max(spot ? SPOT : node.nodeKind === 'actor' ? 26 : 41, body.w, stereo.w);
+    const ink = Math.max(spot ? SPOT : node.nodeKind === 'actor' ? 26 : 41, body.w, stereo.w);
+    const w = spot ? Math.max(SPOT + 40, ink + 15) : ink;
     // The middle of an interface is that of the circle, where edges end.
     const under = body.h + 4.7;
     const lead = spot ? Math.max(stereo.h, under) : stereo.h;
     return {
-      size: spot ? { w, h: lead * 2 + SPOT, tight: { w: SPOT, h: SPOT } } : { w, h: stereo.h + top + body.h },
+      size: spot ? { w, ink, h: lead * 2 + SPOT, tight: { w: SPOT, h: SPOT } } : { w, h: stereo.h + top + body.h },
       ...(spot ? { core: { x: w / 2 - SPOT / 2, y: lead, w: SPOT, h: SPOT } } : {}),
       draw: ({ x, y }) => tint([
         ...italic(stereo.drawCentered(x + w / 2, y + lead - stereo.h / 2)),

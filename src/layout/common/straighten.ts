@@ -1,10 +1,10 @@
 /**
  * Positions on a line for which the distances between linked items add up to
- * the least: `Σ |x[to] - x[from] - shift|`, while `x[b] - x[a] >= apart`.
+ * the least: `Σ weight · |x[to] - x[from] - shift|`, while `x[b] - x[a] >= apart`.
  * Unlike least squares this makes most links perfectly straight. It is the
  * network simplex method on the dual problem, as used for layered graphs.
  */
-export interface Pull { from: number; to: number; shift: number }
+export interface Pull { from: number; to: number; shift: number; weight?: number }
 export interface Apart { a: number; b: number; apart: number }
 
 interface Arc { tail: number; head: number; length: number; weight: number }
@@ -21,7 +21,8 @@ export function straighten(start: number[], pulls: Pull[], aparts: Apart[]): num
   for (const p of pulls) {
     const n = x.length;
     x.push(Math.min(x[p.from]! + p.shift, x[p.to]!));
-    arcs.push({ tail: n, head: p.from, length: -p.shift, weight: 1 }, { tail: n, head: p.to, length: 0, weight: 1 });
+    const weight = p.weight ?? 1;
+    arcs.push({ tail: n, head: p.from, length: -p.shift, weight }, { tail: n, head: p.to, length: 0, weight });
   }
   const count = x.length;
   const slack = (e: Arc): number => x[e.head]! - x[e.tail]! - e.length;

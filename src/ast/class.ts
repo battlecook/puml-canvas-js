@@ -148,6 +148,8 @@ export type LabelDirection = 'forward' | 'backward' | 'none';
 export type RelationDirection = 'left' | 'right' | 'up' | 'down';
 
 export interface ClassRelationship {
+  /** Written from the lower to the upper end: `A <-- B` in state diagrams. */
+  inverted?: boolean;
   /** Inside of the `[[url{tooltip}]]` behind it. */
   link?: string;
   source: string;

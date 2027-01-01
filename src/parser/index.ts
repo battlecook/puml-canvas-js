@@ -37,7 +37,7 @@ import type { Sprite } from '../scene/sprite.js';
 
 /** Elements of component and deployment diagrams, next to which use cases may stand. */
 const OTHER_ELEMENTS =
-  /^\s*(?:\[[^\]\n]+\]|(?:component|interface|node|boundary|control|entity|collections|artifact|agent|card|cloud|file|folder|frame|hexagon|stack|storage|person)\s+[^\s:=.-])|[-.=~>]\s+\[[^\]\n]+\]\s*(?::.*)?$/im;
+  /^\s*(?:\[[^\]\n]+\]|(?:component|interface|node|boundary|control|entity|collections|artifact|agent|card|cloud|file|folder|frame|hexagon|stack|storage|person)\s+[^\s:=.-]|rectangle\s+[^{\n]*$)|[-.=~>]\s+\[[^\]\n]+\]\s*(?::.*)?$/im;
 
 export function parse(source: string, options?: PreprocessOptions): DiagramAst {
   return parsePreprocessed(preprocess(source, options).source);
@@ -127,6 +127,11 @@ function parseDiagram(source: string, sprites: Record<string, Sprite>, themed: s
 
   if (detection.kind === 'unknown') {
     return { kind: 'unknown', reason: 'No @start... wrapper found' };
+  }
+
+  // Boxes do not occur in sequences.
+  if (detection.kind === 'sequence' && /^\s*(?:rectangle|usecase)\s/im.test(extractPage(source).source)) {
+    return parseDeployment(source, styling);
   }
 
   if (detection.kind === 'sequence') {

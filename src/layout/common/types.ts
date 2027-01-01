@@ -13,6 +13,8 @@ export interface NodeCenter {
 export interface BoxSize {
   w: number;
   h: number;
+  /** Width that is drawn, if less. */
+  ink?: number;
   /** Where edges aim, from the left; the middle when absent. */
   anchorX?: number;
   /** Of a cluster: how far inside its border the elements are that edges lead to. */
@@ -34,6 +36,8 @@ export interface Margin {
   right: number;
   /** Height the box and its surroundings need at least. */
   height: number;
+  /** Something stands in the left or right margin. */
+  beside?: boolean;
 }
 
 /** Offset of the aiming point of a box from its middle. */
@@ -96,8 +100,6 @@ export interface EdgeStyle {
   labelColor?: string;
   /** Width of lines that have none of their own. */
   lineWidth?: number;
-  /** Lines of a label one below the other's middle. */
-  labelCentered?: boolean;
   /** Put labels next to the line instead of on top of it. */
   labelBeside?: boolean;
 }

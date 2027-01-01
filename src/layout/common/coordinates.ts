@@ -1,4 +1,5 @@
-import type { LayoutSegment } from '../class/sugiyama.js';
+/** A line between neighbouring layers. */
+export interface LayoutSegment { from: string; to: string; parentEdgeIdx: number }
 
 export interface CoordinateOptions {
   layers: string[][];

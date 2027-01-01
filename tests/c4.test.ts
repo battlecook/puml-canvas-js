@@ -87,7 +87,7 @@ describe('what C4 relies on', () => {
   });
 
   it('leads a line round an element', () => {
-    const scene = compile(uml('rectangle R {', '[A]', '[B]', '}', '[C]', 'A --> B', 'A --> C'));
+    const scene = compile(uml('[A]', '[B]', '[C]', 'A --> B', 'B --> C', 'A --> C'));
     expect(all(scene, 'path').some((p) => /C/.test(p.d) && p.style?.fill === 'none')).toBe(true);
   });
 });

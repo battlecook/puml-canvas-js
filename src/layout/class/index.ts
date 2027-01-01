@@ -1,7 +1,7 @@
 import type { ClassAst, ClassRelationship } from '../../ast/class.js';
 import type { Scene, Shape } from '../../scene/types.js';
 import {
-  SELF_LOOP_OUT, computeLateralOffsets, drawLayeredEdge, drawLayeredSelfLoop, drawMemberEdge,
+  computeLateralOffsets, drawLayeredEdge, drawLayeredSelfLoops, drawMemberEdge, loopMargins,
 } from '../common/edges.js';
 import { decoratePage } from '../common/page.js';
 import { linked } from '../common/links.js';
@@ -10,12 +10,11 @@ import { fitCanvas, type Rect } from '../common/shapes.js';
 import { buildNote, noteMargins, placeNotes } from '../common/notes.js';
 import { expandTextShapes } from '../common/text.js';
 import { layoutClusters, linkedFrame } from '../common/clusters.js';
-import { PAGE_MARGIN, PAGE_PAD, layoutLevel } from '../common/levels.js';
+import { PAGE_MARGIN, PAGE_PAD } from '../common/levels.js';
 import { plainLink } from '../../parser/class/relationships.js';
 import { buildClassBox, isBox, symbolOutline, visibilityIcon } from './box.js';
 import { packageFrame } from './packages.js';
 
-const LOOP_ROOM = SELF_LOOP_OUT + 28;
 
 const EMPTY: Scene = {
   width: 220, height: 60, background: '#fff',
@@ -44,16 +43,13 @@ export function layoutClass(ast: ClassAst): Scene {
     (note.below?.includes(c) ? plainLink(id, c, '..') : plainLink(c, id, '..'))));
 
   const loops = ast.relationships.filter((r) => r.source === r.target);
-  // Self-loops hang off the right edge; give them room.
   const roomy = new Map([...boxes].map(([id, b]) => [id, b.size]));
   for (const [id, { box }] of joined) roomy.set(id, { w: box.w, h: box.h });
-  for (const r of loops) {
-    const size = boxes.get(r.source)?.size;
-    if (size) roomy.set(r.source, { ...size, w: size.w + LOOP_ROOM });
-  }
 
+  const margins = noteMargins(ast.notes ?? []);
+  loopMargins(loops, style.labelFontSize, margins);
   const level = layoutClusters({
-    margins: noteMargins(ast.notes ?? []),
+    margins,
     items: [
       ...ast.classes.map((c) => ({ id: c.id, parentId: c.packageId })),
       ...[...joined.keys()].map((id) => ({ id })),
@@ -62,7 +58,7 @@ export function layoutClass(ast: ClassAst): Scene {
     sizes: roomy,
     rels: [...ast.relationships.filter((r) => r.source !== r.target), ...noteLinks],
     pagePad: PAGE_PAD,
-    layoutLevel: (ids, sizes, rels, hints) => layoutLevel(ids, sizes, rels, direction, hints),
+    direction,
   });
 
   // Edges end on the symbol of a circle, not on the name below it.
@@ -110,8 +106,9 @@ export function layoutClass(ast: ClassAst): Scene {
     }
     shapes.push(...linked(drawn, edge.rel.link));
   }
-  for (const r of loops) {
-    if (visible(r)) shapes.push(...linked(drawLayeredSelfLoop(r, positions.get(r.source)!, sizes.get(r.source)!, style), r.link));
+  for (const id of new Set(loops.filter(visible).map((r) => r.source))) {
+    const own = loops.filter((r) => r.source === id);
+    drawLayeredSelfLoops(own, positions.get(id)!, sizes.get(id)!, style, (r, drawn) => shapes.push(...linked(drawn, own.find((o) => o === r)?.link)));
   }
   for (const [id, box] of boxes) if (!hidden.has(id)) shapes.push(...box.draw(level.positions.get(id)!));
 

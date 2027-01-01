@@ -11,12 +11,12 @@ import type {
   BoxSize,
   EdgeAttrs,
   EdgeStyle,
+  Margin,
   NodeCenter,
   Position,
 } from './types.js';
 
-export const SELF_LOOP_OUT = 30;
-export const SELF_LOOP_INSET = 14;
+const SELF_LOOP_OUT = 35;
 
 export function drawLayeredEdge(
   params: {
@@ -31,6 +31,8 @@ export function drawLayeredEdge(
     lateralOffset?: number;
     /** Waypoint with room for the label on its right. */
     labelPoint?: string;
+    /** Where an end aims if not at the middle of its box. */
+    aims?: { from?: NodeCenter; to?: NodeCenter };
     /**
      * Visual treatment of the edge path:
      *
@@ -67,10 +69,8 @@ export function drawLayeredEdge(
   const tSize = sizes.get(toId);
   if (!sSize || !tSize) return [];
 
-  const sCx = sPos.x + sSize.w / 2;
-  const sCy = sPos.y + sSize.h / 2;
-  const tCx = tPos.x + tSize.w / 2;
-  const tCy = tPos.y + tSize.h / 2;
+  const { cx: sCx, cy: sCy } = params.aims?.from ?? { cx: sPos.x + sSize.w / 2, cy: sPos.y + sSize.h / 2 };
+  const { cx: tCx, cy: tCy } = params.aims?.to ?? { cx: tPos.x + tSize.w / 2, cy: tPos.y + tSize.h / 2 };
 
   const wpVec: Vec[] = waypoints
     .map((id) => centers.get(id))
@@ -80,13 +80,24 @@ export function drawLayeredEdge(
   // A line with bends of its own was led round them already.
   if (params.obstacles && wpVec.length === 0) wpVec.splice(0, Infinity, ...around([{ x: sCx, y: sCy }, ...wpVec, { x: tCx, y: tCy }], params.obstacles, params.lr ?? false).slice(1, -1));
 
-  const firstNext = wpVec[0] ?? { x: tCx, y: tCy };
-  const lastPrev = wpVec[wpVec.length - 1] ?? { x: sCx, y: sCy };
-
   const clip = (id: string): typeof rectClip => (params.ellipses?.has(id) ? ellipseClip
     : params.diamonds?.has(id) ? diamondClip : rectClip);
-  const rawStart = clip(fromId)(sCx, sCy, sSize.w, sSize.h, firstNext.x, firstNext.y);
-  const rawEnd = clip(toId)(tCx, tCy, tSize.w, tSize.h, lastPrev.x, lastPrev.y);
+  /** Where the line leaves a box, or the frame around the point it aims at. */
+  const leave = (id: string, own: boolean, box: Rect, aim: Vec, via: Vec[]): Position => {
+    if (!own) return clip(id)(aim.x, aim.y, box.w, box.h, via[0]!.x, via[0]!.y);
+    let from = aim;
+    while (via.length > 1 && via[0]!.x > box.x && via[0]!.x < box.x + box.w && via[0]!.y > box.y && via[0]!.y < box.y + box.h) from = via.shift()!;
+    const [dx, dy] = [via[0]!.x - from.x, via[0]!.y - from.y];
+    const t = Math.min(
+      dx > 0 ? (box.x + box.w - from.x) / dx : dx < 0 ? (box.x - from.x) / dx : 1, dy > 0 ? (box.y + box.h - from.y) / dy : dy < 0 ? (box.y - from.y) / dy : 1, 1);
+    return { x: from.x + dx * t, y: from.y + dy * t };
+  };
+  const onward = [...wpVec, { x: tCx, y: tCy }];
+  const rawStart = leave(fromId, params.aims?.from !== undefined, { ...sPos, ...sSize }, { x: sCx, y: sCy }, onward);
+  wpVec.splice(0, wpVec.length + 1 - onward.length);
+  const back = [...wpVec.slice().reverse(), { x: sCx, y: sCy }];
+  const rawEnd = leave(toId, params.aims?.to !== undefined, { ...tPos, ...tSize }, { x: tCx, y: tCy }, back);
+  wpVec.length = back.length - 1;
 
   // F2b — multi-edge spline separation. For a single edge (`lateralOffset === 0`)
   // the start/end stay exactly on the node boundary and the interior is just
@@ -122,7 +133,6 @@ export function drawLayeredEdge(
   const startMult = fromId === rel.source ? rel.sourceMult : rel.targetMult;
   const endMult = fromId === rel.source ? rel.targetMult : rel.sourceMult;
 
-  const shortened = shortenPolyline(original, markerLength(startMarker), markerLength(endMarker));
   // Per-edge override (`rel.lineColor` / `rel.lineStyle` / `rel.textColor`)
   // comes from PlantUML's inline `#<styleBlock>` (`#line:red;line.bold;text:red`).
   // When absent we fall back to the diagram-wide `EdgeStyle` and the
@@ -141,29 +151,21 @@ export function drawLayeredEdge(
   // straight `<line>`. We use the *shortened* polyline as the Bezier's control
   // hull so the marker (which sits ahead of the shortened endpoint) lines up
   // with the curve's tip without overshooting the node rect.
-  const useBezier = route.length === 0 && ((curve === 'bezier' && lines !== 'polyline') || bowed) && shortened.length >= 3;
+  const useBezier = route.length === 0 && ((curve === 'bezier' && lines !== 'polyline') || bowed) && original.length >= 3;
+  const last = original.length - 1;
+  const startTangentRef = useBezier ? curveHandles(original, 0)[0] : original[1]!;
+  const endTangentRef = useBezier ? curveHandles(original, last - 1)[1] : original[last - 1]!;
+  const trim = (at: Vec, to: Vec, by: number): Vec => shortenPolyline([at, to], by, 0)[0]!;
+  const shortened = useBezier
+    ? [trim(original[0]!, startTangentRef, markerLength(startMarker)), ...original.slice(1, -1), trim(original[last]!, endTangentRef, markerLength(endMarker))]
+    : shortenPolyline(original, markerLength(startMarker), markerLength(endMarker));
 
   const shapes: Shape[] = [
     useBezier ? makeBezierPath(shortened, lineStyle) : makeLine(shortened, lineStyle),
     ...qualifiers,
   ];
 
-  // Marker direction uses the curve's TANGENT at the endpoint, not just the
-  // next/prev polyline segment. For the Catmull-Rom-to-Bezier construction
-  // we use, the tangent at p0 is parallel to (p1 - p0) and the tangent at
-  // p[N-1] is parallel to (p[N-1] - p[N-2]) — i.e. the same direction the
-  // straight-line marker uses. We make this explicit by computing it from
-  // `bezierTangentAtStart` / `bezierTangentAtEnd` so future control-point
-  // tweaks can change the marker orientation in lock-step. The bezier-style
-  // tangents are computed against `original` (pre-shortening) so the marker
-  // stays parallel to the actual curve — shortening preserves direction.
   const thick = rel.lineWidth ? { ...style, lineWidth: rel.lineWidth } : style;
-  const startTangentRef = useBezier
-    ? bezierTangentAtStart(original)
-    : { x: original[1]!.x, y: original[1]!.y };
-  const endTangentRef = useBezier
-    ? bezierTangentAtEnd(original)
-    : { x: original[original.length - 2]!.x, y: original[original.length - 2]!.y };
   const startMarkerShape = marker(startMarker, original[0]!, startTangentRef, markerColor, thick);
   if (startMarkerShape) shapes.push(startMarkerShape);
   const endMarkerShape = marker(endMarker, original[original.length - 1]!, endTangentRef, markerColor, thick);
@@ -193,7 +195,7 @@ export function drawLayeredEdge(
     const lines = rel.label.split('\n');
     if (style.labelBeside && lateralOffset === 0) {
       const [a, b] = [original[0]!, original[original.length - 1]!];
-      const flat = Math.abs(b.y - a.y) < Math.abs(b.x - a.x) * 0.2;
+      const flat = params.labelPoint ? params.lr ?? false : Math.abs(b.y - a.y) < Math.abs(b.x - a.x) * 0.2;
       if (!flat && params.placedLabels && !params.labelPoint) {
         const [w, h] = [measureText(withoutLinks(rel.label), style.labelFontSize).width + 8, lines.length * style.labelFontSize * 1.2];
         const spots = [0.5, 0.62, 0.38, 0.74, 0.26].map((t) => pointAt(pointsArr, t));
@@ -203,7 +205,9 @@ export function drawLayeredEdge(
         params.placedLabels.push(rectAt(mid));
       }
       const point = params.labelPoint ? centers.get(params.labelPoint) : undefined;
-      if (point) Object.assign(mid, { x: point.cx, y: point.cy });
+      if (point && route.length > 0) Object.assign(mid, { x: point.cx, y: point.cy });
+      else if (point) Object.assign(mid, params.lr
+        ? { x: point.cx, y: alongCurve(original, point.cx, useBezier, true) } : { x: alongCurve(original, point.cy, useBezier, false), y: point.cy });
       labelPlacement.x = flat ? mid.x : mid.x + 1;
       labelPlacement.y = flat ? mid.y - (lines.length * style.labelFontSize * 1.2) / 2 - 3 : mid.y;
       labelPlacement.anchor = flat ? 'middle' : 'start';
@@ -213,7 +217,7 @@ export function drawLayeredEdge(
       const lineHeight = style.labelFontSize * 1.2;
       const totalH = lineHeight * lines.length;
       const startY = labelPlacement.y - totalH / 2 + lineHeight / 2;
-      if (style.labelCentered && labelPlacement.anchor === 'start') {
+      if (labelPlacement.anchor === 'start') {
         labelPlacement.anchor = 'middle';
         labelPlacement.x += Math.max(...lines.map((l) => richText(l, style.labelFontSize).w)) / 2;
       }
@@ -298,54 +302,49 @@ export function drawMemberEdge(
   ];
 }
 
-export function drawLayeredSelfLoop(
-  rel: EdgeAttrs,
-  pos: Position,
-  sz: BoxSize,
-  style: EdgeStyle,
-): Shape[] {
-  const startX = pos.x + sz.w;
-  const startY = pos.y + SELF_LOOP_INSET;
-  const endX = pos.x + sz.w;
-  const endY = Math.max(startY + 18, pos.y + sz.h - SELF_LOOP_INSET);
-  const outX = startX + SELF_LOOP_OUT;
-
-  const original: Vec[] = [
-    { x: startX, y: startY },
-    { x: outX, y: startY },
-    { x: outX, y: endY },
-    { x: endX, y: endY },
-  ];
-
-  const shortened = shortenPolyline(
-    original,
-    markerLength(rel.sourceMarker),
-    markerLength(rel.targetMarker),
-  );
-
-  const strokeColor = rel.lineColor ?? style.color;
-  const markerColor = rel.lineColor ?? style.markerColor;
-  const lineStyle: Style = resolveLineStyle(rel, strokeColor, style);
-
-  const shapes: Shape[] = [makeLine(shortened, lineStyle)];
-
-  const startMarkerShape = marker(rel.sourceMarker, original[0]!, original[1]!, markerColor, style);
-  if (startMarkerShape) shapes.push(startMarkerShape);
-  const endMarkerShape = marker(rel.targetMarker, original[3]!, original[2]!, markerColor, style);
-  if (endMarkerShape) shapes.push(endMarkerShape);
-
-  if (rel.label) {
-    shapes.push({
-      type: 'text',
-      x: outX + 6,
-      y: (startY + endY) / 2,
-      text: rel.label,
-      anchor: 'start',
-      baseline: 'middle',
+/**
+ * Lines from an element to itself go round on its right, the later ones around
+ * the earlier ones and their labels.
+ */
+export function drawLayeredSelfLoops(
+  rels: EdgeAttrs[], pos: Position, sz: BoxSize, style: EdgeStyle, draw: (rel: EdgeAttrs, shapes: Shape[]) => void,
+): void {
+  const edge = pos.x + sz.w;
+  const middle = pos.y + sz.h / 2;
+  let out = edge;
+  rels.forEach((rel, i) => {
+    const before = i > 0 ? rels[i - 1]!.label : '';
+    out += Math.max(SELF_LOOP_OUT, before ? richText(before, style.labelFontSize).w + 12 : 0);
+    if (rel.lineStyle === 'hidden') return;
+    const reach = Math.min(sz.h / 6, 30) * (2 * (i + 1)) / (rels.length + 1);
+    const [start, end] = [{ x: edge, y: middle - reach }, { x: edge, y: middle + reach }];
+    // The curve comes back to the box at a slant.
+    const [from, to] = [start, end].map((p, k): Vec => ({ x: p.x + (out - edge) / 2, y: p.y + (k === 0 ? -1 : 1) * reach * 0.35 })) as [Vec, Vec];
+    const [a] = shortenPolyline([start, from], markerLength(rel.sourceMarker), 0);
+    const [b] = shortenPolyline([end, to], markerLength(rel.targetMarker), 0);
+    const bulge = (p: Vec): string => `${fmt(out)} ${fmt(p.y)}`;
+    const color = rel.lineColor ?? style.markerColor;
+    const shapes: Shape[] = [{
+      type: 'path', style: resolveLineStyle(rel, rel.lineColor ?? style.color, style),
+      d: `M ${fmt(a!.x)} ${fmt(a!.y)} C ${fmt(from.x)} ${fmt(from.y)}, ${bulge(from)}, ${fmt(out)} ${fmt(middle)} `
+        + `C ${bulge(to)}, ${fmt(to.x)} ${fmt(to.y)}, ${fmt(b!.x)} ${fmt(b!.y)}`,
+    }];
+    for (const m of [marker(rel.sourceMarker, start, from, color, style), marker(rel.targetMarker, end, to, color, style)]) if (m) shapes.push(m);
+    const lines = rel.label ? rel.label.split('\n') : [];
+    lines.forEach((text, k) => shapes.push({
+      type: 'text', x: out + 6, y: middle + (k - (lines.length - 1) / 2) * style.labelFontSize * 1.2, text, anchor: 'start', baseline: 'middle',
       font: { family: style.fontFamily, size: style.labelFontSize, color: rel.textColor ?? style.labelColor ?? '#000' },
-    });
+    }));
+    draw(rel, shapes);
+  });
+}
+
+/** Room on the right of an element for the lines to itself. */
+export function loopMargins(loops: EdgeAttrs[], size: number, margins: Map<string, Margin>): void {
+  for (const r of loops) {
+    const m = margins.get(r.source) ?? { left: 0, right: 0, height: 0 };
+    margins.set(r.source, { ...m, right: m.right + (r.label ? richText(r.label, size).w + 29 : SELF_LOOP_OUT) });
   }
-  return shapes;
 }
 
 /**
@@ -539,6 +538,30 @@ export function separatedSplinePoints(points: Vec[], displacement: number): Vec[
   return out;
 }
 
+/** The place on a line at a height `at`, or its height at the place `at` with `lr`. */
+function alongCurve(points: Vec[], at: number, smooth: boolean, lr: boolean): number {
+  const [m, n] = lr ? ['x', 'y'] as const : ['y', 'x'] as const;
+  let before = points[0]!;
+  for (let i = 0; i + 1 < points.length; i++) {
+    const [a, b] = [points[i]!, points[i + 1]!];
+    const [c, d] = curveHandles(points, i);
+    for (let k = 1; k <= 8; k++) {
+      const t = k / 8;
+      const mix = (key: 'x' | 'y'): number => {
+        if (!smooth) return a[key] + (b[key] - a[key]) * t;
+        return (1 - t) ** 3 * a[key] + 3 * (1 - t) ** 2 * t * c[key] + 3 * (1 - t) * t * t * d[key] + t ** 3 * b[key];
+      };
+      const now = { x: mix('x'), y: mix('y') };
+      if ((before[m] - at) * (now[m] - at) <= 0) {
+        const share = now[m] === before[m] ? 0 : (at - before[m]) / (now[m] - before[m]);
+        return before[n] + (now[n] - before[n]) * share;
+      }
+      before = now;
+    }
+  }
+  return before[n];
+}
+
 function makeLine(points: Vec[], style: Style): Shape {
   if (points.length === 2) {
     return {
@@ -558,22 +581,25 @@ function makeLine(points: Vec[], style: Style): Shape {
 }
 
 /**
- * Convert a polyline of ≥ 3 control points into a smooth cubic-Bezier `<path>`
- * via Catmull-Rom-to-Bezier interpolation. The resulting curve passes through
- * every input point; only the inter-point segments curve to remove the sharp
- * corners a raw polyline would have.
- *
- * Algorithm: for each segment p[i] → p[i+1], the two cubic control points are
- *   cp1 = p[i]   + (p[i+1] - p[i-1]) * t
- *   cp2 = p[i+1] - (p[i+2] - p[i])   * t
- * where the "mirror" boundary convention puts p[-1] = p[0] and p[n] = p[n-1]
- * (so endpoints behave like straight tangents). `t = 1/6` matches the standard
- * Catmull-Rom-to-Bezier conversion with unit tension.
- *
- * The path is `M <p0> C <cp1>,<cp2>,<p1> S <cp2>,<p2> ...` — we emit a fresh
- * `C` per segment instead of `S` because each segment computes its own cp1
- * (not the reflection of the previous cp2).
+ * Control points of the piece from point `i` to the next one on a smooth curve
+ * through all points. At a bend the curve runs parallel to the line between the
+ * points around it; handles are as long as a third of their own piece.
  */
+export function curveHandles(points: Vec[], i: number): [Vec, Vec] {
+  const [a, b] = [points[i]!, points[i + 1]!];
+  const third = Math.hypot(b.x - a.x, b.y - a.y) / 3;
+  const handle = (from: Vec, before: Vec, after: Vec, sign: 1 | -1): Vec => {
+    const far = Math.hypot(after.x - before.x, after.y - before.y) || 1;
+    return { x: from.x + sign * third * (after.x - before.x) / far, y: from.y + sign * third * (after.y - before.y) / far };
+  };
+  const [before, after] = [points[i - 1], points[i + 2]];
+  const [c, d] = [before && handle(a, before, b, 1), after && handle(b, a, after, -1)];
+  // The first and the last piece are bent like a bow.
+  const towards = (from: Vec, to: Vec): Vec => ({ x: from.x + (to.x - from.x) / 2, y: from.y + (to.y - from.y) / 2 });
+  return [c ?? towards(a, d ?? b), d ?? towards(b, c ?? a)];
+}
+
+/** Smooth `<path>` through all points. */
 function makeBezierPath(points: Vec[], style: Style): Shape {
   const n = points.length;
   // Defensive: callers gate on `points.length >= 3`, but keep the math safe.
@@ -590,43 +616,13 @@ function makeBezierPath(points: Vec[], style: Style): Shape {
     return { type: 'path', d: `M ${a.x} ${a.y} L ${b.x} ${b.y}`, style };
   }
 
-  const T = 1 / 6;
   const parts: string[] = [`M ${fmt(points[0]!.x)} ${fmt(points[0]!.y)}`];
   for (let i = 0; i < n - 1; i++) {
-    const p0 = points[i]!;
-    const p1 = points[i + 1]!;
-    const pPrev = i === 0 ? p0 : points[i - 1]!;
-    const pNext = i + 2 >= n ? p1 : points[i + 2]!;
-    const cp1x = p0.x + (p1.x - pPrev.x) * T;
-    const cp1y = p0.y + (p1.y - pPrev.y) * T;
-    const cp2x = p1.x - (pNext.x - p0.x) * T;
-    const cp2y = p1.y - (pNext.y - p0.y) * T;
-    parts.push(
-      `C ${fmt(cp1x)} ${fmt(cp1y)}, ${fmt(cp2x)} ${fmt(cp2y)}, ${fmt(p1.x)} ${fmt(p1.y)}`,
-    );
+    const [c, d] = curveHandles(points, i);
+    const p = points[i + 1]!;
+    parts.push(`C ${fmt(c.x)} ${fmt(c.y)}, ${fmt(d.x)} ${fmt(d.y)}, ${fmt(p.x)} ${fmt(p.y)}`);
   }
   return { type: 'path', d: parts.join(' '), style };
-}
-
-/**
- * Tangent reference point for the START endpoint of the curve produced by
- * `makeBezierPath` — i.e. a point P such that (P - points[0]) is parallel to
- * B'(0). With our mirror boundary, that direction is simply (p1 - p0), so we
- * return p1. Returned as a Vec the marker module can consume as its `prev`
- * argument (it computes `unitFrom(prev, end)`).
- */
-function bezierTangentAtStart(points: Vec[]): Vec {
-  return { x: points[1]!.x, y: points[1]!.y };
-}
-
-/**
- * Tangent reference point for the END endpoint. With our mirror boundary,
- * B'(1) is parallel to (p[N-1] - p[N-2]); the marker wants a point such that
- * (end - prev) is the tangent, so we return p[N-2].
- */
-function bezierTangentAtEnd(points: Vec[]): Vec {
-  const i = points.length - 2;
-  return { x: points[i]!.x, y: points[i]!.y };
 }
 
 /** Trim trailing zeros so path strings stay readable in golden diffs. */

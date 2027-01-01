@@ -271,7 +271,9 @@ export function detectKind(source: Token[]): DetectionResult {
         i = skipBracket(tokens, i);
         continue;
       }
-      const k = UML_KEYWORD_TO_KIND[lower];
+      // `Object <|-- List` is about a class of that name.
+      const named = tokens[i + 1]?.kind === 'Identifier' || tokens[i + 1]?.kind === 'String';
+      const k = (lower === 'object' || lower === 'map') && !named ? undefined : UML_KEYWORD_TO_KIND[lower];
       // `interface` also exists in component diagrams, where `[Component]`
       // gives the diagram away.
       if (lower === 'interface' && hasComponentBrackets(tokens, startIdx, endIdx)) {

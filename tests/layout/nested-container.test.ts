@@ -58,11 +58,9 @@ describe('nested container edge routing', () => {
     const edges = findShape(scene, isLine);
     const direct = around('config.yml');
     expect(edges.some((l) => touches(apache, l.x1, l.y1) && touches(direct, l.x2, l.y2))).toBe(true);
-    // The other one goes round the artifact on its way.
-    const bent = findShape(scene, (s): s is Extract<Shape, { type: 'path' }> => s.type === 'path')
-      .map((p) => (p.d.match(/-?[\d.]+/g) ?? []).map(Number));
+    // The database stands beside the artifact, nothing is in the way.
     const box = around('PostgreSQL');
-    expect(bent.some((n) => touches(apache, n[0]!, n[1]!) && touches(box, n[n.length - 2]!, n[n.length - 1]!))).toBe(true);
+    expect(edges.some((l) => touches(apache, l.x1, l.y1) && touches(box, l.x2, l.y2))).toBe(true);
   });
 
   it('spreads parallel edges declared between the same pair of nested nodes', () => {

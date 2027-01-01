@@ -21,7 +21,7 @@ import { ARROW, ARROW_FULL, REL_LEFT, REL_RIGHT } from './patterns.js';
  *   `-left->`, `--right->`, `<-up-`, `<|-down-|>`, etc.
  */
 const DIRECTION_HINT =
-  /(^|\s)((?:<\||<|o|\*)?-+)(left|right|up|down|l|r|u|d)(-+(?:\|>|>|o|\*)?)(?=\s|$)/;
+  /(^|\s)((?:<\||<|o|\*)?[-.]+)(left|right|up|down|l|r|u|d)([-.]+(?:\|>|>|o|\*)?)(?=\s|$)/;
 
 const DIRECTION_LETTER: Record<string, RelationDirection> = {
   l: 'left',

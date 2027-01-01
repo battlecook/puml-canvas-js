@@ -12,6 +12,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Elements are placed the way Graphviz does it**, in class, object, component,
+  deployment, use case, state and DOT diagrams: ranks over the borders of
+  packages, network simplex for ranks and positions, packages kept together,
+  room for labels and passing lines, lines that go round what is in their way.
+  Most elements now stand where PlantUML puts them; all these diagrams change.
+- Lines are smoother, lines from an element to itself are curves, and labels
+  with several lines are centred.
 - **Sizes and distances follow PlantUML's.** Text is measured with the widths
   of the font PlantUML uses, and SVG texts carry that width as `textLength`, so
   that they fit their boxes in any font. Paddings, gaps between ranks, clusters
@@ -24,6 +31,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Directions in dotted arrows with sockets (`.up(0).>`).
+- `Object <|-- List` is a class diagram, and boxes such as `rectangle` next to
+  `boundary` or `usecase` make a deployment diagram.
 - Ball-and-socket marks on lines: `-0-`, `-(0-`, `-0)-`, `-(0)-`, and `--0`,
   `--(`, `--(0` at their ends. Lines with them used to lose their elements.
 - `restore`, `remove *`, `remove @unlinked`, `remove <<stereotype>>` and

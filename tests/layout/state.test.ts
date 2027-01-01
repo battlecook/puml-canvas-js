@@ -1282,17 +1282,17 @@ describe('state layout — multi-edge spline separation (F2b)', () => {
     }
   });
 
-  it('bows a bidirectional A↔B pair to opposite sides of the baseline', () => {
+  it('keeps the two lines of an A↔B pair apart', () => {
     const scene = compile(BIDIR);
     const ps = paths(scene.children);
     expect(ps.length).toBe(2);
-    const off0 = bowSignedOffset(ps[0]!.d);
-    const off1 = bowSignedOffset(ps[1]!.d);
-    // Opposite-signed perpendicular displacements → the two arrows no longer
-    // overlap on the same line (problem #4). Both bows are non-trivial.
-    expect(Math.sign(off0)).toBe(-Math.sign(off1));
-    expect(Math.abs(off0)).toBeGreaterThan(4);
-    expect(Math.abs(off1)).toBeGreaterThan(4);
+    // As in PlantUML output one of them bends away and the other is (nearly)
+    // straight, with room for the label of the first between them.
+    const middle = (d: string): number => {
+      const { start, end } = pathStartEnd(d);
+      return (start[0] + end[0]) / 2 - Math.sign(end[1] - start[1]) * bowSignedOffset(d);
+    };
+    expect(Math.abs(middle(ps[0]!.d) - middle(ps[1]!.d))).toBeGreaterThan(20);
   });
 
   it('leaves a single edge straight (no curve injected, endpoints on boundary)', () => {

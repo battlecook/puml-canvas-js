@@ -16,6 +16,7 @@ const FOLD = 10;
 const FILL = '#FEFFDD';
 const STROKE = '#181818';
 const GAP = 35;
+const RANK_GAP = 60;
 const CLEARANCE = 6;
 /** Beyond this distance a dashed line reads better than a long spike. */
 const MAX_SPIKE = 70;
@@ -175,6 +176,7 @@ export function noteMargins(notes: DiagramNote[]): Map<string, Margin> {
     if (!n.target || (n.side !== 'left' && n.side !== 'right')) continue;
     const box = buildNote(n.text, n.color);
     const m = out.get(n.target) ?? { left: 0, right: 0, height: 0 };
+    m.beside = true;
     m[n.side] += box.w + GAP;
     m.height = Math.max(m.height, box.h);
     out.set(n.target, m);
@@ -244,7 +246,7 @@ export function placeNotes(
     const sides: NoteSide[] = ends.length > 0 && !note.target ? ['right', 'left', 'bottom', 'top'] : [note.side];
     const first = anchor
       ? (sides.length > 1 ? ends : [anchor])
-        .flatMap((a) => sides.map((side) => slide(a, box, side, linkEnds ? 8 : GAP, (r) => free(r, a))))
+        .flatMap((a) => sides.map((side) => slide(a, box, side, linkEnds ? 8 : side === 'top' || side === 'bottom' ? RANK_GAP : GAP, (r) => free(r, a))))
         .reduce((best, r) => (cost(r) < cost(best) ? r : best))
       : slide(corner(), box, 'right', GAP, (r) => free(r));
 
@@ -253,7 +255,7 @@ export function placeNotes(
       // The requested side is crowded; another side may be right next to it.
       const a = anchor;
       for (const side of ['left', 'right', 'top', 'bottom'] as const) {
-        const r = slide(a, box, side, GAP, (c) => free(c, a));
+        const r = slide(a, box, side, side === 'top' || side === 'bottom' ? RANK_GAP : GAP, (c) => free(c, a));
         if (distance(r, a) < distance(spot, a)) spot = r;
       }
     }

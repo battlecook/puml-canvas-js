@@ -1,12 +1,14 @@
 import { linked } from './links.js';
+import { amount } from './looks.js';
+import { layoutRanked, type Group, type RankedLayout } from './ranked/index.js';
+import { AROUND } from './ranked/places.js';
 import type { ClassRelationship } from '../../ast/class.js';
 import type { Shape } from '../../scene/types.js';
 import { buildLayoutEdges, type DrawableEdge } from '../class/sugiyama.js';
 import { anchorOffset, type BoxSize, type Insets, type Margin, type NodeCenter, type Position } from './types.js';
 
 const PAD: Insets = { left: 16, top: 16, right: 16, bottom: 16 };
-/** What a cluster keeps free around itself inside another one. */
-const AROUND = 8;
+const GAPS = { node: 35, rank: 60 };
 const EMPTY = { w: 60, h: 30 };
 
 /** Id under which a cluster takes part in layout and relationships. */
@@ -14,34 +16,16 @@ export const packageKey = (id: string): string => `package:${id}`;
 
 export interface LevelResult {
   positions: Map<string, Position>;
-  centers?: Map<string, NodeCenter>;
-  drawable?: DrawableEdge[];
   width: number;
   height: number;
 }
 
-/** Offsets from the middle of a cluster to the element inside it that an edge ends on. */
-export type Attachments = ReadonlyMap<ClassRelationship, { source?: Position; target?: Position }>;
-
-export interface LevelHints {
-  /** Boxes connected to something on another level. */
-  outward?: ReadonlySet<string>;
-  attach?: Attachments;
-  /** The level is that of a cluster and not of the page. */
-  inside?: boolean;
-  /** Put boxes without relationships next to each other instead of in a grid. */
-  looseInOneRow?: boolean;
-  /** Room between boxes of one rank and between ranks. */
+/** A cluster that is laid out on its own and then is a box for what is around it. */
+export interface Closed {
   gaps?: { node: number; rank: number };
+  /** Its contents below (or next to) each other instead of ranks. */
+  stack?: (ids: string[], sizes: ReadonlyMap<string, BoxSize>) => LevelResult;
 }
-
-/**
- * Lays out one level: opaque boxes `ids` joined by `rels`, page padding
- * included.
- */
-export type LevelLayout = (
-  ids: string[], sizes: Map<string, BoxSize>, rels: ClassRelationship[], hints: LevelHints,
-) => LevelResult;
 
 export interface ClusterFrame {
   /** Width the title needs. */
@@ -59,14 +43,20 @@ export const linkedFrame = (frame: ClusterFrame, link: string | undefined): Clus
 
 export interface ClusterInput {
   items: Array<{ id: string; parentId?: string | undefined }>;
-  clusters: Array<{ id: string; parentId?: string | undefined; frame: ClusterFrame }>;
+  clusters: Array<{ id: string; parentId?: string | undefined; frame: ClusterFrame; closed?: Closed | undefined }>;
   sizes: ReadonlyMap<string, BoxSize>;
   /** Room to keep free around items. */
   margins?: ReadonlyMap<string, Margin>;
   /** Cluster ends are named by `packageKey(id)`. */
   rels: ClassRelationship[];
   pagePad: number;
-  layoutLevel: LevelLayout;
+  direction: 'TB' | 'LR';
+  /** Room between elements and between ranks. */
+  gaps?: { node: number; rank: number };
+  /** Elements without relationships in one row instead of a square. */
+  oneRow?: boolean;
+  /** Elements alone on the first or last rank of their cluster. */
+  pins?: ReadonlyMap<string, 'first' | 'last'>;
   /** Ids of items and clusters in source order; items come first when absent. */
   order?: string[];
 }
@@ -88,72 +78,55 @@ export function straightEdge(rel: ClassRelationship): DrawableEdge {
   return { fromId: edge.from, toId: edge.to, waypoints: [], rel: edge.rel, reversed: edge.reversed };
 }
 
-/** Move a level down, e.g. to make room for a title. */
-export function shiftLevel(level: LevelResult, dy: number): LevelResult {
-  return {
-    ...level,
-    positions: new Map([...level.positions].map(([id, p]) => [id, { x: p.x, y: p.y + dy }])),
-    centers: new Map([...level.centers ?? []].map(([id, c]) => [id, { cx: c.cx, cy: c.cy + dy }])),
-    height: level.height + dy,
-  };
-}
-
 /**
- * Layout for boxes nested in clusters. Each cluster is laid out on its
- * own and then takes part in its parent as a single box. A relationship is
- * ranked at the level where the clusters of its two ends diverge.
+ * Layout for boxes nested in clusters. The ranks of the page run through all
+ * clusters except the closed ones.
  */
 export function layoutClusters(input: ClusterInput): ClusterLayout {
-  const { rels, pagePad, layoutLevel } = input;
+  const { pagePad } = input;
   const parent = new Map<string, string | undefined>();
   const children = new Map<string | undefined, string[]>([[undefined, []]]);
-  for (const p of input.clusters) children.set(packageKey(p.id), []);
-  const add = (key: string, pkgId: string | undefined): void => {
-    const owner = pkgId === undefined ? undefined : packageKey(pkgId);
-    parent.set(key, owner);
-    children.get(owner)!.push(key);
-  };
-  for (const c of input.items) add(c.id, c.parentId);
-  for (const p of input.clusters) add(packageKey(p.id), p.parentId);
-
+  const byKey = new Map(input.clusters.map((c) => [packageKey(c.id), c]));
+  for (const key of byKey.keys()) children.set(key, []);
+  for (const [key, owner] of [
+    ...input.items.map((c) => [c.id, c.parentId] as const), ...input.clusters.map((c) => [packageKey(c.id), c.parentId] as const),
+  ]) {
+    const home = owner === undefined ? undefined : packageKey(owner);
+    parent.set(key, home);
+    children.get(home)!.push(key);
+  }
   if (input.order) {
     const rank = new Map(input.order.map((id, i) => [id, i]));
     for (const ids of children.values()) ids.sort((a, b) => (rank.get(a) ?? 0) - (rank.get(b) ?? 0));
   }
-
+  /** Clusters whose contents are part of the graph around them. */
+  const open = (key: string): boolean => byKey.has(key) && !byKey.get(key)!.closed && children.get(key)!.length > 0;
+  /** What is around `key` from the outside in, itself last. */
   const chain = (key: string): string[] => {
     const out: string[] = [];
     for (let k: string | undefined = key; k !== undefined; k = parent.get(k)) out.unshift(k);
     return out;
   };
 
-  // Assign each relationship to its divergence level.
-  const levelRels = new Map<string | undefined, ClassRelationship[]>();
-  const direct = new Set<ClassRelationship>();
-  /** Relationships that cross cluster borders, by their stand-in on the level where they do. */
-  const crossing = new Map<ClassRelationship, ClassRelationship>();
+  // Every relationship belongs to the innermost graph with both of its ends.
+  interface End { box: string; id: string }
+  const graphRels = new Map<string | undefined, Array<{ here: ClassRelationship; rel: ClassRelationship; ends: [End, End] }>>();
   const nested: ClassRelationship[] = [];
-  const outward = new Set<string>();
-  for (const rel of rels) {
-    const a = chain(rel.source);
-    const b = chain(rel.target);
-    let i = 0;
-    while (i < a.length && i < b.length && a[i] === b[i]) i++;
-    if (i >= a.length || i >= b.length) {
+  for (const rel of input.rels) {
+    const [a, b] = [chain(rel.source), chain(rel.target)];
+    let shared = 0;
+    while (shared < a.length && shared < b.length && a[shared] === b[shared]) shared++;
+    if (shared >= a.length || shared >= b.length) {
       if (a.length !== b.length) nested.push(rel); // one end contains the other
       continue;
     }
-    const isDirect = i === a.length - 1 && i === b.length - 1;
-    if (isDirect) direct.add(rel);
-    else {
-      for (const key of [...a.slice(i + 1), ...b.slice(i + 1)]) outward.add(key);
-    }
-    const level = i === 0 ? undefined : a[i - 1];
-    const list = levelRels.get(level) ?? [];
-    const here = isDirect ? rel : { ...rel, source: a[i]!, target: b[i]! };
-    if (!isDirect) crossing.set(here, rel);
-    list.push(here);
-    levelRels.set(level, list);
+    let graph: string | undefined;
+    for (const key of a.slice(0, shared)) if (!open(key)) graph = key;
+    const end = (way: string[], id: string): End => ({ box: way.slice(shared).find((k) => !open(k)) ?? id, id });
+    const ends: [End, End] = [end(a, rel.source), end(b, rel.target)];
+    const direct = ends.every((e) => e.box === e.id);
+    const here = direct ? rel : { ...rel, source: ends[0].box, target: ends[1].box };
+    graphRels.set(graph, [...graphRels.get(graph) ?? [], { here, rel, ends }]);
   }
 
   // `sizes` includes the room reserved around a box, `natural` does not.
@@ -166,113 +139,147 @@ export function layoutClusters(input: ClusterInput): ClusterLayout {
       ? { ...s, w: s.w + m.left + m.right, h: Math.max(s.h, m.height), anchorX: m.left + s.w / 2 } : s);
   };
   for (const key of natural.keys()) reserve(key);
-  const results = new Map<string | undefined, LevelResult>();
-  const byKey = new Map(input.clusters.map((p) => [packageKey(p.id), p]));
 
-  /** Room around the contents of a cluster; clusters inside need a little more. */
+  /** Room around the contents of a cluster. */
   const padOf = (key: string): Insets => {
     const own = byKey.get(key)!.frame.pad;
     if (own) return own;
     // Room for the label of a line from an element to the frame around it.
     const labelled = nested.some((r) => r.label && (r.source === key || r.target === key)) ? 20 : 0;
-    const more = children.get(key)!.some((id) => byKey.has(id) && !byKey.get(id)!.frame.pad) ? AROUND : 0;
-    return { left: PAD.left + more, top: PAD.top + more + labelled, right: PAD.right + more, bottom: PAD.bottom + more + labelled };
+    return { ...PAD, top: PAD.top + labelled, bottom: PAD.bottom + labelled };
   };
-  /** Where the page padding of the level in a cluster starts, from its corner. */
-  const origin = (key: string, width: number): Position => {
-    const [pad, innerW] = [padOf(key), (results.get(key)?.width ?? 0) - pagePad * 2];
-    return { x: pad.left + (width - pad.left - pad.right - innerW) / 2 - pagePad, y: byKey.get(key)!.frame.header + pad.top - pagePad };
-  };
-
-  /** Position of a child relative to the cluster around it. */
-  const within = (owner: string, child: string): Position => {
-    const res = results.get(owner)!;
-    const p = res.positions.get(child)!;
-    const at = origin(owner, natural.get(owner)!.w);
+  const results = new Map<string | undefined, RankedLayout>();
+  /** Where the contents of a closed cluster start, from its corner. */
+  const origin = (key: string): Position => {
+    const pad = padOf(key);
     return {
-      x: at.x + p.x + (input.margins?.get(child)?.left ?? 0),
-      y: at.y + p.y + (sizes.get(child)!.h - natural.get(child)!.h) / 2,
+      x: pad.left + (natural.get(key)!.w - pad.left - pad.right - results.get(key)!.width) / 2,
+      y: byKey.get(key)!.frame.header + pad.top,
     };
   };
-  const offsetInside = (outer: string, id: string): Position | undefined => {
-    if (outer === id) return undefined;
+  /** Corner of a box from that of the graph it is in, without what is reserved around it. */
+  const corner = (graph: string | undefined, id: string): Position => {
+    const p = results.get(graph)!.positions.get(id)!;
+    return {
+      x: p.x + (open(id) ? 0 : input.margins?.get(id)?.left ?? 0),
+      y: p.y + (open(id) ? 0 : (sizes.get(id)!.h - natural.get(id)!.h) / 2),
+    };
+  };
+  const graphOf = (id: string): string | undefined => {
+    let at = parent.get(id);
+    while (at !== undefined && open(at)) at = parent.get(at);
+    return at;
+  };
+  /** From the middle of a box to that of something inside it. */
+  const offsetInside = (box: string, id: string): Position => {
     let [x, y] = [0, 0];
-    for (let k = id; k !== outer; k = parent.get(k)!) {
-      const p = within(parent.get(k)!, k);
-      x += p.x;
-      y += p.y;
+    for (let k = id; k !== box; k = graphOf(k)!) {
+      const [p, o] = [corner(graphOf(k), k), origin(graphOf(k)!)];
+      x += p.x + o.x;
+      y += p.y + o.y;
     }
-    const [box, own] = [natural.get(outer)!, natural.get(id)!];
-    return { x: x + own.w / 2 - box.w / 2 + anchorOffset(sizes.get(outer)!), y: y + own.h / 2 - box.h / 2 };
+    const [outer, own] = [natural.get(box)!, natural.get(id)!];
+    return { x: x + own.w / 2 - outer.w / 2 + anchorOffset(sizes.get(box)!), y: y + own.h / 2 - outer.h / 2 };
   };
 
-  const attach = new Map<ClassRelationship, { source?: Position; target?: Position }>();
-  const measure = (key: string | undefined): void => {
-    const ids = children.get(key)!;
-    for (const id of ids) if (byKey.has(id)) measure(id);
-    for (const here of levelRels.get(key) ?? []) {
-      const rel = crossing.get(here);
-      if (!rel) continue;
-      const [source, target] = [offsetInside(here.source, rel.source), offsetInside(here.target, rel.target)];
-      attach.set(here, { ...(source ? { source } : {}), ...(target ? { target } : {}) });
-    }
-    let inner = { ...EMPTY };
-    if (ids.length > 0) {
-      const res = layoutLevel(ids, sizes, levelRels.get(key) ?? [], { outward, attach, inside: key !== undefined });
-      results.set(key, res);
-      inner = { w: res.width - pagePad * 2, h: res.height - pagePad * 2 };
-    }
-    if (key !== undefined) {
-      const pkg = byKey.get(key)!;
-      const pad = padOf(key);
-      const w = Math.max(inner.w + pad.left + pad.right, pkg.frame.minWidth);
-      natural.set(key, {
-        w, h: inner.h + pkg.frame.header + pad.top + pad.bottom,
-        ...(pkg.frame.pad ? {} : { inset: { ...pad, top: pkg.frame.header + pad.top } }),
+  const layOut = (graph: string | undefined): void => {
+    const nodes: Array<{ id: string; parent: string | undefined }> = [];
+    const groups: Group[] = [];
+    const collect = (owner: string | undefined): void => children.get(owner)!.forEach((id) => {
+      const home = owner === graph ? undefined : owner;
+      if (!open(id)) {
+        if (byKey.has(id)) measure(id);
+        nodes.push({ id, parent: home });
+        return;
+      }
+      const { frame } = byKey.get(id)!;
+      const pad = padOf(id);
+      groups.push({
+        key: id, parent: home, pad: { ...pad, top: pad.top + frame.header }, minWidth: frame.minWidth, around: frame.pad ? 0 : AROUND,
       });
-      reserve(key);
+      collect(id);
+    });
+    collect(graph);
+    const closed = graph === undefined ? undefined : byKey.get(graph)!.closed;
+    if (closed?.stack) {
+      const res = closed.stack(nodes.map((n) => n.id), sizes);
+      results.set(graph, { ...res, sizes: new Map(), centers: new Map(), drawable: [] });
+      return;
+    }
+    const links = graphRels.get(graph) ?? [];
+    const attach = new Map(links.filter((l) => l.here !== l.rel).map((l) => {
+      const [source, target] = l.ends.map((e) => (e.box === e.id ? undefined : offsetInside(e.box, e.id)));
+      return [l.here, { ...(source ? { source } : {}), ...(target ? { target } : {}) }];
+    }));
+    const usual = closed?.gaps ?? input.gaps ?? GAPS;
+    const res = layoutRanked({
+      nodes, groups, sizes, attach, rels: links.map((l) => l.here), direction: input.direction, oneRow: input.oneRow ?? false,
+      pins: input.pins ?? new Map(), early: new Set([
+        ...nodes.map((n) => n.id).filter((id) => results.has(id)), ...[...input.margins ?? []].filter(([, m]) => m.beside).map(([id]) => id),
+      ]),
+      gaps: { node: amount('nodesep') ?? usual.node, rank: amount('ranksep') ?? usual.rank },
+    });
+    results.set(graph, res);
+    for (const [id, s] of res.sizes) {
+      natural.set(id, s);
+      sizes.set(id, s);
     }
   };
-  measure(undefined);
+  /** A cluster that is a box: closed or empty. */
+  const measure = (key: string): void => {
+    const { frame } = byKey.get(key)!;
+    const pad = padOf(key);
+    let inner = EMPTY;
+    if (children.get(key)!.length > 0) {
+      layOut(key);
+      const { width: w, height: h } = results.get(key)!;
+      inner = { w, h };
+    }
+    natural.set(key, {
+      w: Math.max(inner.w + pad.left + pad.right, frame.minWidth), h: inner.h + frame.header + pad.top + pad.bottom,
+      ...(frame.pad ? {} : { inset: { left: 0, top: 0, right: 0, bottom: 0 } }),
+    });
+    reserve(key);
+  };
+  layOut(undefined);
 
   const positions = new Map<string, Position>();
   const centers = new Map<string, NodeCenter>();
   const drawable: DrawableEdge[] = [];
   const frames: Shape[] = [];
-  const routed = new Set<ClassRelationship>();
   let level = 0;
-  const place = (key: string | undefined, dx: number, dy: number): void => {
-    const res = results.get(key);
+  const place = (graph: string | undefined, dx: number, dy: number): void => {
+    const res = results.get(graph);
     if (!res) return;
     const prefix = `L${level++}:`;
-    for (const [id, c] of res.centers ?? []) {
-      // Routing dummies are only unique per level.
-      const name = sizes.has(id) ? id : prefix + id;
-      centers.set(name, { cx: c.cx + dx, cy: c.cy + dy });
+    const moved = (c: NodeCenter): NodeCenter => ({ cx: c.cx + dx, cy: c.cy + dy });
+    for (const [id, c] of res.centers) {
+      // Points on the way are only unique per graph.
+      const name = sizes.has(id) && !open(id) ? id : prefix + id;
+      centers.set(name, moved(c));
     }
-    for (const e of res.drawable ?? []) {
-      const rel = direct.has(e.rel) ? e.rel : crossing.get(e.rel)!;
+    for (const e of res.drawable) {
+      const { rel } = graphRels.get(graph)!.find((l) => l.here === e.rel)!;
       const end = (id: string): string => (id === e.rel.source ? rel.source : rel.target);
-      routed.add(rel);
       drawable.push({
         ...e, rel, fromId: end(e.fromId), toId: end(e.toId), waypoints: e.waypoints.map((w) => prefix + w),
         ...(e.labelPoint ? { labelPoint: prefix + e.labelPoint } : {}),
+        ...(e.aims ? { aims: { ...(e.aims.from ? { from: moved(e.aims.from) } : {}), ...(e.aims.to ? { to: moved(e.aims.to) } : {}) } } : {}),
       });
     }
-    for (const [id, p] of res.positions) {
-      const size = natural.get(id)!;
-      const pos = { x: p.x + dx + (input.margins?.get(id)?.left ?? 0), y: p.y + dy + (sizes.get(id)!.h - size.h) / 2 };
+    const put = (owner: string | undefined): void => children.get(owner)!.forEach((id) => {
+      const [at, size] = [corner(graph, id), natural.get(id)!];
+      const pos = { x: at.x + dx, y: at.y + dy };
       positions.set(id, pos);
       if (input.margins?.has(id)) centers.set(id, { cx: pos.x + size.w / 2, cy: pos.y + size.h / 2 });
-      const pkg = byKey.get(id);
-      if (!pkg) continue;
-      frames.push(...pkg.frame.draw(pos, size));
-      const at = origin(id, size.w);
-      place(id, pos.x + at.x, pos.y + at.y);
-    }
+      if (!byKey.has(id)) return;
+      frames.push(...byKey.get(id)!.frame.draw(pos, size));
+      if (open(id)) put(id);
+      else if (results.has(id)) place(id, pos.x + origin(id).x, pos.y + origin(id).y);
+    });
+    put(graph);
   };
-  place(undefined, 0, 0);
-  for (const rel of crossing.values()) if (!routed.has(rel)) drawable.push(straightEdge(rel));
+  place(undefined, pagePad, pagePad);
   // From an element to its own frame: end on the nearest horizontal border.
   nested.forEach((rel, i) => {
     const outerIsTarget = chain(rel.source).includes(rel.target);
@@ -286,5 +293,7 @@ export function layoutClusters(input: ClusterInput): ClusterLayout {
   });
 
   const root = results.get(undefined)!;
-  return { positions, sizes: natural, centers, drawable, width: root.width, height: root.height, frames };
+  return {
+    positions, sizes: natural, centers, drawable, frames, width: root.width + pagePad * 2, height: root.height + pagePad * 2,
+  };
 }

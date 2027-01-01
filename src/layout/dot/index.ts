@@ -4,8 +4,8 @@ import type { DotAst, DotAttrs, DotEdge } from '../../ast/dot.js';
 import type { Scene, Shape } from '../../scene/types.js';
 import type { DrawableEdge } from '../class/sugiyama.js';
 import { layoutClusters, packageKey, straightEdge } from '../common/clusters.js';
-import { computeLateralOffsets, separatedSplinePoints } from '../common/edges.js';
-import { layoutLevel, PAGE_PAD } from '../common/levels.js';
+import { computeLateralOffsets, curveHandles, separatedSplinePoints } from '../common/edges.js';
+import { PAGE_PAD } from '../common/levels.js';
 import { shapeBounds, translateShapes } from '../common/shapes.js';
 import type { Margin } from '../common/types.js';
 import { drawHead, headLength, readHead } from './arrow.js';
@@ -147,7 +147,7 @@ export function layoutDot(ast: DotAst): Scene {
     }),
     sizes: new Map([...nodes].map(([id, n]) => [id, { w: n.w, h: n.h }])),
     margins, rels, order, pagePad: PAGE_PAD,
-    layoutLevel: (ids, sizes, levelRels, hints) => layoutLevel(ids, sizes, levelRels, lr ? 'LR' : 'TB', { ...hints, looseInOneRow: true, gaps }),
+    direction: lr ? 'LR' : 'TB', oneRow: true, gaps,
   });
 
   const rectOf = (key: string): Rect => ({ ...level.positions.get(key)!, ...level.sizes.get(key)! });
@@ -207,13 +207,13 @@ export function layoutDot(ast: DotAst): Scene {
     const at = (p: Vec): string => `${round(p.x)},${round(p.y)}`;
     let d = `M${at(points[0]!)}`;
     for (let i = 1; i < points.length; i++) {
-      const [a, b] = [points[i - 1]!, points[i]!];
+      const b = points[i]!;
       if (!smooth) {
         d += ` L${at(b)}`;
         continue;
       }
-      const [before, after] = [points[i - 2] ?? a, points[i + 1] ?? b];
-      d += ` C${at({ x: a.x + (b.x - before.x) / 6, y: a.y + (b.y - before.y) / 6 })} ${at({ x: b.x - (after.x - a.x) / 6, y: b.y - (after.y - a.y) / 6 })} ${at(b)}`;
+      const [from, to] = curveHandles(points, i - 1);
+      d += ` C${at(from)} ${at(to)} ${at(b)}`;
     }
     shapes.push({ type: 'path', d, style: { ...pen, fill: 'none' } }, ...tips);
   };
