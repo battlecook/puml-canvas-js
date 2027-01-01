@@ -210,6 +210,8 @@ export class SvgRenderer implements Renderer<SVGSVGElement> {
     return svgEl(this.doc, 'polygon', {
       points: s.points.map(([x, y]) => `${x},${y}`).join(' '),
       ...this.styleAttrs(s.style),
+      // The heads of thick lines are pointed.
+      ...((s.style?.strokeWidth ?? 1) >= 2 ? { 'stroke-miterlimit': 10 } : {}),
     });
   }
 

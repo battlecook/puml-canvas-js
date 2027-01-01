@@ -92,10 +92,16 @@ const BRACKET_STYLE_KEYS: Record<string, 'solid' | 'dashed' | 'dotted' | 'bold' 
 
 function parseBracketContents(raw: string): {
   lineColor?: string;
+  moreColors?: string[];
   lineStyle?: 'solid' | 'dashed' | 'dotted' | 'bold' | 'hidden';
   lineWidth?: number;
 } {
   const result: ReturnType<typeof parseBracketContents> = {};
+  const setColors = (token: string): void => {
+    result.lineColor = normalizeArrowColor(token);
+    const more = token.split(';').slice(1).filter((t) => /^\s*#?\w+\s*$/.test(t)).map(normalizeArrowColor);
+    if (more.length > 0) result.moreColors = more;
+  };
   for (const tokenRaw of raw.split(',')) {
     const token = tokenRaw.trim();
     // `node` places the label on the line, which only `skinparam` users ask for.
@@ -106,7 +112,7 @@ function parseBracketContents(raw: string): {
       continue;
     }
     if (token.startsWith('#')) {
-      if (result.lineColor === undefined) result.lineColor = normalizeArrowColor(token);
+      if (result.lineColor === undefined) setColors(token);
       continue;
     }
     const style = BRACKET_STYLE_KEYS[token.toLowerCase()];
@@ -114,17 +120,14 @@ function parseBracketContents(raw: string): {
       if (result.lineStyle === undefined) result.lineStyle = style;
       continue;
     }
-    // Bare colour name without `#` (e.g. `red`): treat as line colour if no
-    // colour seen yet and it isn't a recognised keyword.
-    if (result.lineColor === undefined && /^[A-Za-z][\w]*$/.test(token)) {
-      result.lineColor = normalizeArrowColor(token);
-    }
+    // Bare colour names without `#`, e.g. `red` or `blue;green`.
+    if (result.lineColor === undefined && /^[A-Za-z]\w*(?:;#?\w+)*$/.test(token)) setColors(token);
   }
   return result;
 }
 
 function normalizeArrowColor(raw: string): string {
-  // `#blue;#green` asks for one line per colour; draw it in the first.
+  // Of `#blue;#green`, which asks for one line per colour, this is the first.
   const trimmed = raw.split(';')[0]!.trim();
   // Strip a leading `#` to inspect the payload: PlantUML uses `#` both for hex
   // colours (`#DD00AA`) and as a named-colour shorthand (`#red`, `#yellow`).
@@ -147,6 +150,7 @@ function normalizeArrowColor(raw: string): string {
 function stripStyleBracket(line: string): {
   line: string;
   lineColor?: string;
+  moreColors?: string[];
   lineStyle?: 'solid' | 'dashed' | 'dotted' | 'bold' | 'hidden';
   lineWidth?: number;
 } {
@@ -254,6 +258,7 @@ export function parseRelationship(input: string): ClassRelationship | null {
   if (stripped.direction) rel.direction = stripped.direction;
   // Inline bracket colour overrides the structural stroke colour.
   if (bracket.lineColor) rel.lineColor = bracket.lineColor;
+  if (bracket.moreColors) rel.moreColors = bracket.moreColors;
   // Inline bracket style overrides the structural line style for rendering.
   // `hidden` is mapped to a render hint the renderer may special-case; the
   // structural `style` (solid/dashed) is left intact for semantic kind.

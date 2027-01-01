@@ -294,23 +294,29 @@ function componentIcon(x: number, y: number, style: Style): Shape[] {
 }
 
 function cloudPath(x: number, y: number, w: number, h: number): string {
-  const d = 5; // depth of the bumps, kept inside the box
-  const pts: Array<[number, number]> = [];
-  const steps = (len: number): number => Math.max(2, Math.round(len / 11));
-  const nx = steps(w - 2 * d);
-  const ny = steps(h - 2 * d);
-  const [l, t, r, b] = [x + d, y + d, x + w - d, y + h - d];
-  for (let i = 0; i < nx; i++) pts.push([l + ((r - l) * i) / nx, t]);
-  for (let i = 0; i < ny; i++) pts.push([r, t + ((b - t) * i) / ny]);
-  for (let i = 0; i < nx; i++) pts.push([r - ((r - l) * i) / nx, b]);
-  for (let i = 0; i < ny; i++) pts.push([l, b - ((b - t) * i) / ny]);
+  /** Ends of the bumps of one side, from corner to corner; the middle of a side stands out a little. */
+  const side = (len: number): Array<[number, number]> => {
+    const span = len - 20;
+    const n = Math.max(1, Math.round(span / 12));
+    return Array.from({ length: n + 1 }, (_, i) => {
+      const uneven = i > 0 && i < n ? ((i * 7) % 5 - 2) * 0.5 : 0;
+      return [10 + (span * i) / n + uneven, 7.5 - 3 * Math.sin((Math.PI * i) / n) + uneven * 0.6];
+    });
+  };
+  const [across, down] = [side(w), side(h)];
+  const pts: Array<[number, number]> = [
+    ...across.map(([a, d]): [number, number] => [x + a, y + d]),
+    ...down.slice(1, -1).map(([a, d]): [number, number] => [x + w - d, y + a]),
+    ...across.map(([a, d]): [number, number] => [x + w - a, y + h - d]),
+    ...down.slice(1, -1).map(([a, d]): [number, number] => [x + d, y + h - a]),
+  ];
   let out = `M ${pts[0]![0]} ${pts[0]![1]}`;
   pts.forEach((p, i) => {
     const q = pts[(i + 1) % pts.length]!;
     const [dx, dy] = [q[0] - p[0], q[1] - p[1]];
     const len = Math.hypot(dx, dy) || 1;
-    const [ox, oy] = [(dy / len) * d * 1.3, (-dx / len) * d * 1.3];
-    out += ` C ${p[0] + ox} ${p[1] + oy} ${q[0] + ox} ${q[1] + oy} ${q[0]} ${q[1]}`;
+    const [ox, oy] = [(dy / len) * 6.5 + dx * 0.15, (-dx / len) * 6.5 + dy * 0.15];
+    out += ` C ${p[0] + ox} ${p[1] + oy} ${q[0] + ox - dx * 0.3} ${q[1] + oy - dy * 0.3} ${q[0]} ${q[1]}`;
   });
   return out;
 }

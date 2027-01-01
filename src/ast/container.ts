@@ -155,6 +155,8 @@ export interface ContainerRelationship {
   targetMember?: string;
   direction?: RelationDirection;
   lineColor?: string;
+  /** Further colours, each of which has a line next to the first. */
+  moreColors?: string[];
   lineStyle?: ContainerLineStyle | 'hidden';
   lineWidth?: number;
   middle?: MiddleMark;

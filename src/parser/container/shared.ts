@@ -398,6 +398,7 @@ export function runContainerParser(source: string, opts: ContainerParserOptions,
     if (rel.lineColor) out.lineColor = rel.lineColor;
     if (rel.textColor) out.textColor = rel.textColor;
     if (rel.lineWidth) out.lineWidth = rel.lineWidth;
+    if (rel.moreColors) out.moreColors = rel.moreColors;
     if (rel.lineStyle) out.lineStyle = rel.lineStyle;
     if (rel.middle) out.middle = rel.middle;
     if (tagged) out.stereotype = tagged[2]!;

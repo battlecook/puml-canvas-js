@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   packages, network simplex for ranks and positions, packages kept together,
   room for labels and passing lines, lines that go round what is in their way.
   Most elements now stand where PlantUML puts them; all these diagrams change.
+- Lines between a container and something in it have room of their own inside, clouds
+  have uneven bumps, `-[#blue;#green]->` draws a line per colour, and the heads of thick lines are pointed.
 - Notes take part in the layout: above, below or beside their element, inside of
   the package they are written in. Notes on links stand next to the label.
 - A bare name in a line within a namespace means the only class of that name, and lines

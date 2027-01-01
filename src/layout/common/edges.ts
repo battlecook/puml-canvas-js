@@ -184,6 +184,10 @@ export function drawLayeredEdge(
 
   const shapes: Shape[] = [
     useBezier ? makeBezierPath(shortened, lineStyle) : makeLine(shortened, lineStyle),
+    ...(rel.moreColors ?? []).map((stroke, i): Shape => {
+      const beside = shortened.map((v) => ({ x: v.x + 2 * (i + 1), y: v.y + 2 * (i + 1) }));
+      return useBezier ? makeBezierPath(beside, { ...lineStyle, stroke }) : makeLine(beside, { ...lineStyle, stroke });
+    }),
     ...qualifiers,
   ];
 

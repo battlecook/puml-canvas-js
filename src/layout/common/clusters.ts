@@ -114,7 +114,20 @@ export function layoutClusters(input: ClusterInput): ClusterLayout {
   interface End { box: string; id: string }
   const graphRels = new Map<string | undefined, Array<{ here: ClassRelationship; rel: ClassRelationship; ends: [End, End] }>>();
   const nested: ClassRelationship[] = [];
-  for (const rel of input.rels) {
+  /** Lines between a cluster and something in it, each of which ends on a point of its own there. */
+  const inward = new Map<ClassRelationship, { key: string; point: string; outer: 'source' | 'target' }>();
+  const rels = input.rels.map((rel) => {
+    const outer = chain(rel.target).slice(0, -1).includes(rel.source) ? 'source' : chain(rel.source).slice(0, -1).includes(rel.target) ? 'target' : undefined;
+    if (!outer || !open(rel[outer])) return rel;
+    const key = rel[outer];
+    const point = `inside:${inward.size}`;
+    parent.set(point, key);
+    children.get(key)!.push(point);
+    const here = { ...rel, [outer]: point };
+    inward.set(here, { key, point, outer });
+    return here;
+  });
+  for (const rel of rels) {
     const [a, b] = [chain(rel.source), chain(rel.target)];
     let shared = 0;
     while (shared < a.length && shared < b.length && a[shared] === b[shared]) shared++;
@@ -133,6 +146,7 @@ export function layoutClusters(input: ClusterInput): ClusterLayout {
 
   // `sizes` includes the room reserved around a box, `natural` does not.
   const natural = new Map<string, BoxSize>(input.sizes);
+  for (const { point } of inward.values()) natural.set(point, { w: 1, h: 1 });
   const sizes = new Map<string, BoxSize>();
   const reserve = (key: string): void => {
     const s = natural.get(key)!;
@@ -280,6 +294,17 @@ export function layoutClusters(input: ClusterInput): ClusterLayout {
     put(graph);
   };
   place(undefined, pagePad, pagePad);
+  // The line goes on from the point to the border it was heading for, or to the title.
+  for (const [rel, { key, point, outer }] of inward) {
+    const inner = outer === 'source' ? rel.target : rel.source;
+    const [at, n, f, fs] = [positions.get(point)!, positions.get(inner)!, positions.get(key)!, natural.get(key)!];
+    const middle = { x: n.x + natural.get(inner)!.w / 2, y: n.y + natural.get(inner)!.h / 2 };
+    const end = Math.abs(at.y - middle.y) > 2 ? { x: at.x, y: at.y > middle.y ? f.y + fs.h : f.y + byKey.get(key)!.frame.header }
+      : { x: outer === 'source' ? at.x : at.x > middle.x ? f.x + fs.w : f.x, y: middle.y };
+    positions.set(point, end);
+    natural.set(point, { w: 0, h: 0 });
+    centers.set(point, { cx: end.x, cy: end.y });
+  }
   // From an element to its own frame: end on the nearest horizontal border.
   nested.forEach((rel, i) => {
     const outerIsTarget = chain(rel.source).includes(rel.target);

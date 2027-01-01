@@ -199,6 +199,8 @@ export interface ClassRelationship {
    * colour for this relationship. Absent when the arrow had no colour bracket.
    */
   lineColor?: string;
+  /** The other colours of `-[#blue;#green]->`, each of which has a line next to the first. */
+  moreColors?: string[];
   /**
    * Per-edge line-style override from an inline style bracket
    * (`-[dashed]->`, `-[dotted]->`, `-[#blue,bold]->`). Mirrors the four

@@ -603,3 +603,18 @@ describe('component diagram — bracketed declarations stay inside containers (B
     expect(second!.y).toBeLessThanOrEqual(otherGroupsBox.y + otherGroupsBox.h);
   });
 });
+
+describe('lines of containers', () => {
+  const lines = (src: string): string => JSON.stringify(compile(`@startuml\n${src}\n@enduml`));
+  it('keeps a line to the own container inside of it', () => {
+    const scene = compile('@startuml\nrectangle R {\nusecase p\n}\np --> R\n@enduml');
+    const frame = findShape(scene, isRect).find((r) => r.style?.strokeWidth === 1)! as Rect;
+    const line = findShape(scene, (s) => s.type === 'line')[0] as { y1: number; y2: number };
+    expect(line.y2 - line.y1).toBeGreaterThan(50);
+    expect(line.y2).toBeLessThanOrEqual(frame.y + frame.h);
+  });
+  it('draws a line per colour', () => {
+    expect(lines('rectangle a\nrectangle b\na -[#blue;#green]-> b')).toMatch(/"blue".*"green"|"green".*"blue"/);
+    expect(lines('rectangle a\nrectangle b\na -[#blue]-> b')).not.toContain('"green"');
+  });
+});

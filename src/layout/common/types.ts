@@ -64,6 +64,7 @@ export interface EdgeAttrs {
    * inline `#<styleBlock>` between the target and the `:` label.
    */
   lineColor?: string;
+  moreColors?: string[];
   /**
    * Per-edge line-style override mirroring the four PlantUML inline-style
    * tokens. Overrides the structural `style` for rendering only — the
