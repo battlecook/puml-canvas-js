@@ -8,7 +8,7 @@ on:
 jobs:
   publish:
     permissions:
-      id-token: write   # required for npm provenance (OIDC)
+      id-token: write   # required for npm trusted publishing and provenance (OIDC)
       contents: write   # required to create a GitHub release
     runs-on: ubuntu-latest
 
@@ -19,7 +19,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '24'   # its npm can publish without a token (11.5.1 or later)
           registry-url: 'https://registry.npmjs.org'
 
       - name: Verify tag matches package.json version
@@ -47,9 +47,8 @@ jobs:
         run: npm publish --dry-run
 
       - name: Publish to npm
+        # npm trusts this workflow (Trusted Publisher in the settings of the package), so there is no token.
         run: npm publish --access public --provenance
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
       - name: Extract changelog for this version
         id: changelog
