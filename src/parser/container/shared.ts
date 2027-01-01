@@ -417,7 +417,7 @@ export function runContainerParser(source: string, opts: ContainerParserOptions,
         const link = MAP_LINK.exec(row);
         const cut = row.indexOf('=>');
         if (link) {
-          node.mapEntries.push({ key: link[1]!, value: '' });
+          node.mapEntries.push({ key: link[1]!, value: '', line: true });
           // The mark at the start of the line is not drawn.
           if (relate(`${JSON.stringify(node.id)} ${link[2]} ${link[3]}`)) {
             Object.assign(ast.relationships[ast.relationships.length - 1]!, { sourceMember: link[1]!, sourceMarker: 'none' });

@@ -79,8 +79,21 @@ export function drawLayeredEdge(
     .filter((c): c is NodeCenter => c !== undefined)
     .map((c) => ({ x: c.cx, y: c.cy }));
   if (alongLine({ x: sCx, y: sCy }, wpVec, { x: tCx, y: tCy })) wpVec.length = 0;
+  // To a box whose neighbours are in the way it goes to the nearest corner.
+  const corner = (own: Rect, from: Vec, to: Vec): Vec | undefined => {
+    const apart = from.y < own.y - 10 || from.y > own.y + own.h + 10;
+    const aside = from.x < own.x || from.x > own.x + own.w;
+    if (params.lr || !apart || !aside || wpVec.length > 0 || setting('linetype') === 'ortho') return undefined;
+    const beside = (params.obstacles ?? []).filter((o) => o.y < own.y + own.h && own.y < o.y + o.h);
+    if (around([from, to], beside, false).length === 2) return undefined;
+    return { x: from.x < own.x ? own.x + 1 : own.x + own.w - 1, y: from.y < own.y ? own.y + 3 : own.y + own.h - 3 };
+  };
+  const [sAim, tAim] = [{ x: sCx, y: sCy }, { x: tCx, y: tCy }];
+  const sCorner = params.aims?.from ? undefined : corner({ ...sPos, ...sSize }, tAim, sAim);
+  const tCorner = params.aims?.to ? undefined : corner({ ...tPos, ...tSize }, sAim, tAim);
+  const cornered = sCorner !== undefined || tCorner !== undefined;
   // A line with bends of its own was led round them already.
-  if (params.obstacles && wpVec.length === 0) wpVec.splice(0, Infinity, ...around([{ x: sCx, y: sCy }, ...wpVec, { x: tCx, y: tCy }], params.obstacles, params.lr ?? false).slice(1, -1));
+  if (params.obstacles && wpVec.length === 0 && !cornered) wpVec.splice(0, Infinity, ...around([{ x: sCx, y: sCy }, ...wpVec, { x: tCx, y: tCy }], params.obstacles, params.lr ?? false).slice(1, -1));
 
   const clip = (id: string): typeof rectClip => (params.ellipses?.has(id) ? ellipseClip
     : params.diamonds?.has(id) ? diamondClip : rectClip);
@@ -95,10 +108,10 @@ export function drawLayeredEdge(
     return { x: from.x + dx * t, y: from.y + dy * t };
   };
   const onward = [...wpVec, { x: tCx, y: tCy }];
-  const rawStart = leave(fromId, params.aims?.from !== undefined, { ...sPos, ...sSize }, { x: sCx, y: sCy }, onward);
+  const rawStart = sCorner ?? leave(fromId, params.aims?.from !== undefined, { ...sPos, ...sSize }, { x: sCx, y: sCy }, onward);
   wpVec.splice(0, wpVec.length + 1 - onward.length);
   const back = [...wpVec.slice().reverse(), { x: sCx, y: sCy }];
-  const rawEnd = leave(toId, params.aims?.to !== undefined, { ...tPos, ...tSize }, { x: tCx, y: tCy }, back);
+  const rawEnd = tCorner ?? leave(toId, params.aims?.to !== undefined, { ...tPos, ...tSize }, { x: tCx, y: tCy }, back);
   wpVec.length = back.length - 1;
 
   // F2b — multi-edge spline separation. For a single edge (`lateralOffset === 0`)
@@ -162,8 +175,11 @@ export function drawLayeredEdge(
   const startTangentRef = useBezier ? curveHandles(original, 0)[0] : original[1]!;
   const endTangentRef = useBezier ? curveHandles(original, last - 1)[1] : original[last - 1]!;
   const trim = (at: Vec, to: Vec, by: number): Vec => shortenPolyline([at, to], by, 0)[0]!;
+  /** Bends under a marker would turn the line back. */
+  const clear = (p: Vec): boolean => Math.hypot(p.x - original[0]!.x, p.y - original[0]!.y) > markerLength(startMarker) + 2
+    && Math.hypot(p.x - original[last]!.x, p.y - original[last]!.y) > markerLength(endMarker) + 2;
   const shortened = useBezier
-    ? [trim(original[0]!, startTangentRef, markerLength(startMarker)), ...original.slice(1, -1), trim(original[last]!, endTangentRef, markerLength(endMarker))]
+    ? [trim(original[0]!, startTangentRef, markerLength(startMarker)), ...original.slice(1, -1).filter(clear), trim(original[last]!, endTangentRef, markerLength(endMarker))]
     : shortenPolyline(original, markerLength(startMarker), markerLength(endMarker));
 
   const shapes: Shape[] = [
@@ -279,18 +295,30 @@ export function drawLayeredEdge(
 /** A box and, when the line belongs to a row of it, that row. */
 export interface MemberEnd { box: Rect; row?: Rect | undefined }
 
+/** Where a line has its label, or passes between the ranks. */
+export function viaOf(edge: { labelPoint?: string; waypoints: string[] }, centers: ReadonlyMap<string, NodeCenter>): Vec | undefined {
+  const at = centers.get(edge.labelPoint ?? edge.waypoints[0] ?? '');
+  return at && { x: at.cx, y: at.cy };
+}
+
 /**
  * Edge between rows (`Foo::a --> Bar::b`): it leaves a row sideways, and a box
  * like any other line. Between boxes above each other it goes round on the
  * right, or on the side where the other box is.
  */
 export function drawMemberEdge(
-  rel: EdgeAttrs, at: { from: MemberEnd; to: MemberEnd; style: EdgeStyle },
+  rel: EdgeAttrs, at: {
+    from: MemberEnd; to: MemberEnd; style: EdgeStyle;
+    /** Where the line passes between the ranks, with its label. */
+    via?: Vec | undefined;
+  },
 ): Shape[] {
   if (rel.lineStyle === 'hidden') return [];
   const { style } = at;
   const mids = [at.from, at.to].map(({ box }) => box.x + box.w / 2) as [number, number];
   // Lines to a row prefer the right, lines from one the side they go to.
+  // What passes on one side of both boxes goes round on that side.
+  const passed = at.via === undefined ? 0 : Math.sign(at.via.x - mids[0]);
   const upright = Math.abs(mids[1] - mids[0]) < 8 && (!at.from.row || at.to.row !== undefined);
   const last = ({ box, row }: MemberEnd): boolean => row !== undefined && row.y + row.h > box.y + box.h - 2;
   const bend = (own: MemberEnd, other: MemberEnd): { at: Vec; via: Vec } => {
@@ -299,7 +327,8 @@ export function drawMemberEdge(
     const over = b.x + b.w / 2 - middle.x;
     const beside = b.x >= a.x + a.w || b.x + b.w <= a.x;
     const level = beside && b.y < a.y + a.h && a.y < b.y + b.h;
-    const side = upright || (own.row && other.row && !level) ? 1 : Math.sign(over) || (own === at.from ? -1 : 1);
+    const aside = passed !== 0 && !level && Math.abs(over) < (own.row && other.row ? Infinity : 8);
+    const side = aside ? passed : upright || (own.row && other.row && !level) ? 1 : Math.sign(over) || (own === at.from ? -1 : 1);
     const edge = side > 0 ? a.x + a.w : a.x;
     if (level) {
       const y = own.row ? own.row.y + own.row.h / 2 : middle.y + (Math.abs(other.row!.y + other.row!.h / 2 - middle.y) < 1 ? 0 : a.h / 3);
@@ -321,7 +350,7 @@ export function drawMemberEdge(
     // Seen from the row, the line comes back from its bulge.
     const near = Math.abs(over) < b.w / 2;
     const straight = near && at.from === other && last(other) && down < 0;
-    const lean = straight ? 0 : upright ? 1 : -1;
+    const lean = straight ? 0 : upright || aside ? 1 : -1;
     const span = Math.abs(down > 0 ? b.y - y : y - b.y - b.h);
     const shift = straight ? b.x + b.w / 2 - middle.x : lean * side * Math.min(near ? 12 : 5, a.w / 4);
     const start = { x: middle.x + shift, y };
@@ -329,6 +358,15 @@ export function drawMemberEdge(
   };
   const { at: start, via: c1 } = bend(at.from, at.to);
   const { at: end, via: c2 } = bend(at.to, at.from);
+  if (at.via && start.y === c1.y && Math.abs(start.y - end.y) > 1) {
+    // Out as far as its label is.
+    const out = Math.sign(c1.x - start.x);
+    const need = (8 * at.via.x - start.x - end.x - 3 * (end.y === c2.y ? 0 : c2.x)) / (end.y === c2.y ? 6 : 3);
+    if ((need - c1.x) * out > 0) {
+      c1.x = need;
+      if (end.y === c2.y) c2.x = need;
+    }
+  }
   const [a] = shortenPolyline([start, c1], markerLength(rel.sourceMarker), 0);
   const [b] = shortenPolyline([end, c2], markerLength(rel.targetMarker), 0);
   const color = rel.lineColor ?? style.markerColor;
@@ -342,7 +380,7 @@ export function drawMemberEdge(
     },
     ...markers.filter((m): m is Shape => m !== null),
     ...(rel.label ? [{
-      type: 'text', x: mid.x + 5, y: mid.y, text: rel.label, anchor: 'start', baseline: 'middle',
+      type: 'text', x: mid.x + 1, y: at.via?.y ?? mid.y, text: rel.label, anchor: 'start', baseline: 'middle',
       font: { family: style.fontFamily, size: style.labelFontSize, color: rel.textColor ?? style.labelColor ?? '#000' },
     } satisfies Shape] : []),
   ];

@@ -29,7 +29,7 @@ describe('ranks', () => {
 });
 
 describe('order within the ranks', () => {
-  const graph = { flats: [], parents: [], flip: false };
+  const graph = { flats: [], parents: [], flip: false, leading: 0 };
   const segment = (from: number, to: number) => ({ from, to, weight: 1 });
   it('removes crossings', () => {
     const rows = orderRanks({

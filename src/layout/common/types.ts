@@ -15,6 +15,8 @@ export interface BoxSize {
   h: number;
   /** Width that is drawn, if less. */
   ink?: number;
+  /** Width that the cluster around it goes by, if less. */
+  framed?: number;
   /** Where edges aim, from the left; the middle when absent. */
   anchorX?: number;
   /** Of a cluster: how far inside its border the elements are that edges lead to. */

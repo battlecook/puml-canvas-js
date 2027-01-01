@@ -171,7 +171,7 @@ export function parseClass(source: string, styling = source): ClassAst {
   };
 
   /** Resolve a relationship endpoint to a class or package id, creating the class if needed. */
-  const resolve = (ref: string): string => {
+  const resolve = (ref: string, anywhere = false): string => {
     let name = ref;
     if (separator !== '::' && name.includes('::')) name = name.slice(0, name.indexOf('::'));
     // Members are declared as `Map<K,V>` but referenced as `Map`.
@@ -184,7 +184,11 @@ export function parseClass(source: string, styling = source): ClassAst {
         const hit = scope.packageId !== undefined ? findIn(scope.packageId, name) : undefined;
         if (hit) return hit.id;
         if (scope.namespace) {
-          if (!name.includes(sep)) return createRef(name, ref);
+          if (!name.includes(sep)) {
+            // The only class of that name, wherever it is.
+            const all = anywhere ? ast.classes.filter((c) => c.name === name) : [];
+            return all.length === 1 ? all[0]!.id : createRef(name, ref);
+          }
           break;
         }
       }
@@ -328,14 +332,14 @@ export function parseClass(source: string, styling = source): ClassAst {
     if ((pm = MAP_OPEN.exec(text))) {
       const name = pm[1] ?? pm[2]!;
       const id = pm[3] ?? name;
-      const entries: Array<{ key: string; value: string }> = [];
+      const entries: Array<{ key: string; value: string; line?: boolean }> = [];
       const links: ClassRelationship[] = [];
       while (!pm[5] && i + 1 < lines.length && !BODY_CLOSE.test(lines[++i]!.trim())) {
         const row = lines[i]!.trim();
         const link = /^(.+?)\s+(\*-+>)\s*(\S+)$/.exec(row);
         const cut = row.indexOf('=>');
         if (link) {
-          entries.push({ key: link[1]!, value: '' });
+          entries.push({ key: link[1]!, value: '', line: true });
           const rel = parseRelationship(`"${id}" ${link[2]} ${link[3]}`);
           // The mark at the start of the line is not drawn.
           if (rel) links.push({ ...rel, sourceMember: link[1]!, sourceMarker: 'none' });
@@ -495,8 +499,8 @@ export function parseClass(source: string, styling = source): ClassAst {
         rel.labelVisibility = mapVisibility(scope[1]!);
         rel.label = rel.label.slice(scope[0].length);
       }
-      rel.source = resolve(rel.source);
-      rel.target = resolve(rel.target);
+      rel.source = resolve(rel.source, true);
+      rel.target = resolve(rel.target, true);
       rel.label = expandNewlines(rel.label);
       rel.sourceMult = expandNewlines(rel.sourceMult);
       rel.targetMult = expandNewlines(rel.targetMult);

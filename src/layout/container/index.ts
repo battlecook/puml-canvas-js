@@ -4,7 +4,7 @@ import type { DiagramNote } from '../../parser/common/source.js';
 import { cssColor } from '../../parser/common/source.js';
 import type { Scene, Shape } from '../../scene/types.js';
 import { layoutClusters, linkedFrame, packageKey, type ClusterFrame } from '../common/clusters.js';
-import { computeLateralOffsets, drawLayeredEdge, drawLayeredSelfLoops, loopMargins, drawMemberEdge, type MemberEnd } from '../common/edges.js';
+import { computeLateralOffsets, drawLayeredEdge, drawLayeredSelfLoops, loopMargins, drawMemberEdge, viaOf, type MemberEnd } from '../common/edges.js';
 import { PAGE_MARGIN, PAGE_PAD } from '../common/levels.js';
 import { drawNoteNodes, noteMargins, noteNodes, placeNotes, withLineNotes } from '../common/notes.js';
 import { linked } from '../common/links.js';
@@ -121,10 +121,11 @@ if (node.nodeKind === 'note') notes.push(node);
     return row && pos && { ...row, x: pos.x, y: pos.y + row.y };
   };
   const byRow = new Set(level.drawable.filter(({ rel }) => rowRect(rel.source, rel.sourceMember) ?? rowRect(rel.target, rel.targetMember)));
-  for (const { rel } of byRow) {
+  for (const e of byRow) {
+    const { rel } = e;
     const end = (id: string, member: string | undefined): MemberEnd => ({ box: { ...positions.get(id)!, ...sizes.get(id)! }, row: rowRect(id, member) });
     shapes.push(...linked(drawMemberEdge(rel, {
-      from: end(rel.source, rel.sourceMember), to: end(rel.target, rel.targetMember), style: edgeStyle,
+      from: end(rel.source, rel.sourceMember), to: end(rel.target, rel.targetMember), style: edgeStyle, via: viaOf(e, level.centers),
     }), rel.link));
   }
   const notesDrawn = drawNoteNodes(
@@ -185,7 +186,7 @@ function portFrame(node: ContainerNode, frame: ClusterFrame): ClusterFrame {
   const { top, bottom } = portTrim(node);
   if (top + bottom === 0) return frame;
   return {
-    ...frame, header: top > 0 ? 0 : frame.header,
+    ...frame, header: 0,
     draw: (pos, size) => frame.draw({ x: pos.x, y: pos.y + top }, { ...size, h: size.h - top - bottom }),
   };
 }

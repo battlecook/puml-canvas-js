@@ -1,7 +1,7 @@
 import type { ClassAst, ClassRelationship } from '../../ast/class.js';
 import type { Scene, Shape } from '../../scene/types.js';
 import {
-  computeLateralOffsets, drawLayeredEdge, drawLayeredSelfLoops, drawMemberEdge, loopMargins,
+  computeLateralOffsets, drawLayeredEdge, drawLayeredSelfLoops, drawMemberEdge, viaOf, loopMargins,
 } from '../common/edges.js';
 import { decoratePage } from '../common/page.js';
 import { linked } from '../common/links.js';
@@ -86,10 +86,11 @@ export function layoutClass(ast: ClassAst): Scene {
   const visible = (r: ClassRelationship): boolean => !hidden.has(r.source) && !hidden.has(r.target);
   const byMember = level.drawable.filter((e) =>
     rowRect(e.rel.source, e.rel.sourceMember) ?? rowRect(e.rel.target, e.rel.targetMember));
-  byMember.filter((e) => visible(e.rel)).forEach(({ rel }) => {
+  byMember.filter((e) => visible(e.rel)).forEach((e) => {
+    const { rel } = e;
     shapes.push(...linked(drawMemberEdge(rel, {
       from: { box: rectOf(rel.source), row: rowRect(rel.source, rel.sourceMember) },
-      to: { box: rectOf(rel.target), row: rowRect(rel.target, rel.targetMember) }, style,
+      to: { box: rectOf(rel.target), row: rowRect(rel.target, rel.targetMember) }, style, via: viaOf(e, level.centers),
     }), rel.link));
   });
   const notesDrawn = drawNoteNodes(

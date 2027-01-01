@@ -78,6 +78,11 @@ export function parsePreprocessed(source: string): DiagramAst {
   return ast;
 }
 
+/** A line between two bare names that is drawn with `dash`. */
+const LOOSE_LINE = (dash: '~' | '='): RegExp =>
+  new RegExp(String.raw`^[ \t]*[\w.]+[ \t]+${dash}+(?:\[[^\]]*\]${dash}*)?[>|*o#+^(0)]*[ \t]+[\w.]+[ \t]*(?::.*)?$`, 'm');
+const BOX_KEYWORDS = /^\s*(?:class|enum|interface|abstract|annotation|exception|struct|participant|actor|boundary|control|entity|database|collections|queue)\b/im;
+
 function readScale(source: string): DiagramExtras['scale'] {
   const num = String.raw`(\d*\.?\d+)`;
   let scale: DiagramExtras['scale'];
@@ -124,6 +129,15 @@ function parseDiagram(source: string, sprites: Record<string, Sprite>, themed: s
   }
   // The text of a title or legend says nothing about the kind.
   const detection = detectKind(tokenize(extractPage(preprocessArchimateSource(linkless, sprites)).source));
+
+  // `a ~~ b` only joins elements that are not classes, `a == b` only classes.
+  if (detection.kind === 'unknown' || detection.kind === 'sequence' || detection.kind === 'class') {
+    const body = extractPage(source).source;
+    if (!BOX_KEYWORDS.test(body)) {
+      if (LOOSE_LINE('~').test(body)) return parseDeployment(source, styling);
+      if (LOOSE_LINE('=').test(body)) return parseClass(source, styling);
+    }
+  }
 
   if (detection.kind === 'unknown') {
     return { kind: 'unknown', reason: 'No @start... wrapper found' };

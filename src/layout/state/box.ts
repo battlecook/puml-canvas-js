@@ -121,7 +121,7 @@ function borderPoint(node: StateNode): StateBox {
   const circle = /Point$/.test(node.stateKind);
   const [cw, ch] = [12 * cells, 12];
   // Points have the same room to every side as the ports of a component.
-  const size = circle ? { w: Math.max(cw + (label.h + 4.7) * 2, label.w), h: PORT_ROOM } : { w: cw, h: ch };
+  const size = circle ? { w: Math.max(cw + (label.h + 4.7) * 2, label.w), h: PORT_ROOM, framed: 4, ink: Math.max(cw, label.w) } : { w: cw, h: ch, framed: 4 };
   const core = { x: (size.w - cw) / 2, y: (size.h - ch) / 2, w: cw, h: ch };
   const style: Style = { fill: node.fill ?? FILL, stroke: node.lineColor ?? LINE, strokeWidth: 1.5 };
   return {

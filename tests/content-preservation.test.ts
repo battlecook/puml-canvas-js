@@ -115,7 +115,7 @@ describe('class: everything in the source is drawn', () => {
   });
 
   it('keeps same-named classes of different namespaces apart', () => {
-    const ast = parse('@startuml\nclass X\nnamespace a {\nclass P\n}\nnamespace b {\na.P <|-- P\n}\n@enduml');
+    const ast = parse('@startuml\nclass X\nnamespace a {\nclass P\n}\nnamespace b {\nclass P\na.P <|-- P\n}\n@enduml');
     if (ast.kind !== 'class') throw new Error(ast.kind);
     expect(ast.classes.filter((c) => c.name === 'P')).toHaveLength(2);
     expect(ast.relationships[0]!.source).not.toBe(ast.relationships[0]!.target);

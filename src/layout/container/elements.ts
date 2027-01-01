@@ -412,7 +412,7 @@ function build(source: ContainerNode, opts: ElementOptions): Element {
     const lead = name.h + 4.7;
     const w = Math.max(PORT_SIZE + lead * 2, name.w);
     return {
-      size: { w, h: PORT_ROOM },
+      size: { w, h: PORT_ROOM, framed: 4, ink: Math.max(PORT_SIZE, name.w) },
       core: { x: (w - PORT_SIZE) / 2, y: (PORT_ROOM - PORT_SIZE) / 2, w: PORT_SIZE, h: PORT_SIZE },
       draw: ({ x, y }) => tint([
         { type: 'rect', x: x + (w - PORT_SIZE) / 2, y: y + (PORT_ROOM - PORT_SIZE) / 2, w: PORT_SIZE, h: PORT_SIZE, style: styleOf(node, FILL, 1.5) },
@@ -467,7 +467,7 @@ function build(source: ContainerNode, opts: ElementOptions): Element {
         ...(isPlain(node) ? (all: Shape[]): Shape[] => all : italic)(stereo.drawCentered(cx, top + stereo.h / 2)),
         ...(node.labelBlocks
           ? (body as BlockText).drawIn(x, w, pad, top + stereo.h)
-          : ink(kind === 'usecase' ? body.drawCentered(cx, top + stereo.h + body.h / 2) : body.draw(cx, top + stereo.h + body.h / 2, 'middle'), node)),
+          : ink(kind === 'usecase' || setting('defaultTextAlignment') === 'center' ? body.drawCentered(cx, top + stereo.h + body.h / 2) : body.draw(cx, top + stereo.h + body.h / 2, 'middle'), node)),
       ], node);
     },
   };
@@ -545,7 +545,8 @@ function buildBlocks(node: ContainerNode & { look: SkinProps }): BlockText {
       const cut = (width / 2) * (1 - Math.sqrt(Math.max(0, 1 - v * v)));
       const [x1, x2] = node.nodeKind === 'usecase' ? [x + cut, x + width - cut] : [x + pad.l / 2, x + width - pad.r / 2];
       if (r.kind === 'text') {
-        shapes.push(...(node.nodeKind === 'usecase' ? r.text!.drawCentered(x + width / 2, m) : r.text!.draw(x + pad.l, m, 'start')));
+        shapes.push(...(node.nodeKind === 'usecase' ? r.text!.drawCentered(x + width / 2, m)
+          : setting('defaultTextAlignment') === 'center' ? r.text!.drawCentered(x + pad.l + (width - pad.l - pad.r) / 2, m) : r.text!.draw(x + pad.l, m, 'start')));
       }
       else {
         const style: Style = {
@@ -601,7 +602,8 @@ function buildTable(source: ContainerNode, opts: ElementOptions): Element {
   const plain = node.nodeKind === 'object' ? node.attributes.map((a) => richText(a, font)) : [];
   const keyW = Math.max(0, ...keyed.map((r) => r.key.w)) + 10;
   const paired = (node.mapEntries ?? []).some((e) => e.value !== '');
-  const valueW = paired ? Math.max(0, ...keyed.map((r) => r.value.w)) + 10 : 7;
+  const empty = (node.mapEntries ?? []).some((e) => !e.line);
+  const valueW = paired || empty ? Math.max(4.5, ...keyed.map((r) => r.value.w)) + 10 : 7;
   const rowH = (r: { key: RichText; value: RichText }): number => Math.max(r.key.h, r.value.h, font) + 4;
   const w = Math.max(name.w + (node.nodeKind === 'object' ? 14 : 10), stereo.w + 10, keyed.length > 0 ? keyW + valueW : 0, ...plain.map((r) => r.w + 12));
   const bodyH = keyed.reduce((s, r) => s + rowH(r), 0) + plain.reduce((s, r) => s + r.h, 0) + (keyed.length > 0 ? 0 : plain.length > 0 ? 8 : 16);
@@ -628,7 +630,7 @@ function buildTable(source: ContainerNode, opts: ElementOptions): Element {
         const rh = rowH(r);
         if (i > 0) shapes.push({ type: 'line', x1: x, y1: cy, x2: x + w, y2: cy, style: line });
         // A row that is only the start of a line has no second cell.
-        const whole = node.mapEntries![i]!.value === '';
+        const whole = node.mapEntries![i]!.line === true;
         if (!whole) shapes.push({ type: 'line', x1: split, y1: cy, x2: split, y2: cy + rh, style: line });
         shapes.push(...r.key.draw(x + (whole ? w : keyW) / 2, cy + rh / 2, 'middle'), ...r.value.draw(split + 5, cy + rh / 2, 'start'));
         cy += rh;

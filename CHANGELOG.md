@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Most elements now stand where PlantUML puts them; all these diagrams change.
 - Notes take part in the layout: above, below or beside their element, inside of
   the package they are written in. Notes on links stand next to the label.
+- A bare name in a line within a namespace means the only class of that name, and lines
+  within a rank across the border of a package no longer force an order.
+- `a ~~ b` and `a == b` between undeclared elements are understood.
 - Entry and exit points, pins and expansion nodes of states have a rank of their own, like
   the ports of components.
 - Lines from and to the rows of a map (`Map::row`) end at these rows, and notes on members

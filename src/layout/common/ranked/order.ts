@@ -14,6 +14,8 @@ export interface Graph {
   flats: Array<{ from: number; to: number }>;
   /** The cluster around each cluster, -1 for none. */
   parents: number[];
+  /** So many vertices, the first ones, are in the order of the lines within ranks. */
+  leading: number;
   /** The ranks are columns: lines on the page fan out the other way round. */
   flip: boolean;
 }
@@ -22,6 +24,7 @@ export interface Graph {
 interface Unit { rank: number; vertex: number; cluster: number }
 interface Near { up: Array<[number, number]>; down: Array<[number, number]> }
 
+const LEADING = 1e6;
 const ROUNDS = 24;
 const PATIENCE = 8;
 /** Lines must not cut through clusters. */
@@ -64,6 +67,7 @@ export function orderRanks(graph: Graph): number[][] {
     const members = vertices.flatMap((_, i) => (mine[i] ? [i] : []));
     // In a cluster the clusters in it come first.
     const turn = (i: number): number => {
+      if (i < graph.leading) return i - LEADING;
       const child = chains[i]![depth];
       return child === undefined ? vertices[i]!.turn : child - graph.parents.length;
     };

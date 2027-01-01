@@ -219,12 +219,12 @@ export function layoutRanked(input: RankedInput): RankedLayout {
   }
 
   // From left to right the first of a rank is at the bottom, except on the page.
-  const nested = (a: number, b: number): boolean => a < 0 || b < 0 || chain(a).includes(b) || chain(b).includes(a);
-  const flats = [...given.filter((l) => l.flat && l.from !== l.to && nested(home[l.from]!, home[l.to]!)), ...grid.filter((g) => g.flat)]
+  // Across the border of a cluster they only count by the order they are written in.
+  const flats = [...given.filter((l) => l.flat && l.from !== l.to && (home[l.from] === home[l.to] || points.has(l.from) || points.has(l.to))), ...grid.filter((g) => g.flat)]
     .map(({ from, to }) => (lr && home[from]! < 0 ? { from: to, to: from } : { from, to }));
   const columns = grid.filter((g) => !g.flat);
   const rows = orderRanks({
-    vertices, flats, parents, flip: lr,
+    vertices, flats, parents, flip: lr, leading: sorted.filter((n) => inFlat.has(n.id)).length,
     segments: [...segments, ...columns.flatMap((g) => (vertices[g.to]!.rank - vertices[g.from]!.rank === 1 ? [{ ...g, weight: 1 }] : []))],
   });
   if (lr) for (const row of rows) row.reverse();
@@ -306,7 +306,8 @@ export function layoutRanked(input: RankedInput): RankedLayout {
     within: (v, c) => {
       const [start, end] = lr ? [pads[c]!.top, pads[c]!.bottom] : [pads[c]!.left, pads[c]!.right];
       if (home[v] !== c) return { start: 0, end: 0 };
-      return points.has(v) ? { start: start - INNER, end: end - INNER } : { start, end };
+      const spare = lr || v >= real ? 0 : (across[v]! - (sizes.get(names[v]!)?.framed ?? across[v]!)) / 2;
+      return points.has(v) ? { start: start - INNER, end: end - INNER } : { start: start - spare, end: end - spare };
     },
   });
 
