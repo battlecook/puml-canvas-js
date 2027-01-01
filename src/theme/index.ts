@@ -4,6 +4,7 @@
  * still win; whatever a layout draws in its standard colours is repainted.
  */
 import { cssColor } from '../parser/common/source.js';
+import { NAMED_COLORS } from '../scene/colors.js';
 import { flatPaint } from '../scene/paint.js';
 import type { FontStyle, Scene, Shape, Style } from '../scene/types.js';
 import { pathPoints } from '../layout/common/shapes.js';
@@ -39,6 +40,12 @@ function luminance(color: string): number | null {
   }) as [number, number, number];
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
+
+/** What `automatic` stands for: black or white, whichever shows better on `ground`. */
+export const inkOn = (ground: string): string => {
+  const [color, named] = [cssColor(ground), NAMED_COLORS.get(cssColor(ground))];
+  return (luminance(named ? `#${named}` : color) ?? 1) > 0.3 ? '#000' : '#FFF';
+};
 
 /** `text`, unless it would be invisible on `ground`. */
 function readable(text: string, ground: string): string {

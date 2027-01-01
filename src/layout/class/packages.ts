@@ -2,7 +2,7 @@ import type { ClassPackage } from '../../ast/class.js';
 import type { Shape, Style } from '../../scene/types.js';
 import type { ClusterFrame } from '../common/clusters.js';
 import type { SkinProps } from '../../parser/common/skin.js';
-import { lookOf, radiusOf, setting, sizeOf } from '../common/looks.js';
+import { isHeavy, lookOf, radiusOf, setting, sizeOf } from '../common/looks.js';
 import { roundedPolygon } from '../common/shapes.js';
 import { recolorText, richText, type RichText } from '../common/text.js';
 import type { BoxSize, Position } from '../common/types.js';
@@ -14,7 +14,7 @@ interface Title { text: RichText; look: SkinProps }
 
 function titleOf(pkg: ClassPackage): Title {
   const look = lookOf('package');
-  const text = richText(pkg.name, sizeOf(look, 14), !/plain|normal/.test(look.fontStyle ?? ''));
+  const text = richText(pkg.name, sizeOf(look, 14), isHeavy(look.fontStyle, true));
   return {
     look,
     text: {

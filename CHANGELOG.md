@@ -15,6 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `!define` macros work as in PlantUML: quotes around an argument are dropped, macros of one name differ by
   their number of arguments, `$name` holds the parameter `name`, commas in an argument do not split further calls.
 - Of `skinparam` and `<style>`, what is written last counts.
+- Fonts are those of PlantUML: `classFont…` is about the name of a class and `classAttributeFont…` about all of it,
+  `defaultFont…` counts for what is set before it, `partitionFont…` for the titles of containers, a `FontStyle`
+  replaces the usual one (also of link labels and states), `FontColor automatic` is readable on the fill, and
+  `element { }` leaves titles, headers and legends alone.
+- The options of C4 have a dollar sign as in PlantUML: `!$NEW_C4_STYLE = 1`.
 - Sprites grow with the text they stand in, mind maps have the margins of PlantUML and obey `skinparam wrapWidth`.
 - **Elements are placed the way Graphviz does it**, in class, object, component,
   deployment, use case, state and DOT diagrams: ranks over the borders of

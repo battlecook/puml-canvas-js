@@ -4,7 +4,7 @@ import type { StateNode } from '../../ast/state.js';
 import type { Shape, Style } from '../../scene/types.js';
 import type { ClusterFrame } from '../common/clusters.js';
 import type { SkinProps } from '../../parser/common/skin.js';
-import { attributeLook, fontStack, lookOf, radiusOf, sizeOf } from '../common/looks.js';
+import { attributeLook, fontStack, isHeavy, lookOf, radiusOf, sizeOf } from '../common/looks.js';
 import { richText, type RichText } from '../common/text.js';
 import type { BoxSize, Position } from '../common/types.js';
 import { buildElement } from '../container/elements.js';
@@ -201,7 +201,7 @@ const radius = (): number => radiusOf(lookOf('state'), RADIUS);
 function texts(node: StateNode, bold = false): { name: RichText; body: RichText } {
   const look = lookOfState(node);
   const size = node.fontSize ?? sizeOf(look, 14);
-  const heavy = bold || node.fontStyle === 'bold';
+  const heavy = bold || isHeavy(node.fontStyle ?? look.fontStyle);
   return {
     name: richText(node.name, size, heavy),
     body: richText(node.descriptions.join('\n').replace(/\\n/g, '\n'), size, heavy),
@@ -222,12 +222,14 @@ function styleOf(node: StateNode): Style {
 function tint(shapes: Shape[], source: StateNode): Shape[] {
   const look = lookOfState(source);
   const node = { textColor: source.textColor && source.textColor !== lookOf('state').text ? source.textColor : look.text, fontFamily: look.fontFamily };
-  if (!node.textColor && !node.fontFamily) return shapes;
+  const slanted = /italic/.test(source.fontStyle ?? look.fontStyle ?? '');
+  if (!node.textColor && !node.fontFamily && !slanted) return shapes;
   return shapes.map((s) => (s.type !== 'text' ? s : {
     ...s,
     font: {
       ...s.font!,
       ...(node.textColor && s.font!.color === '#000' ? { color: node.textColor } : {}),
+      ...(slanted ? { style: 'italic' as const } : {}),
       ...(node.fontFamily && s.font!.family === 'sans-serif' ? { family: fontStack(node.fontFamily) } : {}),
     },
   }));

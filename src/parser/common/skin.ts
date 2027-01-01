@@ -25,8 +25,14 @@ export interface SkinProps {
   stereoColor?: string;
   stereoSize?: number;
   stereoFamily?: string;
+  stereoStyle?: string;
   /** Font style of the rows below the name: `ClassAttributeFontStyle`. */
   attrStyle?: string;
+  /** What only the name of a class has: `ClassFontColor` and the others of its font. */
+  nameText?: string;
+  nameFamily?: string;
+  nameSize?: number;
+  nameStyle?: string;
   /** `SequenceGroupBodyBackgroundColor`. */
   body?: string;
   /** `SequenceGroupHeaderFontName` and `…FontSize`. */
@@ -49,6 +55,8 @@ export interface SkinProps {
 }
 
 interface Rule {
+  /** About the titles of groups of every kind: the font of `partition`. */
+  titles?: boolean;
   /** Set for every element in a way that counts as much as one for its kind. */
   broad?: boolean;
   /** Element keyword (`rectangle`), or undefined for every element. */
@@ -114,8 +122,9 @@ function property(name: string, value: string): SkinProps | null {
     const c = color(v);
     return c ? { [`${dot}Color`]: c } : null;
   }
-  const stereo = /^stereotypefont(color|size|name)$/i.exec(name)?.[1]?.toLowerCase();
+  const stereo = /^stereotypefont(color|size|name|style)$/i.exec(name)?.[1]?.toLowerCase();
   if (stereo === 'name') return { stereoFamily: v.replace(/["<>]/g, '') };
+  if (stereo === 'style') return { stereoStyle: v.toLowerCase() };
   if (stereo === 'color') {
     const c = color(v);
     return c ? { stereoColor: c } : null;
@@ -150,6 +159,14 @@ function property(name: string, value: string): SkinProps | null {
     ? { lineStyle: style as NonNullable<SkinProps['lineStyle']> } : null;
 }
 
+/** The font in `props` as that of a name. */
+function nameOnly({ text, fontFamily, fontSize, fontStyle, attrStyle: _, ...rest }: SkinProps): SkinProps {
+  return {
+    ...rest, ...(text ? { nameText: text } : {}), ...(fontFamily ? { nameFamily: fontFamily } : {}),
+    ...(fontSize ? { nameSize: fontSize } : {}), ...(fontStyle ? { nameStyle: fontStyle } : {}),
+  };
+}
+
 /** What `stereotype { … }` inside an element says, as properties of that element. */
 function stereotypeProperty(name: string, value: string): SkinProps | null {
   const side = /^horizontalalignment$/i.test(name) && /^(?:left|center|right)$/i.exec(value.trim())?.[0];
@@ -163,14 +180,15 @@ export function readSkin(source: string): Skin {
   /** What is said later counts, whether as `skinparam` or as a style. */
   const places = new Map<Rule, number>();
   let place = 0;
-  const add = (kind: string | undefined, stereotype: string | undefined, props: SkinProps | null, broad = false): void => {
-    if (!props) return;
+  const add = (kind: string | undefined, stereotype: string | undefined, props: SkinProps | null, broad = false): Rule | undefined => {
+    if (!props) return undefined;
     const rule: Rule = broad ? { props, broad } : { props };
     // ArchiMate elements are rectangles here.
     if (kind) rule.kind = kind.toLowerCase().replace(/^archimate$/, 'rectangle');
     if (stereotype) rule.stereotype = stereotype.trim().replace(/^\$/, '').toLowerCase();
     places.set(rule, place);
     skin.rules.push(rule);
+    return rule;
   };
 
   // `skinparam` one-liners and blocks.
@@ -217,7 +235,22 @@ export function readSkin(source: string): Skin {
     // `ArrowColor` inside an element block is about the arrows after all.
     const arrows = scope?.kind && /^arrow(?=.)/i.test(name) ? name.slice(5) : '';
     if (arrows) add('arrow', stereotype, property(arrows, value));
-    if (isElement) add(kind, stereotype, property(name, value));
+    const props = property(name, value);
+    // A default counts for everything set before it, except around the diagram and by stereotype.
+    const usual = /^defaultfont(color|name|size)$/.exec(full)?.[1];
+    if (usual) {
+      const gone: Array<keyof SkinProps> = usual === 'color' ? ['text', 'nameText'] : usual === 'name' ? ['fontFamily', 'nameFamily'] : ['fontSize', 'nameSize'];
+      for (const r of skin.rules) if (r.kind && !r.stereotype && !PAGE.test(r.kind)) for (const key of gone) delete r.props[key];
+    }
+    const font = /^(attribute)?font/i.exec(name);
+    if (isElement && /^class$/i.test(kind ?? '') && font && props) {
+      // The font of a class is that of its name, the one of the attributes that of all of it.
+      const style = props.attrStyle;
+      add(kind, stereotype, font[1] ? { ...props, ...(style ? { fontStyle: style } : {}) } : nameOnly(props));
+    } else if (isElement) {
+      const rule = add(kind, stereotype, props);
+      if (rule && /^partition$/i.test(kind ?? '') && font) rule.titles = true;
+    }
     // The ground of sequence diagrams is not that of every page.
     if (!stereotype && !(scope?.sequence && full === 'backgroundcolor')) skin.globals.set(full, value);
   }
@@ -243,6 +276,11 @@ export function readSkin(source: string): Skin {
         if (/^root$/i.test(selector) && /^BackgroundColor$/i.test(m[1]!)) add(undefined, undefined, property(m[1]!, m[2]!));
         // Lines have a `LineColor` here, not a `BorderColor`.
         if (/^(?:document|root|group)$/i.test(selector) || /^BorderColor$/i.test(m[1]!)) continue;
+        if (/^header$/i.test(selector) && /^class$/i.test(path[path.length - 2] ?? '')) {
+          const props = property(m[1]!, m[2]!);
+          if (props && /^font/i.test(m[1]!)) add('class', undefined, nameOnly(props));
+          continue;
+        }
         // `header` is also a part of some elements.
         if (PAGE.test(selector) && !path.slice(0, -1).every((p) => /^document$|diagram$/i.test(p))) continue;
         // `.warning { state { … } }` styles states with that stereotype.
@@ -264,12 +302,14 @@ export function readSkin(source: string): Skin {
   return skin;
 }
 
-/** Combined style of one element; stereotype rules win over kind rules. */
-export function resolveSkin(skin: Skin, kind: string, stereotypes: string[]): SkinProps {
+/** Combined style of one element; stereotype rules win over kind rules. `titled` are elements around others. */
+export function resolveSkin(skin: Skin, kind: string, stereotypes: string[], titled = false): SkinProps {
   const names = stereotypes.map((s) => s.trim().toLowerCase());
   const weight = (r: Rule): number => (r.stereotype ? 2 : 0) + (r.kind || r.broad ? 1 : 0);
   return Object.assign({}, ...skin.rules
-    .filter((r) => (!r.kind || r.kind === kind) && (!r.stereotype || names.includes(r.stereotype)))
+    .filter((r) => (!r.kind || r.kind === kind || titled && r.titles) && (!r.stereotype || names.includes(r.stereotype)))
+    // `element` is about what is drawn, not about the texts around it.
+    .filter((r) => !r.broad || !PAGE.test(kind))
     .sort((a, b) => weight(a) - weight(b))
-    .map((r) => r.props)) as SkinProps;
+    .map((r) => (kind === 'class' && !Object.keys(r.props).some((k) => k.startsWith('name')) ? { ...r.props, ...nameOnly(r.props) } : r.props))) as SkinProps;
 }

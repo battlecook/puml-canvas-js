@@ -31,14 +31,17 @@ export function amount(name: string): number | undefined {
 export const isOn = (name: string): boolean => setting(name) === 'true';
 
 /** How elements of a kind look, `names` being their stereotypes. */
-export const lookOf = (kind: string, names: string[] = []): SkinProps => resolveSkin(current, kind, names);
+export const lookOf = (kind: string, names: string[] = [], titled = false): SkinProps => resolveSkin(current, kind, names, titled);
 
 /** Font size of an element: its own, the default of the diagram, or the usual one. */
 export const sizeOf = (look: { fontSize?: number }, usual: number): number =>
   look.fontSize ?? amount('defaultFontSize') ?? usual;
 
-/** The look of rows inside an element, which have a font style of their own. */
-export function attributeLook({ fontStyle: _, ...look }: SkinProps): SkinProps {
+/** Whether a text is bold: a font style replaces the usual one altogether. */
+export const isHeavy = (fontStyle: string | undefined, usual = false): boolean => (fontStyle ? /bold/.test(fontStyle) : usual);
+
+/** The look of rows inside an element, which may have a font style of their own. */
+export function attributeLook(look: SkinProps): SkinProps {
   return { ...look, ...(look.attrStyle ? { fontStyle: look.attrStyle } : {}) };
 }
 
@@ -58,6 +61,7 @@ export function edgeLook(color: string | undefined): EdgeStyle {
     color: color ?? '#181818', fontFamily: look.fontFamily ? fontStack(look.fontFamily) : 'sans-serif',
     labelFontSize: sizeOf(look, 13), labelBeside: true,
     ...(color ? { markerColor: color } : {}), ...(look.text ? { labelColor: look.text } : {}),
+    ...(look.fontStyle ? { labelStyle: look.fontStyle } : {}),
     ...(look.lineWidth !== undefined ? { lineWidth: look.lineWidth } : {}),
   };
 }

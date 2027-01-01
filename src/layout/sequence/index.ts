@@ -6,7 +6,7 @@ import { cssColor } from '../../parser/common/source.js';
 import type { Scene, Shape, Style } from '../../scene/types.js';
 import { buildHandwrittenNoticeShapes, handwrittenNoticeHeight, handwrittenNoticeWidth } from '../common/handwritten.js';
 import { buildNote, type NoteBox } from '../common/notes.js';
-import { amount, radiusOf, sizeOf } from '../common/looks.js';
+import { amount, isHeavy, radiusOf, sizeOf } from '../common/looks.js';
 import { decoratePage } from '../common/page.js';
 import { roundedPolygon, translateShapes } from '../common/shapes.js';
 import { recolorText, richText, type RichText } from '../common/text.js';
@@ -69,7 +69,10 @@ export function layoutSequence(ast: SequenceAst): Scene {
 
   /** Text in the font set for its kind. */
   const styled = (text: string, kind: string, usual = TEXT, bold = false): RichText =>
-    label(text, sizeOf(resolveSkin(skin, kind, []), usual), bold);
+  {
+    const look = resolveSkin(skin, kind, []);
+    return label(text, sizeOf(look, usual), isHeavy(look.fontStyle, bold));
+  };
 
   const used = ast.hideUnlinked ? referenced(ast.statements) : null;
   const columns: Column[] = ast.participants
@@ -434,6 +437,9 @@ export function layoutSequence(ast: SequenceAst): Scene {
           ...(k === 0 ? upper! : []), ...(k === group.branches.length - 1 ? lower! : [])], round, style)];
       });
     });
+    // The font style of a group is not that of its tab.
+    const plain = ({ fontStyle: _, ...rest }: SkinProps): SkinProps => rest;
+    const inStyle = (shapes: Shape[]): Shape[] => recolorText(shapes, look.fontStyle ? { fontStyle: look.fontStyle } : {});
     items.push(() => {
       const [x0, x1] = span();
       const shapes: Shape[] = [];
@@ -441,18 +447,18 @@ export function layoutSequence(ast: SequenceAst): Scene {
       else {
         shapes.push(
           tab(x0, group.y, tabW, group.h, round, { ...line, fill: group.stmt.tabColor ?? look.header ?? TAB_FILL }),
-          ...recolorText(group.label.draw(x0 + 15, group.y + group.h / 2, 'start'), headerOf(look)),
-          ...group.second.draw(x0 + tabW + 15, group.y + group.h / 2, 'start'),
+          ...recolorText(group.label.draw(x0 + 15, group.y + group.h / 2, 'start'), plain(headerOf(look))),
+          ...inStyle(group.second.draw(x0 + tabW + 15, group.y + group.h / 2, 'start')),
         );
       }
       shapes.push({ type: 'rect', x: x0, y: group.y, w: x1 - x0, h: bottom - group.y, ...(round ? { rx: round, ry: round } : {}), style: line });
       for (const b of group.branches.slice(1)) {
         shapes.push(
           { type: 'line', x1: x0, y1: b.y, x2: x1, y2: b.y, style: { ...line, strokeWidth: 1, strokeDasharray: '2,2' } },
-          ...(b.label?.draw(x0 + 5, b.y + 2 + b.label.h / 2, 'start') ?? []),
+          ...inStyle(b.label?.draw(x0 + 5, b.y + 2 + b.label.h / 2, 'start') ?? []),
         );
       }
-      return recolorText(shapes, look);
+      return recolorText(shapes, plain(look));
     });
   };
 

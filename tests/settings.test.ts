@@ -136,3 +136,41 @@ describe('activity diagrams', () => {
     expect(diamonds(scene('skinparam conditionEndStyle hline', ...body))).toBe(1);
   });
 });
+
+describe('fonts', () => {
+  const font = (s: Scene, text: string): { color?: string; size?: number; weight?: unknown; style?: unknown } => {
+    const hit = shapes(s).find((x) => x.type === 'text' && x.text === text);
+    return (hit?.type === 'text' && hit.font) || {};
+  };
+  const cls = ['class Kls <<st>> {', 'attr', '}'];
+  it('of a class is that of its name, of its attributes that of everything', () => {
+    const name = scene('skinparam classFontColor red', 'skinparam classFontSize 20', ...cls);
+    expect(font(name, 'Kls')).toMatchObject({ color: 'red', size: 20 });
+    expect(font(name, 'attr').color).not.toBe('red');
+    expect(font(name, 'attr').size).toBe(14);
+    const all = scene('skinparam classAttributeFontColor red', ...cls);
+    expect([font(all, 'Kls').color, font(all, 'attr').color]).toEqual(['red', 'red']);
+  });
+  it('default counts for what is set before it', () => {
+    expect(font(scene('skinparam rectangleFontColor blue', 'skinparam defaultFontColor red', 'rectangle R'), 'R').color).toBe('red');
+    expect(font(scene('skinparam defaultFontColor red', 'skinparam rectangleFontColor blue', 'rectangle R'), 'R').color).toBe('blue');
+  });
+  it('of a partition is that of every title, unless a later one says otherwise', () => {
+    const body = ['node T {', 'rectangle r', '}', 'node L'];
+    const s = scene('skinparam nodeFontColor blue', 'skinparam partitionFontColor red', ...body);
+    expect([font(s, 'T').color, font(s, 'L').color]).toEqual(['red', 'blue']);
+    expect(font(scene('skinparam partitionFontColor red', 'skinparam nodeFontColor blue', ...body), 'T').color).toBe('blue');
+  });
+  it('style replaces the usual one', () => {
+    const s = scene('skinparam nodeFontStyle italic', 'node T {', 'rectangle r', '}');
+    expect(font(s, 'T').style).toBe('italic');
+    expect(font(s, 'T').weight).not.toBe('bold');
+  });
+  it('automatic shows on the fill', () => {
+    expect(font(scene('skinparam classFontColor automatic', 'skinparam classBackgroundColor black', 'class Kls'), 'Kls').color).toBe('#FFF');
+  });
+  it('element { } leaves the texts around the diagram alone', () => {
+    const s = scene('<style>', 'element {', 'FontSize 20', '}', '</style>', 'title ttl', 'rectangle R');
+    expect([font(s, 'ttl').size, font(s, 'R').size]).toEqual([14, 20]);
+  });
+});

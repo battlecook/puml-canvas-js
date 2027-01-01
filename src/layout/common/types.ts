@@ -92,6 +92,8 @@ export interface EdgeStyle {
   color: string;
   fontFamily: string;
   labelFontSize: number;
+  /** `ArrowFontStyle`. */
+  labelStyle?: string;
   /**
    * Optional color override for the arrow-head / triangle / diamond glyph.
    * When omitted, the marker module's default is used. Use case

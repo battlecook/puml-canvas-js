@@ -576,7 +576,7 @@ export function applySkin(ast: ContainerAst, skin: Skin): void {
   }
   const visit = (n: ContainerNode): void => {
     n.children.forEach(visit);
-    const props = resolveSkin(skin, n.nodeKind, n.stereotype?.split(',') ?? []);
+    const props = resolveSkin(skin, n.nodeKind, n.stereotype?.split(',') ?? [], n.children.length > 0);
     if (props.fill && !n.fill && !n.color) n.fill = props.fill;
     if (props.stroke && !n.lineColor) n.lineColor = props.stroke;
     if (props.text && !n.textColor) n.textColor = props.text;

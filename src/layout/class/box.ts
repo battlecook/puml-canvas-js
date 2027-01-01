@@ -4,7 +4,8 @@ import type { SkinProps } from '../../parser/common/skin.js';
 import type { Shape, Style } from '../../scene/types.js';
 import type { Rect } from '../common/shapes.js';
 import { linked } from '../common/links.js';
-import { amount, attributeLook, lookOf, setting, sizeOf, stereotypeLook } from '../common/looks.js';
+import { inkOn } from '../../theme/index.js';
+import { amount, isHeavy, lookOf, setting, sizeOf, stereotypeLook } from '../common/looks.js';
 import { recolorText, richText, type RichText } from '../common/text.js';
 import type { BoxSize, Position } from '../common/types.js';
 import { LINE_HEIGHT_RATIO } from '../sequence/measure.js';
@@ -206,18 +207,19 @@ function buildCompartments(c: ClassDecl, opts: ClassBoxOptions): ClassBox {
   const set = lookOf('class', namesOf(c));
   // A colour written at the class itself wins.
   const own = c.textColor && c.textColor !== set.text ? c.textColor : undefined;
-  const look: SkinProps = own ? { ...set, text: own, stereoColor: own } : set;
-  const rows = attributeLook(look);
-  // What is set for the rows also holds for the name.
-  const head: SkinProps = { ...rows, ...(look.fontStyle ? { fontStyle: look.fontStyle } : {}) };
-  const small = look.stereoSize ?? amount('defaultFontSize') ?? STEREO_FONT;
+  const look: SkinProps = own ? { ...set, text: own, nameText: own, stereoColor: own } : set;
+  const head: SkinProps = {
+    ...(look.nameText ? { text: /^automatic$/i.test(look.nameText) ? inkOn(c.headerFill ?? c.fill ?? FILL) : look.nameText } : {}), ...(look.nameFamily ? { fontFamily: look.nameFamily } : {}),
+    ...(look.nameSize ? { fontSize: look.nameSize } : {}), ...(look.nameStyle ? { fontStyle: look.nameStyle } : {}),
+  };
+  const small = look.stereoSize ?? look.fontSize ?? amount('defaultFontSize') ?? STEREO_FONT;
   const spotR = amount('circledCharacterRadius') ?? SPOT_R;
   const spotW = SPOT_W + (spotR - SPOT_R) * 2;
   const typed = /^([\w$.:]+)<(.+)>$/s.exec(c.name);
   const name = dressed(richText(typed ? typed[1]! : c.name, sizeOf(head, FONT), /bold/.test(head.fontStyle ?? '')), head);
   const generic = richText(c.generic ?? typed?.[2] ?? '', STEREO_FONT);
   const stereo = dressed(richText(
-    hide.stereotype || !c.stereotype ? '' : c.stereotype.split(', ').map((s) => `«${s}»`).join('\n'), small), stereotypeLook(look));
+    hide.stereotype || !c.stereotype ? '' : c.stereotype.split(', ').map((s) => `«${s}»`).join('\n'), small, isHeavy(look.stereoStyle)), stereotypeLook(look));
   const spot = hide.circle || setting('style') === 'strictuml' ? undefined : c.spot ? [c.spot.letter, c.spot.color] as const : SPOTS[c.classKind];
   const scope = opts.textVisibility ? undefined : ICONS[c.visibility ?? 'none'];
   const textW = Math.max(name.w, stereo.w);
@@ -227,7 +229,7 @@ function buildCompartments(c: ClassDecl, opts: ClassBoxOptions): ClassBox {
   const sections: Section[] = [];
   const add = (members: Array<ClassMember | string>, hidden: boolean | undefined): void => {
     if (hidden || (opts.hideEmptyMembers && members.length === 0)) return;
-    sections.push(buildSection(members, opts, rows));
+    sections.push(buildSection(members, opts, look));
   };
   const constants = c.enumConstants.map((e) => e.name);
   if (c.members.some((m) => m.separator)) add([...constants, ...c.members], hide.fields && hide.methods);
@@ -270,8 +272,8 @@ function buildCompartments(c: ClassDecl, opts: ClassBoxOptions): ClassBox {
     const italicName = c.classKind === 'abstract' || c.classKind === 'interface';
     const top = cy - (stereo.h + name.h) / 2;
     shapes.push(
-      ...styled(stereo.drawCentered(cx + textW / 2, top + stereo.h / 2), { italic: true, color: c.textColor }),
-      ...styled(name.drawCentered(cx + textW / 2, top + stereo.h + name.h / 2), { italic: italicName, color: c.textColor }));
+      ...styled(stereo.drawCentered(cx + textW / 2, top + stereo.h / 2), { italic: !look.stereoStyle || /italic/.test(look.stereoStyle), color: c.textColor }),
+      ...styled(name.drawCentered(cx + textW / 2, top + stereo.h + name.h / 2), { italic: italicName, color: head.text }));
     if (generic.w > 0) {
       const gx = x + w - generic.w + 1;
       shapes.push(
@@ -314,7 +316,7 @@ function spotLine(kind: ClassKind): string {
   return color ? cssColor(color) : STROKE;
 }
 
-/** Text in the font of `look`. */
+/** Text in the font of `look`, slanted by `usual` unless that says how. */
 function dressed(text: RichText, look: SkinProps): RichText {
   if (!look.text && !look.fontFamily && !look.fontStyle) return text;
   return {

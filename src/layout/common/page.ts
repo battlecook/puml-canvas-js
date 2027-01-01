@@ -2,7 +2,7 @@ import type { HorizontalSide, PageElements } from '../../parser/common/page.js';
 import { cssColor } from '../../parser/common/source.js';
 import type { Scene, Shape } from '../../scene/types.js';
 import { creoleBlock } from './block.js';
-import { lookOf, setting } from './looks.js';
+import { isHeavy, lookOf, setting } from './looks.js';
 import { translateShapes } from './shapes.js';
 import { recolorText, richText } from './text.js';
 
@@ -63,7 +63,7 @@ export function decoratePage(scene: Scene, page: PageElements | undefined, margi
     // Tables, lists and rules in a legend.
     const block = legend && /^\s*(?:(?:<#[^>|]*>)?\|.*\||[*#]+\s+\S.*|-{4,}|={4,})\s*$/m.test(item.text)
       ? creoleBlock(item.text, { size, ...(look.text ? { color: look.text } : {}) }) : undefined;
-    const t = block ?? richText(item.text, size, bold && !/plain|normal/.test(look.fontStyle ?? ''));
+    const t = block ?? richText(item.text, size, isHeavy(look.fontStyle, bold));
     const boxed = legend || look.fill !== undefined || look.stroke !== undefined;
     const pad = legend ? 5 : boxed ? 5 : 0;
     const [w, h] = [t.w + pad * 2, t.h + pad * 2];

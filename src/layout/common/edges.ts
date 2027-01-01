@@ -4,7 +4,7 @@ import { around } from './route.js';
 import type { Route } from './routes.js';
 import type { Rect } from './shapes.js';
 import { withoutLinks } from './links.js';
-import { setting } from './looks.js';
+import { isHeavy, setting } from './looks.js';
 import { richText } from './text.js';
 import { labelBlock, leadOf } from './labels.js';
 import { measureText } from '../sequence/measure.js';
@@ -273,6 +273,10 @@ export function drawLayeredEdge(
     const textWidth = lead && Math.max(...lines.map((l) => richText(l, style.labelFontSize).w));
     const textLeft = labelPlacement.x - (labelPlacement.anchor === 'start' ? 0 : labelPlacement.anchor === 'end' ? textWidth : textWidth / 2);
     const labelColor = rel.textColor ?? style.labelColor ?? '#000';
+    const labelFont = {
+      family: style.fontFamily, size: style.labelFontSize, color: labelColor,
+      ...(isHeavy(style.labelStyle) ? { weight: 'bold' as const } : {}), ...(/italic/.test(style.labelStyle ?? '') ? { style: 'italic' as const } : {}),
+    };
     if (lines.length > 1) {
       const lineHeight = style.labelFontSize * 1.2;
       const totalH = lineHeight * lines.length;
@@ -289,7 +293,7 @@ export function drawLayeredEdge(
           text: lines[i]!,
           anchor: labelPlacement.anchor,
           baseline: 'middle',
-          font: { family: style.fontFamily, size: style.labelFontSize, color: labelColor },
+          font: labelFont,
         });
       }
     } else if (rel.label) {
@@ -300,7 +304,7 @@ export function drawLayeredEdge(
         text: rel.label,
         anchor: labelPlacement.anchor,
         baseline: 'middle',
-        font: { family: style.fontFamily, size: style.labelFontSize, color: labelColor },
+        font: labelFont,
       });
     }
     const triangle = computeLabelDirectionTriangle(
