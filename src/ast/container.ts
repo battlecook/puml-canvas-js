@@ -146,6 +146,9 @@ export interface ContainerRelationship {
   label: string;
   sourceMult?: string;
   targetMult?: string;
+  /** Rows of maps the line starts and ends at. */
+  sourceMember?: string;
+  targetMember?: string;
   direction?: RelationDirection;
   lineColor?: string;
   lineStyle?: ContainerLineStyle | 'hidden';

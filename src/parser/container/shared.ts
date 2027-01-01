@@ -347,6 +347,12 @@ export function runContainerParser(source: string, opts: ContainerParserOptions,
     return undefined;
   };
 
+  /** The row in `Map::row`. */
+  const rowIn = (raw: string, id: string): string | undefined => {
+    const { name } = opts.normalizeEndpoint(raw);
+    return byId.get(id)?.nodeKind === 'map' && name.startsWith(`${id}::`) ? name.slice(id.length + 2) : undefined;
+  };
+
   const endpoint = (raw: string): string => {
     const end = opts.normalizeEndpoint(raw);
     const known = lookup(end.name);
@@ -395,6 +401,9 @@ export function runContainerParser(source: string, opts: ContainerParserOptions,
     if (rel.lineStyle) out.lineStyle = rel.lineStyle;
     if (rel.middle) out.middle = rel.middle;
     if (tagged) out.stereotype = tagged[2]!;
+    const [from, to] = [rowIn(rel.source, out.source), rowIn(rel.target, out.target)];
+    if (from) out.sourceMember = from;
+    if (to) out.targetMember = to;
     ast.relationships.push(out);
     return true;
   };
@@ -409,7 +418,10 @@ export function runContainerParser(source: string, opts: ContainerParserOptions,
         const cut = row.indexOf('=>');
         if (link) {
           node.mapEntries.push({ key: link[1]!, value: '' });
-          relate(`${JSON.stringify(node.id)} ${link[2]} ${link[3]}`);
+          // The mark at the start of the line is not drawn.
+          if (relate(`${JSON.stringify(node.id)} ${link[2]} ${link[3]}`)) {
+            Object.assign(ast.relationships[ast.relationships.length - 1]!, { sourceMember: link[1]!, sourceMarker: 'none' });
+          }
         } else if (cut > 0) {
           node.mapEntries.push({ key: row.slice(0, cut).trim(), value: row.slice(cut + 2).trim() });
         }

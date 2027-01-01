@@ -1,3 +1,5 @@
+import { PORT_ROOM } from '../container/elements.js';
+import type { Rect } from '../common/shapes.js';
 import type { StateNode } from '../../ast/state.js';
 import type { Shape, Style } from '../../scene/types.js';
 import type { ClusterFrame } from '../common/clusters.js';
@@ -17,6 +19,8 @@ export interface StateBox {
   size: BoxSize;
   /** Shape edges end on. */
   outline: 'rect' | 'ellipse' | 'diamond';
+  /** Part of the box that lines end on, when it is not all of it. */
+  core?: Rect;
   draw(pos: Position): Shape[];
 }
 
@@ -115,11 +119,15 @@ function borderPoint(node: StateNode): StateBox {
   const label = richText(node.name, 14);
   const cells = node.stateKind.startsWith('expansion') ? 4 : 1;
   const circle = /Point$/.test(node.stateKind);
-  const [w, h] = [12 * cells, 12];
+  const [cw, ch] = [12 * cells, 12];
+  // Points have the same room to every side as the ports of a component.
+  const size = circle ? { w: Math.max(cw + (label.h + 4.7) * 2, label.w), h: PORT_ROOM } : { w: cw, h: ch };
+  const core = { x: (size.w - cw) / 2, y: (size.h - ch) / 2, w: cw, h: ch };
   const style: Style = { fill: node.fill ?? FILL, stroke: node.lineColor ?? LINE, strokeWidth: 1.5 };
   return {
-    size: { w, h }, outline: circle ? 'ellipse' : 'rect',
-    draw: ({ x, y }) => {
+    size, core, outline: circle ? 'ellipse' : 'rect',
+    draw: (at) => {
+      const [x, y, w, h] = [at.x + core.x, at.y + core.y, cw, ch];
       const shapes: Shape[] = [];
       if (circle) shapes.push({ type: 'circle', cx: x + 6, cy: y + 6, r: 6, style });
       else shapes.push({ type: 'rect', x, y, w, h, style });
@@ -132,10 +140,17 @@ function borderPoint(node: StateNode): StateBox {
           { type: 'line', x1: x + 6 - d, y1: y + 6 - d, x2: x + 6 + d, y2: y + 6 + d, style },
           { type: 'line', x1: x + 6 + d, y1: y + 6 - d, x2: x + 6 - d, y2: y + 6 + d, style });
       }
-      const cy = isExit(node) ? y + h + label.h / 2 + 2 : y - label.h / 2 - 6;
+      const cy = isExit(node) ? y + h + label.h / 2 : y + h / 2 - (PORT_ROOM + label.h) / 2;
       return tint([...shapes, ...label.draw(x + w / 2, cy, 'middle')], node);
     },
   };
+}
+
+/** How far inside its area the borders of a composite run, so that they cross its points. */
+export function borderTrim(node: StateNode): { top: number; bottom: number } {
+  const room = (is: (n: StateNode) => boolean): number => Math.max(0, ...node.children.filter(is)
+    .map((n) => 16 + (/Point$/.test(n.stateKind) ? PORT_ROOM : 12) / 2));
+  return { top: room(isEntry), bottom: room(isExit) };
 }
 
 /** Frame of a composite state: a tinted title strip above an open body. */

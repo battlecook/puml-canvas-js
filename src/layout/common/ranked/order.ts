@@ -128,6 +128,15 @@ export function orderRanks(graph: Graph): number[][] {
       block[find(b)] = find(a);
     }
 
+    // What a line within the rank leads to from outside stands at that side.
+    const sides = new Array<number>(units.length).fill(0);
+    for (const f of flats) {
+      if (mine[f.to] && !mine[f.from]) sides[unit(f.to)]! -= 1;
+      if (mine[f.from] && !mine[f.to]) sides[unit(f.from)]! += 1;
+    }
+    const sided = (row: number[]): number[] => (row.every((u) => sides[u] === 0) ? row
+      : [...row].sort((a, b) => Math.sign(sides[a]!) - Math.sign(sides[b]!)));
+
     const pos = new Array<number>(units.length).fill(0);
     const size = new Array<number>(count).fill(0);
     const settle = (rows: number[][]): void => rows.forEach((row, r) => {
@@ -219,7 +228,7 @@ export function orderRanks(graph: Graph): number[][] {
 
     let best: { rows: number[][]; crossings: number } | undefined;
     for (const start of [0, 1] as const) {
-      let rows = firstOrder(units, near, count, start === 0, graph.flip && owner < 0).map((row) => assemble(row, () => -1));
+      let rows = firstOrder(units, near, count, start === 0, graph.flip && owner < 0).map((row) => assemble(sided(row), () => -1));
       settle(rows);
       let least = crossings(rows);
       if (!best || least < best.crossings) best = { rows: rows.map((r) => [...r]), crossings: least };

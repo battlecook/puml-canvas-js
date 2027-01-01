@@ -72,25 +72,28 @@ export function layoutClass(ast: ClassAst): Scene {
   }
   const rectOf = (id: string): Rect => ({ ...positions.get(id)!, ...sizes.get(id)! });
   const rowRect = (id: string, member: string | undefined): Rect | undefined => {
-    const y = member === undefined ? undefined : boxes.get(id)?.rowOf(member);
+    const row = member === undefined ? undefined : boxes.get(id)?.rowOf(member);
     const r = rectOf(id);
-    return y === undefined ? undefined : { x: r.x, y: r.y + y - 1, w: r.w, h: 2 };
+    return row && { x: r.x, y: r.y + row.y, w: r.w, h: row.h };
+  };
+  const textRect = (id: string, member: string): Rect | undefined => {
+    const row = boxes.get(id)?.rowOf(member);
+    const r = rectOf(id);
+    return row && { ...row, x: r.x + row.x, y: r.y + row.y };
   };
 
   const shapes: Shape[] = [...level.frames];
   const visible = (r: ClassRelationship): boolean => !hidden.has(r.source) && !hidden.has(r.target);
   const byMember = level.drawable.filter((e) =>
     rowRect(e.rel.source, e.rel.sourceMember) ?? rowRect(e.rel.target, e.rel.targetMember));
-  byMember.filter((e) => visible(e.rel)).forEach((e, i) => {
-    const { rel } = e;
+  byMember.filter((e) => visible(e.rel)).forEach(({ rel }) => {
     shapes.push(...linked(drawMemberEdge(rel, {
-      from: rowRect(rel.source, rel.sourceMember) ?? rectOf(rel.source),
-      to: rowRect(rel.target, rel.targetMember) ?? rectOf(rel.target),
-      index: i, style,
+      from: { box: rectOf(rel.source), row: rowRect(rel.source, rel.sourceMember) },
+      to: { box: rectOf(rel.target), row: rowRect(rel.target, rel.targetMember) }, style,
     }), rel.link));
   });
   const notesDrawn = drawNoteNodes(
-    noted.nodes, level.drawable, (id) => ({ ...(positions.get(id) ?? level.positions.get(id))!, ...(sizes.get(id) ?? level.sizes.get(id))! }), (id) => !roomy.has(id));
+    noted.nodes, level.drawable, (id) => ({ ...(positions.get(id) ?? level.positions.get(id))!, ...(sizes.get(id) ?? level.sizes.get(id))! }), (id) => !roomy.has(id), textRect);
   const drawable = level.drawable.filter((e) => !notesDrawn.tips.has(e) && !byMember.includes(e) && visible(e.rel));
   const placedLabels: Rect[] = [];
   const offsets = computeLateralOffsets(drawable);

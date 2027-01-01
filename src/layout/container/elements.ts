@@ -384,6 +384,8 @@ export interface Element {
   size: BoxSize;
   /** Part of the box that edges end on, when it is not all of it. */
   core?: Rect;
+  /** Where a row of a map is. */
+  rowOf?(key: string): Rect | undefined;
   draw(pos: Position): Shape[];
 }
 
@@ -414,7 +416,7 @@ function build(source: ContainerNode, opts: ElementOptions): Element {
       core: { x: (w - PORT_SIZE) / 2, y: (PORT_ROOM - PORT_SIZE) / 2, w: PORT_SIZE, h: PORT_SIZE },
       draw: ({ x, y }) => tint([
         { type: 'rect', x: x + (w - PORT_SIZE) / 2, y: y + (PORT_ROOM - PORT_SIZE) / 2, w: PORT_SIZE, h: PORT_SIZE, style: styleOf(node, FILL, 1.5) },
-        ...name.draw(x + w / 2, node.nodeKind === 'portout' ? y + PORT_ROOM + name.h / 2 : y - name.h / 2, 'middle'),
+        ...name.draw(x + w / 2, node.nodeKind === 'portout' ? y + (PORT_ROOM + PORT_SIZE) / 2 + name.h / 2 : y - name.h / 2, 'middle'),
       ], node),
     };
   }
@@ -598,16 +600,21 @@ function buildTable(source: ContainerNode, opts: ElementOptions): Element {
   }));
   const plain = node.nodeKind === 'object' ? node.attributes.map((a) => richText(a, font)) : [];
   const keyW = Math.max(0, ...keyed.map((r) => r.key.w)) + 10;
-  const valueW = Math.max(0, ...keyed.map((r) => r.value.w)) + 10;
+  const paired = (node.mapEntries ?? []).some((e) => e.value !== '');
+  const valueW = paired ? Math.max(0, ...keyed.map((r) => r.value.w)) + 10 : 7;
   const rowH = (r: { key: RichText; value: RichText }): number => Math.max(r.key.h, r.value.h, font) + 4;
-  const w = Math.max(name.w + 10, stereo.w + 10, keyed.length > 0 ? keyW + valueW : 0, ...plain.map((r) => r.w + 12));
-  const bodyH = keyed.reduce((s, r) => s + rowH(r), 0) + plain.reduce((s, r) => s + r.h, 0) + (keyed.length > 0 ? 0 : 8);
+  const w = Math.max(name.w + (node.nodeKind === 'object' ? 14 : 10), stereo.w + 10, keyed.length > 0 ? keyW + valueW : 0, ...plain.map((r) => r.w + 12));
+  const bodyH = keyed.reduce((s, r) => s + rowH(r), 0) + plain.reduce((s, r) => s + r.h, 0) + (keyed.length > 0 ? 0 : plain.length > 0 ? 8 : 16);
   const h = head + bodyH;
   return {
     size: { w, h },
+    rowOf: (key) => {
+      const i = (node.mapEntries ?? []).findIndex((e) => e.key === key);
+      return i < 0 ? undefined : { x: 0, y: head + keyed.slice(0, i).reduce((s, r) => s + rowH(r), 0), w, h: rowH(keyed[i]!) };
+    },
     draw: ({ x, y }) => {
       const style = styleOf(node, FILL, 0.5);
-      const line: Style = { ...style, fill: 'none' };
+      const line: Style = { ...style, fill: 'none', ...(keyed.length > 0 ? { strokeWidth: 1 } : {}) };
       const shapes: Shape[] = [
         { type: 'rect', x, y, w, h, rx: node.round ?? 2.5, ry: node.round ?? 2.5, style },
         { type: 'line', x1: x, y1: y + head, x2: x + w, y2: y + head, style: line },
@@ -620,8 +627,10 @@ function buildTable(source: ContainerNode, opts: ElementOptions): Element {
       keyed.forEach((r, i) => {
         const rh = rowH(r);
         if (i > 0) shapes.push({ type: 'line', x1: x, y1: cy, x2: x + w, y2: cy, style: line });
-        shapes.push({ type: 'line', x1: split, y1: cy, x2: split, y2: cy + rh, style: line });
-        shapes.push(...r.key.draw(x + keyW / 2, cy + rh / 2, 'middle'), ...r.value.draw(split + 5, cy + rh / 2, 'start'));
+        // A row that is only the start of a line has no second cell.
+        const whole = node.mapEntries![i]!.value === '';
+        if (!whole) shapes.push({ type: 'line', x1: split, y1: cy, x2: split, y2: cy + rh, style: line });
+        shapes.push(...r.key.draw(x + (whole ? w : keyW) / 2, cy + rh / 2, 'middle'), ...r.value.draw(split + 5, cy + rh / 2, 'start'));
         cy += rh;
       });
       cy += 4;

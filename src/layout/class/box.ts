@@ -2,6 +2,7 @@ import type { ClassDecl, ClassKind, ClassMember, Visibility } from '../../ast/cl
 import { cssColor } from '../../parser/common/source.js';
 import type { SkinProps } from '../../parser/common/skin.js';
 import type { Shape, Style } from '../../scene/types.js';
+import type { Rect } from '../common/shapes.js';
 import { linked } from '../common/links.js';
 import { amount, attributeLook, lookOf, setting, sizeOf, stereotypeLook } from '../common/looks.js';
 import { recolorText, richText, type RichText } from '../common/text.js';
@@ -79,8 +80,8 @@ export interface ClassBoxOptions {
 export interface ClassBox {
   size: BoxSize;
   draw(pos: Position): Shape[];
-  /** Vertical centre of a member row, relative to the top of the box. */
-  rowOf(member: string): number | undefined;
+  /** Where the text of a member is, relative to the box. */
+  rowOf(member: string): Rect | undefined;
 }
 
 const SYMBOLS: ReadonlySet<ClassKind> = new Set(['point', 'diamond', 'circle', 'lollipop', 'element', 'json', 'object']);
@@ -134,7 +135,7 @@ function buildBox(c: ClassDecl, opts: ClassBoxOptions): ClassBox {
         ...(c.borderColor ? { lineColor: c.borderColor } : {}),
         ...(c.textColor ? { textColor: c.textColor } : {}),
       });
-      return symbol(table.size, table.draw);
+      return { ...symbol(table.size, table.draw), rowOf: (member) => table.rowOf?.(member) };
     }
     default: return buildCompartments(c, opts);
   }
@@ -290,14 +291,14 @@ function buildCompartments(c: ClassDecl, opts: ClassBoxOptions): ClassBox {
     return shapes;
   };
 
-  const rowOf = (member: string): number | undefined => {
+  const rowOf = (member: string): Rect | undefined => {
     const bare = (t: string): string => t.replace(/\(.*$/s, '').replace(/\s*:.*$/s, '').trim().split(/\s+/).pop() ?? '';
     const flat = (t: string): string => t.replace(/\s+/g, '');
     for (const same of [(t: string) => flat(t).includes(flat(member)) && /[(]/.test(member), (t: string) => bare(t) === bare(member)]) {
       let sy = headH;
       for (const s of sections) {
         const hit = s.rows.find((r) => !r.member?.separator && same(r.plain));
-        if (hit) return sy + hit.y + hit.h / 2;
+        if (hit) return { x: PAD_X + (s.icons ? ICON_W : 0), y: sy + hit.y, w: hit.text.w, h: hit.h };
         sy += s.h;
       }
     }

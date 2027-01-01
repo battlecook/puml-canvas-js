@@ -276,30 +276,63 @@ export function drawLayeredEdge(
   return shapes;
 }
 
+/** A box and, when the line belongs to a row of it, that row. */
+export interface MemberEnd { box: Rect; row?: Rect | undefined }
+
 /**
- * Edge between member rows (`Foo::a --> Bar::b`). Boxes side by side are
- * joined across the gap; stacked ones around the outside, alternating sides.
+ * Edge between rows (`Foo::a --> Bar::b`): it leaves a row sideways, and a box
+ * like any other line. Between boxes above each other it goes round on the
+ * right, or on the side where the other box is.
  */
 export function drawMemberEdge(
-  rel: EdgeAttrs, at: { from: Rect; to: Rect; index: number; style: EdgeStyle },
+  rel: EdgeAttrs, at: { from: MemberEnd; to: MemberEnd; style: EdgeStyle },
 ): Shape[] {
   if (rel.lineStyle === 'hidden') return [];
-  const { from, to, style } = at;
-  const start: Vec = { x: from.x, y: from.y + from.h / 2 };
-  const end: Vec = { x: to.x, y: to.y + to.h / 2 };
-  let [out, into] = [-1, -1];
-  if (from.x + from.w <= to.x) out = 1;
-  else if (to.x + to.w <= from.x) into = 1;
-  else if (at.index % 2 === 1) out = into = 1;
-  if (out > 0) start.x += from.w;
-  if (into > 0) end.x += to.w;
-  const bulge = out === into ? 40 + Math.floor(at.index / 2) * 16 : Math.max(24, Math.abs(end.x - start.x) / 2);
-  const [a] = shortenPolyline([start, { x: start.x + out, y: start.y }], markerLength(rel.sourceMarker), 0);
-  const [b] = shortenPolyline([end, { x: end.x + into, y: end.y }], markerLength(rel.targetMarker), 0);
-  const c1 = { x: start.x + out * bulge, y: start.y };
-  const c2 = { x: end.x + into * bulge, y: end.y };
+  const { style } = at;
+  const mids = [at.from, at.to].map(({ box }) => box.x + box.w / 2) as [number, number];
+  // Lines to a row prefer the right, lines from one the side they go to.
+  const upright = Math.abs(mids[1] - mids[0]) < 8 && (!at.from.row || at.to.row !== undefined);
+  const last = ({ box, row }: MemberEnd): boolean => row !== undefined && row.y + row.h > box.y + box.h - 2;
+  const bend = (own: MemberEnd, other: MemberEnd): { at: Vec; via: Vec } => {
+    const [a, b] = [own.box, other.box];
+    const middle = { x: a.x + a.w / 2, y: a.y + a.h / 2 };
+    const over = b.x + b.w / 2 - middle.x;
+    const beside = b.x >= a.x + a.w || b.x + b.w <= a.x;
+    const level = beside && b.y < a.y + a.h && a.y < b.y + b.h;
+    const side = upright || (own.row && other.row && !level) ? 1 : Math.sign(over) || (own === at.from ? -1 : 1);
+    const edge = side > 0 ? a.x + a.w : a.x;
+    if (level) {
+      const y = own.row ? own.row.y + own.row.h / 2 : middle.y + (Math.abs(other.row!.y + other.row!.h / 2 - middle.y) < 1 ? 0 : a.h / 3);
+      const room = side > 0 ? b.x - edge : edge - b.x - b.w;
+      return { at: { x: edge, y }, via: { x: edge + side * room / 3, y } };
+    }
+    const down = Math.sign(b.y + b.h / 2 - middle.y) || 1;
+    if (own.row) {
+      // The last row can be left downwards as well.
+      if (last(own) && down > 0 && own === at.from && Math.abs(over) < a.w / 2) {
+        const y = a.y + a.h;
+        return { at: { x: middle.x, y }, via: { x: middle.x, y: y + Math.abs(b.y - y) * (other.row ? 0.8 : 1 / 3) } };
+      }
+      const y = own.row.y + own.row.h / 2;
+      const out = other.row ? (last(other) && down < 0 ? 55 : 30) : Math.abs(over) > a.w / 2 ? 33 : 46;
+      return { at: { x: edge, y }, via: { x: edge + side * out, y } };
+    }
+    const y = down > 0 ? a.y + a.h : a.y;
+    // Seen from the row, the line comes back from its bulge.
+    const near = Math.abs(over) < b.w / 2;
+    const straight = near && at.from === other && last(other) && down < 0;
+    const lean = straight ? 0 : upright ? 1 : -1;
+    const span = Math.abs(down > 0 ? b.y - y : y - b.y - b.h);
+    const shift = straight ? b.x + b.w / 2 - middle.x : lean * side * Math.min(near ? 12 : 5, a.w / 4);
+    const start = { x: middle.x + shift, y };
+    return { at: start, via: { x: start.x + lean * side * (near ? 23 : 7), y: y + down * span / 3 } };
+  };
+  const { at: start, via: c1 } = bend(at.from, at.to);
+  const { at: end, via: c2 } = bend(at.to, at.from);
+  const [a] = shortenPolyline([start, c1], markerLength(rel.sourceMarker), 0);
+  const [b] = shortenPolyline([end, c2], markerLength(rel.targetMarker), 0);
   const color = rel.lineColor ?? style.markerColor;
-  const mid = { x: (start.x + 3 * c1.x + 3 * c2.x + end.x) / 8, y: (start.y + end.y) / 2 };
+  const mid = { x: (start.x + 3 * c1.x + 3 * c2.x + end.x) / 8, y: (start.y + 3 * c1.y + 3 * c2.y + end.y) / 8 };
   const markers = [marker(rel.sourceMarker, start, c1, color, style), marker(rel.targetMarker, end, c2, color, style)];
   return [
     {
@@ -309,7 +342,7 @@ export function drawMemberEdge(
     },
     ...markers.filter((m): m is Shape => m !== null),
     ...(rel.label ? [{
-      type: 'text', x: mid.x + 5, y: mid.y - (out === into ? 0 : 10), text: rel.label, anchor: 'start', baseline: 'middle',
+      type: 'text', x: mid.x + 5, y: mid.y, text: rel.label, anchor: 'start', baseline: 'middle',
       font: { family: style.fontFamily, size: style.labelFontSize, color: rel.textColor ?? style.labelColor ?? '#000' },
     } satisfies Shape] : []),
   ];

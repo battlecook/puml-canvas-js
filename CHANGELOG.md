@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Most elements now stand where PlantUML puts them; all these diagrams change.
 - Notes take part in the layout: above, below or beside their element, inside of
   the package they are written in. Notes on links stand next to the label.
+- Entry and exit points, pins and expansion nodes of states have a rank of their own, like
+  the ports of components.
+- Lines from and to the rows of a map (`Map::row`) end at these rows, and notes on members
+  of a class stand below each other with their tips at the text of the member.
 - Packages, files, frames, artifacts and folders have rounded corners, empty packages
   have their name on the tab, several lines between neighbours run side by side, and
   `"owner"/1` at the end of a line is written on both sides of it.

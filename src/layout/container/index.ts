@@ -4,7 +4,7 @@ import type { DiagramNote } from '../../parser/common/source.js';
 import { cssColor } from '../../parser/common/source.js';
 import type { Scene, Shape } from '../../scene/types.js';
 import { layoutClusters, linkedFrame, packageKey, type ClusterFrame } from '../common/clusters.js';
-import { computeLateralOffsets, drawLayeredEdge, drawLayeredSelfLoops, loopMargins } from '../common/edges.js';
+import { computeLateralOffsets, drawLayeredEdge, drawLayeredSelfLoops, loopMargins, drawMemberEdge, type MemberEnd } from '../common/edges.js';
 import { PAGE_MARGIN, PAGE_PAD } from '../common/levels.js';
 import { drawNoteNodes, noteMargins, noteNodes, placeNotes, withLineNotes } from '../common/notes.js';
 import { linked } from '../common/links.js';
@@ -115,9 +115,21 @@ if (node.nodeKind === 'note') notes.push(node);
     endSize.set(id, core);
     if (core.w !== PORT_SIZE) round.add(id);
   }
+  const rowRect = (id: string, member: string | undefined): Rect | undefined => {
+    const row = member === undefined ? undefined : elements.get(id)?.rowOf?.(member);
+    const pos = positions.get(id);
+    return row && pos && { ...row, x: pos.x, y: pos.y + row.y };
+  };
+  const byRow = new Set(level.drawable.filter(({ rel }) => rowRect(rel.source, rel.sourceMember) ?? rowRect(rel.target, rel.targetMember)));
+  for (const { rel } of byRow) {
+    const end = (id: string, member: string | undefined): MemberEnd => ({ box: { ...positions.get(id)!, ...sizes.get(id)! }, row: rowRect(id, member) });
+    shapes.push(...linked(drawMemberEdge(rel, {
+      from: end(rel.source, rel.sourceMember), to: end(rel.target, rel.targetMember), style: edgeStyle,
+    }), rel.link));
+  }
   const notesDrawn = drawNoteNodes(
     noted.nodes, level.drawable, (id) => ({ ...endAt.get(id)!, ...endSize.get(id)! }), (id) => clusterKeys.has(id) || noteIds.has(id));
-  const drawable = level.drawable.filter((e) => !notesDrawn.tips.has(e));
+  const drawable = level.drawable.filter((e) => !notesDrawn.tips.has(e) && !byRow.has(e));
   const placedLabels: Rect[] = [];
   const offsets = computeLateralOffsets(drawable);
   const solid = [...elements.keys()].map((id): [string, Rect] => [id, { ...positions.get(id)!, ...sizes.get(id)! }]);

@@ -15,7 +15,7 @@ import { snapToBorder } from '../common/ports.js';
 import { fitCanvas, type Rect } from '../common/shapes.js';
 import { expandTextShapes } from '../common/text.js';
 import type { BoxSize } from '../common/types.js';
-import { buildStateBox, compositeFrame, isEntry, isExit, type StateBox } from './box.js';
+import { borderTrim, buildStateBox, compositeFrame, isEntry, isExit, type StateBox } from './box.js';
 
 const EMPTY: Scene = {
   width: 220, height: 60, background: '#fff',
@@ -68,7 +68,7 @@ export function layoutState(ast: StateAst): Scene {
       const joined = crossed(node);
       const axis = node.regionDirection ?? 'vertical';
       clusters.push({
-        id: node.id, parentId, frame: linkedFrame(compositeFrame(node, joined), node.link),
+        id: node.id, parentId, frame: linkedFrame(pointFrame(node, compositeFrame(node, joined)), node.link),
         closed: regions.length > 0 ? { stack: (ids, sizes) => stackRegions(ids, sizes, axis) } : joined ? undefined : { gaps: INNER_GAPS },
       });
       regions.forEach((_, i) => {
@@ -119,7 +119,13 @@ export function layoutState(ast: StateAst): Scene {
   const rectOf = (key: string): Rect => ({ ...positions.get(key)!, ...sizes.get(key)! });
 
   for (const c of composites) {
-    const owner = rectOf(packageKey(c.id));
+    const { top, bottom } = borderTrim(c);
+    if (top + bottom === 0) continue;
+    const key = packageKey(c.id);
+    const { x, y, w, h } = rectOf(key);
+    const owner = { x, y: y + top, w, h: h - top - bottom };
+    positions.set(key, { x, y: owner.y });
+    sizes.set(key, { w, h: owner.h });
     snapToBorder(c.children.filter(isEntry).map((n) => n.id), owner, 'top', level);
     snapToBorder(c.children.filter(isExit).map((n) => n.id), owner, 'bottom', level);
   }
@@ -143,6 +149,12 @@ export function layoutState(ast: StateAst): Scene {
     new Set([...boxes].filter(([, b]) => b.outline === outline).map(([id]) => id));
   const [ellipses, diamonds] = [ids('ellipse'), ids('diamond')];
   for (const [id, box] of boxes) shapes.push(...linked(box.draw(positions.get(id)!), links.get(id)));
+  for (const [id, { core }] of boxes) {
+    if (!core) continue;
+    const { x, y } = positions.get(id)!;
+    positions.set(id, { x: x + core.x, y: y + core.y });
+    sizes.set(id, core);
+  }
   const notesDrawn = drawNoteNodes(noted.nodes, level.drawable, rectOf, () => false);
   const drawable = level.drawable.filter((e) => !notesDrawn.tips.has(e));
   const placedLabels: Rect[] = [];
@@ -164,6 +176,16 @@ export function layoutState(ast: StateAst): Scene {
   return decoratePage(
     { ...canvas, background: ast.background ?? '#fff', children: expandTextShapes(shapes) },
     { ...ast.page, ...(ast.title ? { title: { text: ast.title } } : {}) }, PAGE_MARGIN);
+}
+
+/** The title goes between the entry points and what is in the state. */
+function pointFrame(node: StateNode, frame: ClusterFrame): ClusterFrame {
+  const { top, bottom } = borderTrim(node);
+  if (top + bottom === 0) return frame;
+  return {
+    ...frame, header: top > 0 ? 0 : frame.header,
+    draw: (pos, size) => frame.draw({ x: pos.x, y: pos.y + top }, { ...size, h: size.h - top - bottom }),
+  };
 }
 
 /** `A <-- B` runs from B to A, with B above. */

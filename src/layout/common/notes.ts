@@ -127,15 +127,17 @@ function outline(
 ): Array<[number, number]> {
   const r = x + w;
   const b = y + h;
-  const onV = base ? Math.min(Math.max(base.y, y + FOLD + 4), b - 4) : 0;
+  // A base beyond the sides asks for a tip from there, however high its end is.
+  const beside = base !== undefined && (base.x < x || base.x > r);
+  const onV = base ? Math.min(Math.max(base.y, y + (base.x < x ? 4 : FOLD + 4)), b - 4) : 0;
   const onH = base ? Math.min(Math.max(base.x, x + 4), r - FOLD - 4) : 0;
   const pts: Array<[number, number]> = [[x, y]];
-  if (tip && tip.y < y) pts.push([onH - 4, y], [tip.x, tip.y], [onH + 4, y]);
+  if (tip && !beside && tip.y < y) pts.push([onH - 4, y], [tip.x, tip.y], [onH + 4, y]);
   pts.push([r - FOLD, y], [r, y + FOLD]);
-  const vertical = tip && tip.y >= y && tip.y <= b;
+  const vertical = tip && (beside || (tip.y >= y && tip.y <= b));
   if (vertical && tip.x > r) pts.push([r, onV - 4], [tip.x, tip.y], [r, onV + 4]);
   pts.push([r, b]);
-  if (tip && tip.y > b) pts.push([onH + 4, b], [tip.x, tip.y], [onH - 4, b]);
+  if (tip && !beside && tip.y > b) pts.push([onH + 4, b], [tip.x, tip.y], [onH - 4, b]);
   pts.push([x, b]);
   if (vertical && tip.x < x) pts.push([x, onV + 4], [tip.x, tip.y], [x, onV - 4]);
   return pts;
@@ -184,7 +186,12 @@ export interface NodeNote {
   parentId: string | undefined;
   /** Its only line; that is drawn as the tip of the note when it can be. */
   tip?: ClassRelationship;
+  /** Notes on members of one class, one below the other on the same side. */
+  stack?: Array<{ note: DiagramNote; box: NoteBox }>;
 }
+
+/** Gap below each note of a stack. */
+const STACK_GAP = 10;
 
 export interface NoteNodes {
   nodes: NodeNote[];
@@ -208,6 +215,22 @@ export function noteNodes(
   const [first, second] = direction === 'LR' ? ['top', 'bottom'] : ['left', 'right'];
   notes.forEach((note, i) => {
     const ends = note.target === undefined ? note.connections : [note.target];
+    if (note.member !== undefined && note.target !== undefined && note.link === undefined && known(note.target)) {
+      const id = `notes:${note.target}:${note.side}`;
+      const box = buildNote(note.text, note.color);
+      const own = out.nodes.find((n) => n.id === id);
+      if (own) {
+        own.stack!.push({ note, box });
+        own.box = { ...own.box, w: Math.max(own.box.w, box.w), h: own.box.h + box.h + STACK_GAP };
+        return;
+      }
+      const early = note.side === before || note.side === first;
+      const arrow = note.side === first || note.side === second ? '.' : '..';
+      const tip = early ? plainLink(id, note.target, arrow) : plainLink(note.target, id, arrow);
+      out.rels.push(tip);
+      out.nodes.push({ id, note, parentId: parentOf(note), box: { ...box, h: box.h + STACK_GAP }, tip, stack: [{ note, box }] });
+      return;
+    }
     if (note.link !== undefined || note.member !== undefined || !ends.every(known)) {
       out.rest.push(note);
       return;
@@ -248,12 +271,27 @@ export function withLineNotes(
 /** Draws the notes; their lines that became tips are in `tips` and need no drawing. */
 export function drawNoteNodes(
   nodes: NodeNote[], drawable: DrawableEdge[], rectOf: (id: string) => Rect, isBox: (id: string) => boolean,
+  /** Where the text of a member is. */
+  memberAt: (id: string, member: string) => Rect | undefined = () => undefined,
 ): { shapes: Shape[]; tips: Set<DrawableEdge> } {
   const shapes: Shape[] = [];
   const tips = new Set<DrawableEdge>();
-  for (const { id, box, tip } of nodes) {
+  for (const { id, box, tip, stack } of nodes) {
     const own = rectOf(id);
     const edge = tip && drawable.find((e) => e.rel === tip);
+    if (stack) {
+      if (edge) tips.add(edge);
+      let y = own.y;
+      for (const { note, box: sheet } of stack) {
+        const on = memberAt(note.target!, note.member!) ?? rectOf(note.target!);
+        const after = own.x + own.w / 2 > on.x + on.w / 2;
+        shapes.push(...sheet.draw(
+          own.x, y, { x: after ? on.x + on.w : on.x, y: on.y + on.h / 2 }, undefined,
+          { x: after ? own.x - 1 : own.x + sheet.w + 1, y: y + sheet.h / 2 }));
+        y += sheet.h + STACK_GAP;
+      }
+      continue;
+    }
     const other = tip && (tip.source === id ? tip.target : tip.source);
     const to = other !== undefined && !isBox(other) ? rectOf(other) : undefined;
     const near = to && edge && edge.waypoints.length === 0

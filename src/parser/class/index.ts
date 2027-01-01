@@ -337,7 +337,8 @@ export function parseClass(source: string, styling = source): ClassAst {
         if (link) {
           entries.push({ key: link[1]!, value: '' });
           const rel = parseRelationship(`"${id}" ${link[2]} ${link[3]}`);
-          if (rel) links.push(rel);
+          // The mark at the start of the line is not drawn.
+          if (rel) links.push({ ...rel, sourceMember: link[1]!, sourceMarker: 'none' });
         } else if (cut > 0) entries.push({ key: row.slice(0, cut).trim(), value: row.slice(cut + 2).trim() });
       }
       declare({
