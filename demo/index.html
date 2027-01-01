@@ -34,6 +34,20 @@
       h1 { margin: 0 0 .15rem; font-size: 1.05rem; }
       header p { margin: 0; color: var(--muted); font-size: .8rem; }
 
+      .auto-compare { flex: 0 0 auto; font-size: .8rem; cursor: pointer; }
+      .compare-btn {
+        padding: .45rem .8rem;
+        background: #fff;
+        border: 1px solid #7aa7ff;
+        border-radius: 4px;
+        font: inherit;
+        font-size: 13px;
+        color: #222;
+        cursor: pointer;
+      }
+      .compare-btn:hover { background: var(--hover); }
+      .compare-hint { margin: .4rem 0 0; color: var(--muted); font-size: 11px; text-align: center; }
+
       /* Sidebar — just kind buttons */
       #kinds-sidebar {
         grid-row: 2 / 3;
@@ -206,6 +220,7 @@
           grid-template-columns: 1fr;
           grid-template-rows: auto auto 1fr;
         }
+        header { flex-direction: column; gap: .4rem; }
         #kinds-sidebar { grid-row: 2 / 3; grid-column: 1 / -1; max-height: 160px; flex-direction: row; flex-wrap: wrap; }
         .kind-btn { width: auto; }
         #gallery { grid-row: 3 / 4; grid-column: 1 / -1; }
@@ -221,8 +236,17 @@
     <header>
       <div>
         <h1>puml-canvas-js</h1>
-        <p>Pipeline: source → lexer → parser → AST → layout → scene → renderer (SVG)</p>
+        <p>
+          PlantUML diagrams drawn in your browser, without a server.
+          An independent project, not affiliated with PlantUML; some drawings still differ from the official ones.
+          <a href="https://github.com/battlecook/puml-canvas-js">GitHub</a> ·
+          <a href="https://www.npmjs.com/package/puml-canvas-js">npm</a>
+        </p>
       </div>
+      <label class="auto-compare" title="Sends the text of each diagram, also while you edit it, to plantuml.com.">
+        <input type="checkbox" id="auto-compare" />
+        Always compare with plantuml.com
+      </label>
     </header>
     <aside id="kinds-sidebar" aria-label="Diagram kinds"></aside>
     <main id="gallery" aria-label="Examples gallery"></main>

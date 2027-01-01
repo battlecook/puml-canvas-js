@@ -67,6 +67,11 @@ const KIND_ORDER: ReadonlyArray<KindEntry> = [
 
 const sidebarEl = document.getElementById('kinds-sidebar') as HTMLElement;
 const galleryEl = document.getElementById('gallery') as HTMLElement;
+const autoCompareEl = document.getElementById('auto-compare') as HTMLInputElement;
+
+// The published page asks plantuml.com only when the visitor wants it: that spares their
+// server, and text typed here stays in the browser. On a developer's machine it always asks.
+autoCompareEl.checked = ['localhost', '127.0.0.1'].includes(location.hostname);
 
 let activeKindBtn: HTMLButtonElement | null = null;
 
@@ -95,6 +100,26 @@ function draw(target: HTMLElement, source: string, includes: Record<string, stri
     pre.textContent = err instanceof Error ? err.message : String(err);
     target.appendChild(pre);
   }
+}
+
+/** Shows the official drawing, or a button that asks for it. */
+function offerOriginal(target: HTMLElement, source: () => string): void {
+  if (autoCompareEl.checked) {
+    renderOriginal(target, source());
+    return;
+  }
+  originalTokens.delete(target);
+  const box = document.createElement('div');
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'compare-btn';
+  btn.textContent = 'Compare with plantuml.com';
+  btn.addEventListener('click', () => renderOriginal(target, source()));
+  const hint = document.createElement('p');
+  hint.className = 'compare-hint';
+  hint.textContent = 'Sends this text to plantuml.com';
+  box.append(btn, hint);
+  target.replaceChildren(box);
 }
 
 // Loads the reference rendering for `source` from the official PlantUML server into
@@ -183,7 +208,7 @@ function buildGalleryCard(sample: Sample): HTMLElement {
   const preview = makePane('gallery-preview', 'puml-canvas-js', 'Rendering…');
   body.appendChild(preview.column);
 
-  const original = makePane('gallery-original', 'plantuml.com (original)', 'Loading plantuml.com…');
+  const original = makePane('gallery-original', 'plantuml.com (original)', '');
   body.appendChild(original.column);
 
   card.appendChild(body);
@@ -197,7 +222,7 @@ function buildGalleryCard(sample: Sample): HTMLElement {
     debounceHandle = window.setTimeout(() => {
       debounceHandle = undefined;
       renderInto(preview.pane, ta.value);
-      renderOriginal(original.pane, ta.value);
+      offerOriginal(original.pane, () => ta.value);
     }, 200);
   });
 
@@ -205,7 +230,7 @@ function buildGalleryCard(sample: Sample): HTMLElement {
   // Using requestAnimationFrame keeps the UI responsive when a kind has many samples.
   requestAnimationFrame(() => {
     renderInto(preview.pane, sample.source);
-    renderOriginal(original.pane, sample.source);
+    offerOriginal(original.pane, () => ta.value);
   });
 
   return card;
@@ -250,5 +275,14 @@ function buildSidebar(): void {
   });
   sidebarEl.replaceChildren(frag);
 }
+
+// Apply the choice to the cards on the page.
+autoCompareEl.addEventListener('change', () => {
+  galleryEl.querySelectorAll<HTMLElement>('.gallery-card').forEach((card) => {
+    const ta = card.querySelector<HTMLTextAreaElement>('.gallery-source');
+    const pane = card.querySelector<HTMLElement>('.gallery-original');
+    if (ta && pane) offerOriginal(pane, () => ta.value);
+  });
+});
 
 buildSidebar();

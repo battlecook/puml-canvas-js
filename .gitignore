@@ -8,3 +8,4 @@ coverage/
 .vscode/
 .claude/
 tools/.puml-cache/
+site/

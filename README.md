@@ -4,6 +4,9 @@ A native JavaScript / TypeScript implementation of [PlantUML](https://plantuml.c
 diagram rendering for the browser. No Java, no WASM, no server round-trip — parse
 PlantUML text and render to SVG directly.
 
+**[Live demo](https://battlecook.github.io/puml-canvas-js/)** — examples of every diagram type,
+editable in the browser, with a button to compare each with plantuml.com.
+
 - **15 diagram types** supported (Sequence, Class, Activity, Use case, State,
   Component, Deployment, Object, Mindmap, WBS, Gantt, JSON, YAML, EBNF, Regex, DOT, Ditaa, Math, Chronology).
 - **Zero runtime dependencies**. About 250 KB gzipped.
@@ -12,15 +15,6 @@ PlantUML text and render to SVG directly.
 - Works in any DOM-capable environment (browser, jsdom).
 
 ## Install
-
-> Not yet on npm. Until first release, clone the repo:
->
-> ```bash
-> git clone https://github.com/battlecook/puml-canvas-js
-> cd puml-canvas-js && npm install
-> ```
-
-When published:
 
 ```bash
 npm install puml-canvas-js
@@ -219,8 +213,9 @@ differences from upstream PlantUML.
 
 ```bash
 npm install
-npm run dev          # demo page with all 14 diagram samples
-npm test             # vitest (263 tests)
+npm run dev          # demo page with samples of every diagram type
+npm run build:demo   # the same page as static files in site/
+npm test             # vitest
 npm run typecheck    # strict TS
 npm run build        # library bundle to dist/
 
@@ -228,7 +223,7 @@ UPDATE_GOLDENS=1 npm test   # refresh golden SVG snapshots after intentional cha
 ```
 
 The demo page (`/demo`) provides a side-by-side editor with sample buttons
-for every diagram type.
+for every diagram type. Every push to `main` publishes it to GitHub Pages.
 
 ## Architecture
 
