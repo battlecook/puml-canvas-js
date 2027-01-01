@@ -168,12 +168,7 @@ export function orderRanks(graph: Graph): number[][] {
       ...fixed[u]![side].map(([v, w]): [number, number] => [outside(v), w]),
     ];
     const crossed = (a: number, b: number): number => {
-      let sum = 0;
-      for (const side of ['up', 'down'] as const) {
-        const right = seats(b, side);
-        for (const [p, w] of seats(a, side)) for (const [q, x] of right) if (p > q) sum += w * x;
-      }
-      return sum;
+      return overtakes(seats(a, 'up'), seats(b, 'up')) + overtakes(seats(a, 'down'), seats(b, 'down'));
     };
     const byPlace = (a: [number, number], b: [number, number]): number => a[0] - b[0];
     /** Lines from outside count among each other and with those inside. */
@@ -208,15 +203,8 @@ export function orderRanks(graph: Graph): number[][] {
       let next = 0;
       return list.flatMap((x) => (x.k < 0 ? x : moving[next++]!).b);
     };
-    const median = (u: number, side: 'up' | 'down'): number => {
-      const p = seats(u, side).flatMap(([at, w]) => Array<number>(Math.min(w, FRAME)).fill(at)).sort((a, b) => a - b);
-      if (p.length === 0) return -1;
-      const m = p.length >> 1;
-      if (p.length % 2 === 1) return p[m]!;
-      if (p.length === 2) return (p[0]! + p[1]!) / 2;
-      const [left, right] = [p[m - 1]! - p[0]!, p[p.length - 1]! - p[m]!];
-      return left + right === 0 ? (p[m - 1]! + p[m]!) / 2 : (p[m - 1]! * right + p[m]! * left) / (left + right);
-    };
+    const median = (u: number, side: 'up' | 'down'): number =>
+      middle(seats(u, side).flatMap(([at, w]) => Array<number>(Math.min(w, FRAME)).fill(at)));
     const exchange = (rows: number[][], even: boolean): void => {
       for (let again = true, n = 0; again && n < 50; n++) {
         again = false;
@@ -323,7 +311,103 @@ export function orderRanks(graph: Graph): number[][] {
     for (const c of children) arrange(c);
   };
   arrange(-1);
-  return Array.from({ length: count }, (_, r) => flatten(-1, r).filter((v): v is number => v !== 'here'));
+  const rows = Array.from({ length: count }, (_, r) => flatten(-1, r).filter((v): v is number => v !== 'here'));
+  return parents.length > 0 ? orderAgain(graph, rows) : rows;
+}
+
+/**
+ * Once more over all ranks as a whole, when every vertex knows where the others
+ * are. Clusters, and what is beside them, keep their places.
+ */
+function orderAgain(graph: Graph, given: number[][]): number[][] {
+  const { vertices, segments, flats } = graph;
+  const near: Near[] = vertices.map(() => ({ up: [], down: [] }));
+  for (const s of segments) {
+    near[s.from]!.down.push([s.to, s.weight]);
+    near[s.to]!.up.push([s.from, s.weight]);
+  }
+  const after = vertices.map(() => new Set<number>());
+  for (const f of flats) if (!leads(after, f.to, f.from)) after[f.from]!.add(f.to);
+  const fixed = (a: number, b: number): boolean => vertices[a]!.home !== vertices[b]!.home || leads(after, a, b);
+
+  const pos = new Array<number>(vertices.length).fill(0);
+  const settle = (row: number[]): void => row.forEach((v, i) => { pos[v] = i; });
+  const seats = (v: number, side: 'up' | 'down'): Array<[number, number]> => near[v]![side].map(([o, w]) => [pos[o]!, w]);
+  const crossed = (a: number, b: number): number =>
+    overtakes(seats(a, 'up'), seats(b, 'up')) + overtakes(seats(a, 'down'), seats(b, 'down'));
+  const crossings = (rows: number[][]): number => rows.reduce((sum, row) =>
+    sum + inversions(row.flatMap((v) => seats(v, 'down').sort((a, b) => a[0] - b[0]))), 0);
+
+  const exchange = (rows: number[][], even: boolean): void => {
+    for (let more = true, n = 0; more && n < 50; n++) {
+      more = false;
+      for (const row of rows) {
+        for (let i = 0; i + 1 < row.length; i++) {
+          const [a, b] = [row[i]!, row[i + 1]!];
+          if (fixed(a, b)) continue;
+          const [now, then] = [crossed(a, b), crossed(b, a)];
+          if (then > now || then === now && (!even || now === 0)) continue;
+          [row[i], row[i + 1]] = [b, a];
+          [pos[a], pos[b]] = [i + 1, i];
+          if (then < now) more = true;
+        }
+      }
+    }
+  };
+  /** By the middle of the lines; what has none stays, and nothing passes what it must not. */
+  const sort = (row: number[], side: 'up' | 'down', turnEqual: boolean): void => {
+    const keys = new Map(row.map((v) => [v, middle(seats(v, side).map((x) => x[0]))] as const));
+    for (let pass = 0; pass < row.length; pass++) {
+      let last = -1;
+      for (let i = 0; i < row.length; i++) {
+        const b = row[i]!;
+        if (keys.get(b)! < 0) continue;
+        if (last >= 0) {
+          const a = row[last]!;
+          const between = row.slice(last + 1, i);
+          const free = !fixed(a, b) && between.every((v) => !fixed(a, v) && !fixed(v, b));
+          const more = keys.get(a)! - keys.get(b)!;
+          if (free && (more > 0 || turnEqual && more === 0)) [row[last], row[i]] = [b, a];
+        }
+        last = i;
+      }
+    }
+    settle(row);
+  };
+
+  const rows = given.map((row) => [...row]);
+  rows.forEach(settle);
+  let best = { rows: given, crossings: crossings(rows) };
+  for (let n = 0, idle = 0; n < ROUNDS && idle < PATIENCE && best.crossings > 0; n++) {
+    const down = n % 2 === 0;
+    for (let k = 1; k < rows.length; k++) sort(rows[down ? k : rows.length - 1 - k]!, down ? 'up' : 'down', down);
+    exchange(rows, true);
+    const now = crossings(rows);
+    idle = now < best.crossings * ENOUGH ? 0 : idle + 1;
+    if (now <= best.crossings) best = { rows: rows.map((row) => [...row]), crossings: now };
+  }
+  const end = best.rows.map((row) => [...row]);
+  end.forEach(settle);
+  if (best.crossings > 0) exchange(end, false);
+  return end;
+}
+
+/** The weight of the lines of `a` that cross those of `b` while `a` is on the left. */
+function overtakes(a: Array<[number, number]>, b: Array<[number, number]>): number {
+  let sum = 0;
+  for (const [p, w] of a) for (const [q, x] of b) if (p > q) sum += w * x;
+  return sum;
+}
+
+/** The weighted median of the places lines lead to, -1 without any. */
+function middle(places: number[]): number {
+  const p = places.sort((a, b) => a - b);
+  if (p.length === 0) return -1;
+  const m = p.length >> 1;
+  if (p.length % 2 === 1) return p[m]!;
+  if (p.length === 2) return (p[0]! + p[1]!) / 2;
+  const [left, right] = [p[m - 1]! - p[0]!, p[p.length - 1]! - p[m]!];
+  return left + right === 0 ? (p[m - 1]! + p[m]!) / 2 : (p[m - 1]! * right + p[m]! * left) / (left + right);
 }
 
 function leads(after: Array<Set<number>>, from: number, to: number): boolean {

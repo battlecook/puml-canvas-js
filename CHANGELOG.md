@@ -26,6 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   take no room of their own.
 - Elements that could stand anywhere between their neighbours stand where PlantUML puts them: halfway, one after the
   other, in whole pixels, worked out from the bottom in `left to right direction`.
+- Fewer crossing lines in diagrams with packages: the order is improved once more over the whole page. What stands
+  between elements of one package, and packages with lines both ways, are above or below as in PlantUML.
 - Packages keep the order of the source when lines lead up in them, and turn round when lines from outside ask for
   it. Level lines that other lines contradict (`a --> b`, `a -> e`, `b -> e`) put the element where PlantUML does.
 - Lines to a package end at its body, not at the height of its tab. The class of `(A, B) .. C` stands beside a line

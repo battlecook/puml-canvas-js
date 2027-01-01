@@ -520,7 +520,9 @@ function assignRanks(
     const links: Link[] = [];
     const soft: Link[] = [];
     let extra = unit.size;
-    for (const l of here) {
+    // Of equally good ranks those count that come of taking lines out of elements first, then out of cluster by cluster.
+    const source = (l: Line): number => (alone(l.from) ? -1 : chains[l.from]![depth + 1]!);
+    for (const l of [...here].sort((p, q) => source(p) - source(q))) {
       const [a, b] = [find(unitOf[l.from]!), find(unitOf[l.to]!)];
       if (a === b) continue;
       if (alone(l.from) && alone(l.to)) {

@@ -37,3 +37,29 @@ describe('level lines that others contradict', () => {
     }
   });
 });
+
+describe('elements between those of one package', () => {
+  const rel = (s: string): string[] => s.split(' ').map((p) => `${p[0]} --> ${p[1]}`);
+  const pack = (name: string, names: string): string[] => [`package ${name} {`, ...boxes(names), '}'];
+  it('stand above it only between two of the same rank', () => {
+    const level = places(...pack('M', 'a b'), ...boxes('x'), ...rel('ax xb'));
+    expect(level.x!.y).toBeLessThan(level.a!.y - 30);
+    const chain = places(...pack('M', 'a b'), ...boxes('x y'), ...rel('ax xy yb'));
+    expect(chain.x!.y).toBeGreaterThan(chain.a!.y + 30);
+    const beside = places(...pack('M', 'a c'), ...boxes('x'), ...rel('ac ax xc'));
+    expect(beside.x!.y).toBeCloseTo(beside.c!.y, 0);
+  });
+
+  it('packages with lines both ways stand in the order of the source', () => {
+    for (const lines of ['ax yb', 'yb ax']) {
+      const at = places(...pack('N', 'x y'), ...pack('M', 'a b'), ...rel(lines));
+      expect(at.x!.y).toBeLessThan(at.a!.y - 30);
+    }
+  });
+
+  it('avoids crossings between what two packages hold', () => {
+    const at = places(...pack('P1', 'h i f e'), ...pack('P2', 'a b d'), ...rel('bh ah bi ad ab bf de'));
+    expect(at.d!.x).toBeLessThan(at.b!.x);
+    expect(at.e!.x).toBeLessThan(at.i!.x);
+  });
+});
