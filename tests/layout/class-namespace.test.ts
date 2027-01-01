@@ -13,10 +13,9 @@ describe('class layout — namespace package frames', () => {
         '@enduml',
       ].join('\n'),
     );
-    const rects = scene.children.filter((s) => s.type === 'rect');
-    // Two nested package frames + the inner class box (and possibly section
-    // backgrounds depending on members) — at minimum three rectangles.
-    expect(rects.length).toBeGreaterThanOrEqual(3);
+    // Two nested package frames with a tab, and the inner class box.
+    expect(scene.children.filter((s) => s.type === 'path' && s.d.endsWith('Z'))).toHaveLength(2);
+    expect(scene.children.filter((s) => s.type === 'rect')).toHaveLength(1);
     const texts = scene.children
       .filter((s) => s.type === 'text')
       .map((s) => (s as { text: string }).text);

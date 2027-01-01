@@ -27,20 +27,23 @@ const headerHeight = (title: Title): number => Math.max(16, title.text.h) + 6;
 
 export function packageFrame(pkg: ClassPackage): ClusterFrame {
   const title = titleOf(pkg);
+  const empty = { w: title.text.w + 20, h: title.text.h * 2 + 20 };
   return {
     minWidth: title.text.w + 16,
     // Up to the padding every cluster has.
     header: title.text.h + 2.7,
-    draw: (pos, size) => drawFrame(pkg, title, pos, size),
+    empty,
+    // Without anything in it, it is drawn like a class.
+    draw: (pos, size) => drawFrame(pkg, title, pos, size, size.w === empty.w && size.h === empty.h),
   };
 }
 
-function drawFrame(pkg: ClassPackage, { text: title, look }: Title, pos: Position, size: BoxSize): Shape[] {
+function drawFrame(pkg: ClassPackage, { text: title, look }: Title, pos: Position, size: BoxSize, empty: boolean): Shape[] {
   const { x, y } = pos;
   const { w, h } = size;
-  const line: Style = { fill: 'none', stroke: look.stroke ?? '#000', strokeWidth: look.lineWidth ?? 1.5 };
-  const style: Style = { ...line, fill: pkg.color ?? look.fill ?? 'none' };
-  const round = radiusOf(look, 0);
+  const line: Style = { fill: 'none', stroke: look.stroke ?? (empty ? '#181818' : '#000'), strokeWidth: look.lineWidth ?? (empty ? 0.5 : 1.5) };
+  const style: Style = { ...line, fill: pkg.color ?? look.fill ?? (empty ? '#F1F1F1' : 'none') };
+  const round = radiusOf(look, 2.5);
   const corners = round > 0 ? { rx: round, ry: round } : {};
   const head = headerHeight({ text: title, look });
   const centered = title.draw(x + w / 2, y + head / 2 + 3, 'middle');

@@ -30,6 +30,7 @@ export function drawLayeredEdge(
     centers: Map<string, NodeCenter>;
     style: EdgeStyle;
     lateralOffset?: number;
+    lane?: { index: number; count: number };
     /** Waypoint with room for the label on its right. */
     labelPoint?: string;
     /** Where an end aims if not at the middle of its box. */
@@ -60,7 +61,7 @@ export function drawLayeredEdge(
 ): Shape[] {
   const { fromId, toId, waypoints, rel, positions, sizes, centers, style } = params;
   if (rel.lineStyle === 'hidden') return [];
-  const lateralOffset = params.lateralOffset ?? 0;
+  const lateralOffset = params.lane ? 0 : params.lateralOffset ?? 0;
   const curve = params.curve ?? 'straight';
 
   const sPos = positions.get(fromId);
@@ -117,15 +118,19 @@ export function drawLayeredEdge(
     { ...sPos, ...sSize }, { ...tPos, ...tSize }, wpVec,
     [!params.ellipses?.has(fromId) && !params.diamonds?.has(fromId), !params.ellipses?.has(toId) && !params.diamonds?.has(toId)],
     lateralOffset) : [];
-  const bowed = lateralOffset !== 0 && route.length === 0;
-  const start = route[0] ?? rawStart;
-  const end = route[route.length - 1] ?? rawEnd;
+  const laned = params.lane && waypoints.length === 0 && route.length === 0
+    ? lanePoints(params.lane, Boolean(rel.label || rel.note), [
+      [sPos, sSize, params.diamonds?.has(fromId) ?? false], [tPos, tSize, params.diamonds?.has(toId) ?? false],
+    ]) : undefined;
+  const bowed = (lateralOffset !== 0 || laned !== undefined) && route.length === 0;
+  const start = route[0] ?? laned?.[0] ?? rawStart;
+  const end = route[route.length - 1] ?? laned?.[laned.length - 1] ?? rawEnd;
   const qualifiers = [
     drawQualifier(fromId === rel.source ? rel.sourceQualifier : rel.targetQualifier, start, sPos, sSize, style),
     drawQualifier(fromId === rel.source ? rel.targetQualifier : rel.sourceQualifier, end, tPos, tSize, style),
   ].flat();
 
-  const original: Vec[] = route.length > 0 ? route : bowed
+  const original: Vec[] = route.length > 0 ? route : laned ? [start, ...laned.slice(1, -1), end] : bowed
     ? separatedSplinePoints([start, ...wpVec, end], lateralOffset)
     : [start, ...wpVec, end];
 
@@ -262,10 +267,10 @@ export function drawLayeredEdge(
   }
 
   if (startMult) {
-    shapes.push(multLabel(startMult, original[0]!, original[1]!, 0.18, style));
+    shapes.push(...multLabels(startMult, original[0]!, original[1]!, 0.18, style));
   }
   if (endMult) {
-    shapes.push(multLabel(endMult, original[original.length - 1]!, original[original.length - 2]!, 0.18, style));
+    shapes.push(...multLabels(endMult, original[original.length - 1]!, original[original.length - 2]!, 0.18, style));
   }
 
   return shapes;
@@ -494,6 +499,24 @@ export function computeLateralOffsets<E extends { fromId: string; toId: string; 
     }
   }
   return out;
+}
+
+/** Several lines between neighbours within a rank, one above the other. */
+const LANES = { unnamed: 31, named: 14.7 };
+
+function lanePoints(
+  { index, count }: { index: number; count: number }, named: boolean, ends: Array<[Position, BoxSize, boolean]>,
+): Vec[] {
+  // Without labels they share the height from the bottom up, with labels the first is straight.
+  const way = named ? (index % 2 === 1 ? 1 : -1) * Math.ceil(index / 2) * LANES.named : LANES.unnamed * (0.5 - index / (count - 1));
+  const leftFirst = ends[0]![0].x < ends[1]![0].x;
+  const [start, end] = ends.map(([pos, size, diamond], k) => {
+    const off = Math.sign(way) * Math.min(Math.abs(way), size.h * (diamond ? 0.2 : 0.33));
+    const reach = size.w / 2 * (diamond ? 1 - Math.abs(off) / (size.h / 2) : 1);
+    return { x: pos.x + size.w / 2 + ((k === 0) === leftFirst ? reach : -reach), y: pos.y + size.h / 2 + off };
+  }) as [Vec, Vec];
+  if (Math.abs(way) < 0.5) return [start, end];
+  return [start, { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 + Math.sign(way) * (named ? 5.5 : 3) }, end];
 }
 
 /**
@@ -800,6 +823,19 @@ function drawQualifier(text: string | undefined, at: Vec, pos: Position, size: B
       type: 'text', x: x + w / 2, y: y + h / 2, text, anchor: 'middle', baseline: 'middle',
       font: { family: style.fontFamily, size: 14, color: '#000' },
     },
+  ];
+}
+
+/** A name and a number (`"owner"/1`) stand on both sides of the line. */
+function multLabels(text: string, near: Vec, far: Vec, t: number, style: EdgeStyle): Shape[] {
+  const [first, second, more] = text.split('\n');
+  const own = multLabel(text, near, far, t, style);
+  if (!style.labelBeside || second === undefined || more !== undefined || own.type !== 'text') return [own];
+  const flat = own.baseline === 'alphabetic';
+  return [
+    { ...own, y: flat ? own.y : near.y + Math.sign(far.y - near.y) * 14, text: first! },
+    flat ? { ...own, y: near.y + 15, text: second }
+      : { ...own, x: near.x + 2, y: near.y + Math.sign(far.y - near.y) * 14, text: second, anchor: 'start' },
   ];
 }
 

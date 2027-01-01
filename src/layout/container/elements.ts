@@ -121,6 +121,9 @@ interface Inset {
   b: number;
 }
 
+/** Of the corners of most shapes. */
+const ROUND = 2.5;
+
 /** Room an outline needs around its text. */
 function inset(kind: ContainerNode['nodeKind']): Inset {
   const i = { l: PAD_X, t: PAD_Y, r: PAD_X, b: PAD_Y };
@@ -159,7 +162,7 @@ function outline(kind: ContainerNode['nodeKind'], x: number, y: number, w: numbe
       }, { type: 'polyline', points: [[ix + 6, iy], [ix + 6, iy + 6], [ix + 12, iy + 6]], style: line }];
     }
     case 'file': return [
-      { type: 'polygon', points: [[x, y], [r - 10, y], [r, y + 10], [r, b], [x, b]], style },
+      roundedPolygon([[x, y], [r - 10, y], [r, y + 10], [r, b], [x, b]], [[x, y], [r, b], [x, b]], round, style),
       { type: 'polyline', points: [[r - 10, y], [r - 10, y + 10], [r, y + 10]], style: line },
     ];
     case 'node': {
@@ -232,7 +235,6 @@ function outline(kind: ContainerNode['nodeKind'], x: number, y: number, w: numbe
     }
     case 'usecase': return [{ type: 'ellipse', cx: x + w / 2, cy: y + h / 2, rx: w / 2, ry: h / 2, style }];
     case 'storage': return [rect(35)];
-    case 'card': return [rect(round || 3)];
     case 'label': return [];
     case 'folder': case 'package': {
       const [tab, th] = [46, 21];
@@ -438,6 +440,7 @@ function build(source: ContainerNode, opts: ElementOptions): Element {
   }
 
   const kind = shapeOf(node, opts);
+  if (kind === 'package' && !node.labelBlocks && stereo.h === 0) return emptyPackage(node, font);
   const pad = inset(kind);
   let w = Math.max(body.w, stereo.w) + pad.l + pad.r;
   let h = body.h + stereo.h + pad.t + pad.b;
@@ -453,7 +456,7 @@ function build(source: ContainerNode, opts: ElementOptions): Element {
       const top = around ? y + around.top : y + pad.t + (kind === 'person' ? personHead(w, h) : 0);
       const cut = Math.min(node.diagonal ?? 0, w / 2, h / 2);
       const shapes = cut > 0 && kind === 'rectangle' ? [octagon(x, y, w, h, cut, styleOf(node, FILL, 0.5))]
-        : outline(kind, x, y, w, h, styleOf(node, FILL, 0.5), node.round ?? (kind === 'component' || kind === 'rectangle' ? 2.5 : 0));
+        : outline(kind, x, y, w, h, styleOf(node, FILL, 0.5), node.round ?? ROUND);
       if (kind === 'usecase' && node.business) {
         shapes.push({ type: 'line', ...businessChord(x, y, w, h), style: styleOf(node, FILL, 0.5) });
       }
@@ -463,6 +466,24 @@ function build(source: ContainerNode, opts: ElementOptions): Element {
         ...(node.labelBlocks
           ? (body as BlockText).drawIn(x, w, pad, top + stereo.h)
           : ink(kind === 'usecase' ? body.drawCentered(cx, top + stereo.h + body.h / 2) : body.draw(cx, top + stereo.h + body.h / 2, 'middle'), node)),
+      ], node);
+    },
+  };
+}
+
+/** A package without anything in it has its name on the tab. */
+function emptyPackage(node: ContainerNode, font: number): Element {
+  const name = richText(node.name, font, !isPlain(node));
+  const [tab, tabH] = [name.w + 18, name.h + 6];
+  return {
+    size: { w: tab + 24, h: tabH + 17 },
+    draw: ({ x, y }) => {
+      const style = styleOf(node, FILL, 0.5);
+      const [r, b] = [x + tab + 24, y + tabH + 17];
+      return tint([
+        folder([[x, y], [x + tab, y], [x + tab + 7, y + tabH], [r, y + tabH], [r, b], [x, b]], node.round ?? ROUND, style),
+        { type: 'line', x1: x, y1: y + tabH, x2: x + tab + 7, y2: y + tabH, style: { ...style, fill: 'none' } },
+        ...ink(name.draw(x + 10, y + 3 + name.h / 2, 'start'), node),
       ], node);
     },
   };
@@ -623,7 +644,7 @@ export function elementFrame(source: ContainerNode, opts: ElementOptions = {}): 
   const slant = plain ? (all: Shape[]): Shape[] => all : italic;
   const tabbed = kind === 'folder' || kind === 'package';
   const deep = kind === 'cloud' || kind === 'node' || kind === 'stack';
-  const lead = kind === 'database' ? 22 : deep ? 13 : kind === 'person' ? 34 : 2;
+  const lead = kind === 'database' ? 22 : deep || kind === 'component' ? 13 : kind === 'storage' ? 7 : kind === 'person' ? 34 : 2;
   // Ports sit on the top border; keep the title clear of them.
   const ports = node.children.some((c) => c.nodeKind === 'port' || c.nodeKind === 'portin') ? 8 : 0;
   // Up to the padding every cluster has.
@@ -642,19 +663,19 @@ export function elementFrame(source: ContainerNode, opts: ElementOptions = {}): 
       if (tabbed) {
         const tab = Math.min(w - 8, title.w + 7);
         shapes.push(
-          folder([[x, y], [x + tab, y], [x + tab + 7, y + tabH], [x + w, y + tabH], [x + w, y + h], [x, y + h]], node.round ?? 0, style),
+          folder([[x, y], [x + tab, y], [x + tab + 7, y + tabH], [x + w, y + tabH], [x + w, y + h], [x, y + h]], node.round ?? ROUND, style),
           { type: 'line', x1: x, y1: y + tabH, x2: x + tab + 7, y2: y + tabH, style: line },
           ...title.draw(x + 4, y + 2 + title.h / 2, 'start'),
           ...slant(stereo.drawCentered(x + w / 2, y + tabH + 3 + stereo.h / 2)));
       } else if (kind === 'frame') {
         const [tab, th] = [title.w + 10, title.h + 3];
-        shapes.push(...outline('rectangle', x, y, w, h, style, node.round ?? 0),
+        shapes.push(...outline('rectangle', x, y, w, h, style, node.round ?? ROUND),
           { type: 'polyline', points: [[x, y + th], [x + tab - 10, y + th], [x + tab, y + th - 10], [x + tab, y]], style: line },
           ...title.draw(x + 3, y + 1 + title.h / 2, 'start'),
           ...slant(stereo.drawCentered(x + w / 2, y + tabH + 3 + stereo.h / 2)));
       } else {
         const cx = x + (kind === 'node' ? w - 10 : w) / 2;
-        shapes.push(...outline(kind === 'usecase' ? 'rectangle' : kind, x, y, w, h, style, node.round ?? 0),
+        shapes.push(...outline(kind === 'usecase' ? 'rectangle' : kind, x, y, w, h, style, node.round ?? ROUND),
           ...slant(stereo.drawCentered(cx, y + lead + ports + stereo.h / 2)),
           ...ink(title.drawCentered(cx, y + lead + ports + stereo.h + title.h / 2), node));
         if (kind === 'card') shapes.push({ type: 'line', x1: x, y1: y + title.h + stereo.h + 4, x2: x + w, y2: y + title.h + stereo.h + 4, style: line });

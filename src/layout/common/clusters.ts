@@ -32,6 +32,8 @@ export interface ClusterFrame {
   minWidth: number;
   /** Height reserved above the contents. */
   header: number;
+  /** Size when there is nothing in it. */
+  empty?: { w: number; h: number };
   /** Room around the contents of a cluster that no edge enters or leaves. */
   pad?: Insets;
   draw(pos: Position, size: BoxSize): Shape[];
@@ -233,7 +235,7 @@ export function layoutClusters(input: ClusterInput): ClusterLayout {
       const { width: w, height: h } = results.get(key)!;
       inner = { w, h };
     }
-    natural.set(key, {
+    natural.set(key, children.get(key)!.length === 0 && frame.empty ? frame.empty : {
       w: Math.max(inner.w + pad.left + pad.right, frame.minWidth), h: inner.h + frame.header + pad.top + pad.bottom,
       ...(frame.pad ? {} : { inset: { left: 0, top: 0, right: 0, bottom: 0 } }),
     });

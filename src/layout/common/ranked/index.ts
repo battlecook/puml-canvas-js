@@ -219,7 +219,8 @@ export function layoutRanked(input: RankedInput): RankedLayout {
   }
 
   // From left to right the first of a rank is at the bottom, except on the page.
-  const flats = [...lines.filter((l) => l.flat && l.from !== l.to && (home[l.from] === home[l.to] || points.has(l.from) || points.has(l.to))), ...grid.filter((g) => g.flat)]
+  const nested = (a: number, b: number): boolean => a < 0 || b < 0 || chain(a).includes(b) || chain(b).includes(a);
+  const flats = [...given.filter((l) => l.flat && l.from !== l.to && nested(home[l.from]!, home[l.to]!)), ...grid.filter((g) => g.flat)]
     .map(({ from, to }) => (lr && home[from]! < 0 ? { from: to, to: from } : { from, to }));
   const columns = grid.filter((g) => !g.flat);
   const rows = orderRanks({
@@ -270,9 +271,8 @@ export function layoutRanked(input: RankedInput): RankedLayout {
   segments.forEach((g, i) => {
     const mine = wayOf.get(g.line)!;
     if (!named(g.line) || mine.length === 0) return;
-    const right = lines.every((o) => o === g.line || o.flat || o.from !== g.line.from || o.to !== g.line.to || !named(o)
-      || seat.get(wayOf.get(o)![0]!)! < seat.get(mine[0]!)!);
-    if (right) pulls[i]!.weight = pulls[i]!.weight! * (1 + LEAN);
+    const twins = lines.filter((o) => o !== g.line && !o.flat && named(o) && o.from === g.line.from && o.to === g.line.to);
+    if (twins.length > 0 && twins.every((o) => seat.get(wayOf.get(o)![0]!)! < seat.get(mine[0]!)!)) pulls[i]!.weight = pulls[i]!.weight! * (1 + LEAN);
   });
   for (const g of columns) pulls.push({ from: g.from, to: g.to, shift: 0, weight: 1 });
   const aparts: Apart[] = [];
@@ -396,6 +396,8 @@ export function layoutRanked(input: RankedInput): RankedLayout {
     }
     if (l.flat) {
       if (lr) return;
+      const beside = given.filter((o) => o.flat && ((o.from === l.from && o.to === l.to) || (o.from === l.to && o.to === l.from)));
+      if (beside.length > 1) edge.lane = { index: beside.indexOf(l), count: beside.length };
       const [i, j] = [seat.get(l.from)!, seat.get(l.to)!].sort((p, q) => p - q) as [number, number];
       const between = rows[vertices[l.from]!.rank]!.slice(i, j + 1).filter((v) => v < real);
       if (between.length <= 2) return;

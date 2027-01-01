@@ -551,7 +551,10 @@ describe('component diagram — bracketed declarations stay inside containers (B
     // silhouettes). Use their point bounding box as the container region.
     interface Poly { type: 'polygon'; points: Array<[number, number]> }
     const isPoly = (s: Shape): s is Poly & Shape => s.type === 'polygon';
-    const polys = findShape(scene, isPoly);
+    // The corners of a folder are rounded: a closed path.
+    const folders = findShape(scene, (s): s is Extract<Shape, { type: 'path' }> => s.type === 'path' && s.d.endsWith('Z'))
+      .map((s): Poly => ({ type: 'polygon', points: [...s.d.matchAll(/(-?[\d.]+) (-?[\d.]+)/g)].map((m) => [Number(m[1]), Number(m[2])]) }));
+    const polys: Poly[] = [...findShape(scene, isPoly), ...folders];
     const bboxOf = (p: Poly) => {
       const xs = p.points.map((pt) => pt[0]);
       const ys = p.points.map((pt) => pt[1]);
