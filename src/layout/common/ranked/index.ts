@@ -10,7 +10,7 @@ import type { ClassRelationship } from '../../../ast/class.js';
 import { flatGap, isSameRank } from '../rows.js';
 import { anchorOffset, type BoxSize, type Insets, type NodeCenter, type Position } from '../types.js';
 import { orderRanks, type Segment, type Vertex } from './order.js';
-import { AROUND, CLUSTER_GAP, placeRows } from './places.js';
+import { AROUND, CLUSTER_GAP, placeRows, placeRowsBackwards } from './places.js';
 import { shortestWay, type Gate } from './route.js';
 import { breakCycles, rankNodes, type Link } from './ranks.js';
 import type { DrawableEdge } from '../../class/sugiyama.js';
@@ -297,7 +297,7 @@ export function layoutRanked(input: RankedInput): RankedLayout {
     pulls.push({ from: a, to: b, shift: apart, weight: 1 });
   }
 
-  const placed = placeRows({
+  const placed = (lr ? placeRowsBackwards : placeRows)({
     rows, extent: across, ink: boxed.map((s, v) => (lr ? across[v]! : s.ink ?? across[v]!)), passing: names.map((_, v) => v >= real && !labels.has(v)), home, pulls, aparts,
     clusters: input.groups.map((g, c) => ({
       parent: parents[c]!, span: spans[c]!,

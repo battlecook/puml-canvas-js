@@ -24,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `skinparam linetype ortho` (and `splines=ortho` in DOT) leads lines the way PlantUML does: out of any side of a
   box, with the fewest bends, around what is in the way, and evenly spread where several share a passage. Labels
   take no room of their own.
+- Elements that could stand anywhere between their neighbours stand where PlantUML puts them: halfway, one after the
+  other, in whole pixels, worked out from the bottom in `left to right direction`.
 - Packages keep the order of the source when lines lead up in them, and turn round when lines from outside ask for
   it. Level lines that other lines contradict (`a --> b`, `a -> e`, `b -> e`) put the element where PlantUML does.
 - Lines to a package end at its body, not at the height of its tab. The class of `(A, B) .. C` stands beside a line

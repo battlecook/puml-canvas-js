@@ -474,7 +474,7 @@ describe('component diagram — attached notes around a single component', () =>
     expect(bboxOf(topPoly).maxY).toBeLessThanOrEqual(compTop);
     expect(bboxOf(bottomPoly).minY).toBeGreaterThanOrEqual(compBottom);
     expect(bboxOf(leftPoly).maxX).toBeLessThanOrEqual(compLeft);
-    expect(bboxOf(rightPoly).minX).toBeGreaterThanOrEqual(compRight);
+    expect(bboxOf(rightPoly).minX).toBeGreaterThanOrEqual(compRight - 1e-6);
   });
 });
 

@@ -1,4 +1,4 @@
-import { centre, straighten, type Apart, type Pull } from '../straighten.js';
+import { straighten, type Apart, type Pull } from '../straighten.js';
 
 /**
  * Places along the ranks: lines as straight as the order allows, by the network
@@ -42,7 +42,24 @@ export const AROUND = 8;
 /** Frames may reach this far into the margin of the page. */
 export const EDGE = 1;
 const TIGHT = 64;
-const PAGE = 0.05;
+
+/** As `placeRows`, but worked out from the other end; that matters where several places are equally good. */
+export function placeRowsBackwards(input: PlaceInput): ReturnType<typeof placeRows> {
+  const found = placeRows({
+    ...input,
+    rows: input.rows.map((row) => [...row].reverse()),
+    clusters: input.clusters.map((c) => ({ ...c, start: c.end, end: c.start })),
+    pulls: input.pulls.map((p) => ({ ...p, shift: -p.shift })),
+    aparts: input.aparts.map(({ a, b, apart }) => ({ a: b, b: a, apart })),
+    gap: (a, b) => input.gap(b, a),
+    within: (v, c) => {
+      const { start, end } = input.within(v, c);
+      return { start: end, end: start };
+    },
+  });
+  const turn = (x: number): number => found.extent - x;
+  return { center: found.center.map(turn), borders: found.borders.map(([a, b]) => [turn(b), turn(a)]), extent: found.extent };
+}
 
 export function placeRows(input: PlaceInput): { center: number[]; borders: Array<[number, number]>; extent: number } {
   const { rows, extent, home, clusters } = input;
@@ -50,7 +67,6 @@ export function placeRows(input: PlaceInput): { center: number[]; borders: Array
   if (count === 0) return { center: [], borders: [], extent: 0 };
   const left = (c: number): number => count + c * 2;
   const right = (c: number): number => count + c * 2 + 1;
-  const page = [count + clusters.length * 2, count + clusters.length * 2 + 1] as const;
   const aparts: Apart[] = [...input.aparts];
   const pulls: Pull[] = [...input.pulls];
   const chain = (c: number): number[] => {
@@ -90,12 +106,6 @@ export function placeRows(input: PlaceInput): { center: number[]; borders: Array
       if (next === undefined || !chains[next]!.includes(c)) aparts.push({ a: v, b: right(c), apart: room.end + half(v) });
     }
   }));
-  for (const row of rows) {
-    const own = row.filter((v) => !input.passing[v]);
-    if (own.length === 0) continue;
-    const [first, last] = [own[0]!, own[own.length - 1]!];
-    aparts.push({ a: page[0], b: first, apart: half(first) }, { a: last, b: page[1], apart: half(last) });
-  }
   // A cluster may have a rank without anything on it.
   const heads = new Map<number, number[]>();
   clusters.forEach((c, i) => {
@@ -104,7 +114,7 @@ export function placeRows(input: PlaceInput): { center: number[]; borders: Array
       const p = clusters[c.parent]!;
       aparts.push(
         { a: left(c.parent), b: left(i), apart: p.start + p.around }, { a: right(i), b: right(c.parent), apart: p.end + p.around });
-    } else aparts.push({ a: page[0], b: left(i), apart: 0 }, { a: right(i), b: page[1], apart: 0 });
+    }
     pulls.push({ from: left(i), to: right(i), shift: c.least, weight: TIGHT });
     heads.set(c.parent, [...heads.get(c.parent) ?? [], i]);
   });
@@ -125,11 +135,10 @@ export function placeRows(input: PlaceInput): { center: number[]; borders: Array
       }
     }));
   }
-  pulls.push({ from: page[0], to: page[1], shift: 0, weight: PAGE });
-
-  const start = earliest(count + clusters.length * 2 + 2, aparts);
-  const x = straighten(start, pulls, aparts);
-  centre(x, count, pulls, aparts.filter((s) => s.a !== page[0] && s.b !== page[1]));
+  // Whole numbers, so that what looks equal is equal.
+  const whole = aparts.map((s) => ({ ...s, apart: Math.round(s.apart) }));
+  const x = straighten(
+    earliest(count + clusters.length * 2, whole), pulls.map((p) => ({ ...p, shift: Math.round(p.shift) })), whole);
   const own = rows.flat().filter((v) => !input.passing[v]);
   const zero = Math.min(
     ...own.map((v) => x[v]! - input.ink[v]! / 2), ...clusters.map((_, c) => x[left(c)]! + EDGE));

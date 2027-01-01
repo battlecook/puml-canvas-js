@@ -13,10 +13,13 @@ const EPS = 1e-6;
 /** Steps times arcs; beyond that the start is good enough. */
 const BUDGET = 1.5e8;
 
-/** `start` must keep the distances; the links must connect all items. */
+/** Shorter arcs only join what is not joined otherwise; they never hold anything back. */
+const LOOSE = -1e4;
+
+/** `start` must keep the distances. */
 export function straighten(start: number[], pulls: Pull[], aparts: Apart[]): number[] {
   const x = [...start];
-  const arcs: Arc[] = aparts.map((s) => ({ tail: s.a, head: s.b, length: s.apart, weight: 0 }));
+  const arcs: Arc[] = [];
   // One more variable per link, left of both ends: the sum of its arcs is the distance.
   for (const p of pulls) {
     const n = x.length;
@@ -24,6 +27,7 @@ export function straighten(start: number[], pulls: Pull[], aparts: Apart[]): num
     const weight = p.weight ?? 1;
     arcs.push({ tail: n, head: p.from, length: -p.shift, weight }, { tail: n, head: p.to, length: 0, weight });
   }
+  for (const s of aparts) arcs.push({ tail: s.a, head: s.b, length: s.apart, weight: 0 });
   const count = x.length;
   const slack = (e: Arc): number => x[e.head]! - x[e.tail]! - e.length;
 
@@ -40,7 +44,7 @@ export function straighten(start: number[], pulls: Pull[], aparts: Apart[]): num
     reached[from] = 1;
     const queue = [from];
     while (queue.length > 0) {
-      const v = queue.pop()!;
+      const v = queue.shift()!;
       members.push(v);
       for (const e of touching[v]!) {
         const other = e.tail === v ? e.head : e.tail;
@@ -55,7 +59,12 @@ export function straighten(start: number[], pulls: Pull[], aparts: Apart[]): num
   while (members.length < count) {
     let best: Arc | undefined;
     for (const e of arcs) if (reached[e.tail] !== reached[e.head] && (!best || slack(e) < slack(best))) best = e;
-    if (!best) return start;
+    if (!best) {
+      best = { tail: 0, head: reached.indexOf(0), length: LOOSE * 10, weight: 0 };
+      tree.add(best);
+      grow(best.head);
+      continue;
+    }
     const by = reached[best.tail] ? slack(best) : -slack(best);
     for (const v of members) x[v]! += by;
     tree.add(best);
@@ -122,57 +131,31 @@ export function straighten(start: number[], pulls: Pull[], aparts: Apart[]): num
     for (let i = first[v]!; i <= last[v]!; i++) x[order[i]!]! += d;
   };
 
+  // The place in this list stays with what comes in for another arc.
+  const list = [...tree];
+  const far = (e: Arc): number => (up[e.head] === e ? e.head : e.tail);
   const rounds = Math.min(count * 4, Math.floor(BUDGET / (arcs.length + count)));
   let order = survey();
   for (let round = 0; round < rounds; round++) {
-    let worst = -1;
-    for (let v = 1; v < count; v++) if (gain(v) < -EPS && (worst < 0 || gain(v) < gain(worst))) worst = v;
-    if (worst < 0) break;
-    const enter = limit(worst);
+    const at = list.findIndex((e) => gain(far(e)) < -EPS);
+    if (at < 0) break;
+    const v = far(list[at]!);
+    const enter = limit(v);
     if (!enter) break;
-    move(worst, order, slack(enter));
-    tree.delete(up[worst]!);
+    move(v, order, slack(enter));
+    tree.delete(list[at]!);
     tree.add(enter);
+    list[at] = enter;
     order = survey();
   }
-  // Whatever can move freely goes to the middle of its range.
+  // Whatever can move freely goes halfway, each once: what is left for the next ones depends on that.
   if (count * arcs.length < BUDGET) {
-    for (const v of order.slice(1)) {
-      if (Math.abs(gain(v)) > EPS) continue;
+    for (const e of list) {
+      const v = far(e);
+      if (Math.abs(gain(v)) > EPS || e.length < LOOSE) continue;
       const enter = limit(v);
       if (enter) move(v, order, slack(enter) / 2);
     }
   }
   return x.slice(0, start.length);
-}
-
-/** Items that are as good anywhere between two others go halfway, one at a time. */
-export function centre(x: number[], count: number, pulls: Pull[], aparts: Apart[]): void {
-  const ends: Array<Array<{ other: number; shift: number; weight: number }>> = Array.from({ length: count }, () => []);
-  const walls: Array<Array<{ other: number; apart: number; before: boolean }>> = Array.from({ length: count }, () => []);
-  for (const { from, to, shift, weight = 1 } of pulls) {
-    ends[from]?.push({ other: to, shift: -shift, weight });
-    ends[to]?.push({ other: from, shift, weight });
-  }
-  for (const { a, b, apart } of aparts) {
-    walls[a]?.push({ other: b, apart: -apart, before: false });
-    walls[b]?.push({ other: a, apart, before: true });
-  }
-  for (let round = 0; round < 3; round++) {
-    for (let v = 0; v < count; v++) {
-      const want = ends[v]!.map((e) => ({ at: x[e.other]! + e.shift, weight: e.weight })).sort((a, b) => a.at - b.at);
-      if (want.length < 2) continue;
-      const half = want.reduce((sum, w) => sum + w.weight, 0) / 2;
-      let i = 0;
-      for (let sum = want[0]!.weight; sum < half - EPS; sum += want[i]!.weight) i++;
-      const before = want.slice(0, i + 1).reduce((sum, w) => sum + w.weight, 0);
-      if (before > half + EPS) continue;
-      let [low, high] = [want[i]!.at, want[i + 1]!.at];
-      for (const w of walls[v]!) {
-        if (w.before) low = Math.max(low, x[w.other]! + w.apart);
-        else high = Math.min(high, x[w.other]! + w.apart);
-      }
-      if (low <= high) x[v] = (low + high) / 2;
-    }
-  }
 }
