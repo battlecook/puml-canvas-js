@@ -4,7 +4,7 @@
  * cluster stays together; a cluster is one node per rank while the nodes around
  * it are ordered, and is ordered itself afterwards.
  */
-export interface Vertex { rank: number; /** Index of the cluster it is in, -1 outside. */ home: number; /** Place in the source. */ turn: number; /** Only a point of a line on its way. */ passing?: boolean }
+export interface Vertex { rank: number; /** Index of the cluster it is in, -1 outside. */ home: number; /** Place in the source. */ turn: number; /** Only a point of a line on its way. */ passing?: boolean; /** Ahead of others for an upward line to it. */ risen?: boolean }
 /** Between neighbouring ranks, from the upper to the lower one. */
 export interface Segment { from: number; to: number; weight: number }
 export interface Graph {
@@ -68,13 +68,14 @@ export function orderRanks(graph: Graph): number[][] {
       units.push({ rank, vertex, cluster });
     };
     const members = vertices.flatMap((_, i) => (mine[i] ? [i] : []));
-    // In a cluster the clusters in it come first.
+    // In a cluster the clusters in it come first. Clusters keep the order of the source when only an upward line leads to them.
     const turn = (i: number): number => {
-      if (i < graph.leading) return i - LEADING;
       const child = chains[i]![depth];
+      if (i < graph.leading && (child === undefined || !vertices[i]!.risen)) return i - LEADING;
+      if (owner < 0) return i < graph.leading ? vertices[i]!.turn + graph.leading : i;
       return child === undefined ? vertices[i]!.turn : child - graph.parents.length;
     };
-    (owner >= 0 ? members.sort((a, b) => turn(a) - turn(b)) : members).forEach((i) => {
+    members.sort((a, b) => turn(a) - turn(b)).forEach((i) => {
       const child = chains[i]![depth];
       if (child === undefined) add(i, -1, vertices[i]!.rank);
       else if (!children.includes(child)) {
@@ -174,10 +175,14 @@ export function orderRanks(graph: Graph): number[][] {
       }
       return sum;
     };
+    const byPlace = (a: [number, number], b: [number, number]): number => a[0] - b[0];
+    /** Lines from outside count among each other and with those inside. */
     const crossings = (rows: number[][]): number => rows.reduce((sum, row) => {
-      const ends = row.flatMap((u) => seats(u, 'down').sort((a, b) => a[0] - b[0]));
-      const up = row.flatMap((u) => fixed[u]!.up.map(([v, w]): [number, number] => [outside(v), w]).sort((a, b) => a[0] - b[0]));
-      return sum + inversions(ends) + inversions(up);
+      const ends = row.flatMap((u) => seats(u, 'down').sort(byPlace));
+      if (!row.some((u) => fixed[u]!.up.length > 0)) return sum + inversions(ends);
+      const own = row.flatMap((u) => near[u]!.up.map(([o, w]): [number, number] => [pos[o]!, w]).sort(byPlace));
+      const all = row.flatMap((u) => seats(u, 'up').sort(byPlace));
+      return sum + inversions(ends) + inversions(all) - inversions(own);
     }, 0);
 
     /** Blocks in the order of `key`, each in an order its lines allow. */
@@ -277,6 +282,14 @@ export function orderRanks(graph: Graph): number[][] {
         settle(rows);
         if (crossings(rows) > 0) exchange(rows, false);
         improve(rows, FIRST_ROUNDS);
+      }
+      if (owner >= 0 && best!.crossings > 0) {
+        const rows = best!.rows.map((r) => assemble([...r].reverse(), () => -1));
+        settle(rows);
+        const kept = best!;
+        best = undefined;
+        improve(rows, FIRST_ROUNDS);
+        if (best!.crossings >= kept.crossings) best = kept;
       }
       const again = best!.rows.map((r) => [...r]);
       settle(again);

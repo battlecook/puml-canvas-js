@@ -125,6 +125,7 @@ export function layoutRanked(input: RankedInput): RankedLayout {
       .flatMap((r) => (r.direction === 'left' ? [r.target, r.source] : r.direction === 'up' ? [r.target] : [])),
     ...inFlat,
   ]);
+  const level = new Set(input.rels.filter((r) => isSameRank(r)).flatMap((r) => [r.source, r.target]));
   // Then those of rows, those on the page, and cluster by cluster.
   const first = [...ahead, ...loose.flatMap((ids) => {
     const per = Math.ceil(Math.sqrt(ids.length));
@@ -173,7 +174,7 @@ export function layoutRanked(input: RankedInput): RankedLayout {
   const sourceTurn = new Map(input.nodes.map((n, i) => [n.id, i]));
   /** Empty clusters are last. */
   const turnOf = (v: number): number => (sourceTurn.get(names[v]!) ?? 1e9) + (sizes.get(names[v]!)?.inset ? 1e6 : 0);
-  const vertices: Vertex[] = names.map((_, v) => ({ rank: rank[v]! * steps, home: home[v]!, turn: turnOf(v) }));
+  const vertices: Vertex[] = names.map((_, v) => ({ rank: rank[v]! * steps, home: home[v]!, turn: turnOf(v), risen: !level.has(names[v]!) }));
   for (const l of lines) {
     if (rank[l.from]! > rank[l.to]!) [l.from, l.to, l.turned] = [l.to, l.from, !l.turned];
     l.flat = rank[l.from] === rank[l.to];
@@ -504,7 +505,11 @@ function assignRanks(
       if (p !== q && !leads(p, q) && !leads(q, p)) same[Math.max(p, q)] = Math.min(p, q);
     };
     const pinned = (l: Line): boolean => pins[l.from] !== pins[l.to];
-    for (const l of here) if (l.flat && !pinned(l) && alone(l.from) && alone(l.to)) join(unitOf[l.from]!, unitOf[l.to]!);
+    // Lines within a rank join their ends. Where other lines contradict that, they only keep the target from rising above the source.
+    const level = here.filter((l) => l.flat && !pinned(l) && alone(l.from) && alone(l.to));
+    const loosened = contradicted(unit.size, strict, level.map((l) => [unitOf[l.from]!, unitOf[l.to]!]));
+    for (const [i, l] of level.entries()) if (!loosened[i]) join(unitOf[l.from]!, unitOf[l.to]!);
+    const loose = new Set(level.filter((_, i) => loosened[i]));
     for (const g of grid) if (g.flat && unitOf[g.from]! >= 0 && unitOf[g.to]! >= 0 && alone(g.from) && alone(g.to)) join(unitOf[g.from]!, unitOf[g.to]!);
 
     for (const side of ['first', 'last'] as const) {
@@ -519,7 +524,7 @@ function assignRanks(
       const [a, b] = [find(unitOf[l.from]!), find(unitOf[l.to]!)];
       if (a === b) continue;
       if (alone(l.from) && alone(l.to)) {
-        links.push({ from: a, to: b, length: l.length, weight: 1 });
+        links.push({ from: a, to: b, length: l.length, weight: loose.has(l) ? 0 : 1 });
         continue;
       }
       // `extra` is above both ends; it costs more the further `to` is above its place.
@@ -557,6 +562,27 @@ function assignRanks(
   };
   solve(-1);
   return rank;
+}
+
+/** Which of the groups joined by `pairs` have one member above another; for each pair. */
+function contradicted(count: number, strict: Array<{ from: number; to: number }>, pairs: Array<[number, number]>): boolean[] {
+  const group = Array.from({ length: count }, (_, i) => i);
+  const root = (i: number): number => (group[i] === i ? i : (group[i] = root(group[i]!)));
+  for (const [a, b] of pairs) group[root(a)] = root(b);
+  const links = strict.map((l): Link => ({ ...l, length: 1, weight: 1 }));
+  breakCycles(count, links);
+  const next = new Map<number, number[]>();
+  for (const l of links) next.set(root(l.from), [...next.get(root(l.from)) ?? [], root(l.to)]);
+  const around = new Map<number, boolean>();
+  return pairs.map(([a]) => {
+    const start = root(a);
+    if (!around.has(start)) {
+      const seen = new Set(next.get(start) ?? []);
+      for (const v of seen) for (const n of next.get(v) ?? []) seen.add(n);
+      around.set(start, seen.has(start));
+    }
+    return around.get(start)!;
+  });
 }
 
 /** Where the ranks are, and the borders of the clusters across them. */
