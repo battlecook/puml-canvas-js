@@ -700,6 +700,7 @@ export function elementFrame(source: ContainerNode, opts: ElementOptions = {}): 
   return {
     minWidth: Math.max(title.w, stereo.w) + 16,
     header,
+    ...(tabbed ? { tab: { w: title.w + 13, h: title.h + 6 } } : {}),
     draw: ({ x, y }, { w, h }) => {
       // The outline of a folder is stronger than that of other groups.
       const strong = kind === 'package' || kind === 'folder';

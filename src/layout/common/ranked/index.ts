@@ -1,3 +1,4 @@
+import { isOrtho } from '../routes.js';
 import { labelBlock } from '../labels.js';
 /**
  * Layout of elements in clusters in the way of Graphviz's `dot`: ranks for the
@@ -71,7 +72,8 @@ const LEAN = 0.01;
 /** A line between clusters may run upwards, but only if much else gets shorter. */
 const UPWARDS = 10;
 /** Whether something stands next to a line. */
-const named = (l: Line): boolean => Boolean(l.rel.label || l.rel.note);
+/** Lines with room for a label. Labels of level and upright lines get none. */
+const named = (l: Line): boolean => Boolean(l.rel.label || l.rel.note) && !isOrtho();
 
 /** Ranks an arrow spans: one less than its dashes, so `--->` is one longer than `-->`. */
 const rankSpan = (rel: ClassRelationship): number =>

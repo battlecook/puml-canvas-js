@@ -1,4 +1,5 @@
 /** Graphs written in DOT, drawn the way Graphviz does. */
+import { routeOrtho } from '../common/ortho.js';
 import type { ClassRelationship } from '../../ast/class.js';
 import type { DotAst, DotAttrs, DotEdge } from '../../ast/dot.js';
 import type { Scene, Shape } from '../../scene/types.js';
@@ -220,6 +221,23 @@ export function layoutDot(ast: DotAst): Scene {
 
   const drawables: DrawableEdge[] = [...level.drawable.filter((d) => edgeOf.has(d.rel)), ...free.map(straightEdge)];
   const offsets = computeLateralOffsets(drawables);
+  const routes = new Map<DrawableEdge, Vec[]>();
+  if (splines === 'ortho') {
+    const ids = [...nodes.keys()].filter((id) => !nodes.get(id)!.hidden);
+    const index = new Map(ids.map((id, i) => [id, i]));
+    const own = drawables.filter((d) => index.has(d.fromId) && index.has(d.toId));
+    const boxes = ids.map(rectOf);
+    routeOrtho(boxes, own.map((d) => ({ from: index.get(d.fromId)!, to: index.get(d.toId)! }))).forEach((points, i) => {
+      if (points.length < 2) return;
+      // From within the nodes, whose outlines need not be boxes.
+      const inside = (at: Vec, next: Vec, id: string): Vec => {
+        const c = centre(rectOf(id));
+        return at.x === next.x ? { x: at.x, y: c.y } : { x: c.x, y: at.y };
+      };
+      const n = points.length;
+      routes.set(own[i]!, [inside(points[0]!, points[1]!, own[i]!.fromId), ...points.slice(1, -1), inside(points[n - 1]!, points[n - 2]!, own[i]!.toId)]);
+    });
+  }
   for (const d of drawables) {
     const { edge, label, reversed } = edgeOf.get(d.rel)!;
     if (styles(edge.attrs).has('invis')) continue;
@@ -239,14 +257,8 @@ export function layoutDot(ast: DotAst): Scene {
     const atEnd = (id: string): boolean => [id, ...homes.get(id)!.map(packageKey)].some((key) => key === tailKey || key === headKey);
     const others = [...nodes].filter(([id, box]) => !atEnd(id) && !box.hidden).map(([id]) => rectOf(id));
     let points = around([tail.aim, ...via, head.aim], others, lr);
-    if (splines === 'ortho') {
-      points = points.flatMap((p, i) => {
-        const q = points[i + 1];
-        if (!q) return [p];
-        const [mx, my] = [(p.x + q.x) / 2, (p.y + q.y) / 2];
-        return lr ? [p, { x: mx, y: p.y }, { x: mx, y: q.y }] : [p, { x: p.x, y: my }, { x: q.x, y: my }];
-      }).filter((p, i, all) => i === 0 || Math.hypot(p.x - all[i - 1]!.x, p.y - all[i - 1]!.y) > 0.01);
-    }
+    const square = routes.get(d);
+    if (square) points = forward ? square : [...square].reverse();
     const n = points.length;
     const [start, end] = [
       tail.outline.length > 0 ? leave(tail.outline, points[0]!, points[1]!) : points[0]!,
@@ -254,7 +266,7 @@ export function layoutDot(ast: DotAst): Scene {
     ];
     points[0] = start;
     points[n - 1] = end;
-    const offset = offsets.get(d) ?? 0;
+    const offset = square ? 0 : offsets.get(d) ?? 0;
     points = separatedSplinePoints(points, forward ? offset : -offset);
     drawEdge(edge, points, !straight || offset !== 0);
     if (!label) continue;

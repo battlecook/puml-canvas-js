@@ -237,7 +237,7 @@ export function parseClass(source: string, styling = source): ClassAst {
   };
 
   /** Hang an association class off the middle of the line joining `a` and `b`. */
-  const associate = (a: string, b: string, cls: string, arrow: string): void => {
+  const associate = (a: string, b: string, cls: string, arrow: string, first: boolean): void => {
     const at = ast.relationships.findIndex((r) =>
       (r.source === a && r.target === b) || (r.source === b && r.target === a));
     const link = at >= 0 ? ast.relationships[at]! : plainLink(a, b, '--');
@@ -260,7 +260,11 @@ export function parseClass(source: string, styling = source): ClassAst {
     ];
     ast.relationships.splice(at >= 0 ? at : ast.relationships.length, at >= 0 ? 1 : 0, ...halves);
     if (at >= 0) for (const n of notes) if (n.link !== undefined && n.link > at) n.link++;
-    ast.relationships.push(plainLink(point, cls, arrow));
+    // It stands beside a line downwards, and below one to the side.
+    const level = link.direction ? /left|right/.test(link.direction) : (link.arrowToken.match(/[-.=~]/g) ?? []).length === 1;
+    const own = arrow.includes('.') ? '.' : '-';
+    ast.relationships.push(level ? plainLink(point, cls, own.repeat(Math.max(2, arrow.length)))
+      : first ? plainLink(cls, point, own) : plainLink(point, cls, own));
   };
 
   for (let i = 0; i < lines.length; i++) {
@@ -433,11 +437,11 @@ export function parseClass(source: string, styling = source): ClassAst {
     const assoc = ASSOCIATION_CLASS.exec(text);
     const reversed = assoc ? null : ASSOCIATION_CLASS_REV.exec(text);
     if (assoc) {
-      associate(resolve(assoc[1]!), resolve(assoc[2]!), resolve(assoc[4]!), assoc[3]!);
+      associate(resolve(assoc[1]!), resolve(assoc[2]!), resolve(assoc[4]!), assoc[3]!, false);
       continue;
     }
     if (reversed) {
-      associate(resolve(reversed[3]!), resolve(reversed[4]!), resolve(reversed[1]!), reversed[2]!);
+      associate(resolve(reversed[3]!), resolve(reversed[4]!), resolve(reversed[1]!), reversed[2]!, true);
       continue;
     }
 

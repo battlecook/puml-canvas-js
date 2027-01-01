@@ -1,3 +1,4 @@
+import { isOrtho, orthoRoutes } from '../common/routes.js';
 import type { ClassAst, ClassRelationship } from '../../ast/class.js';
 import type { Scene, Shape } from '../../scene/types.js';
 import {
@@ -85,7 +86,7 @@ export function layoutClass(ast: ClassAst): Scene {
     positions.set(c.id, outline.pos);
     sizes.set(c.id, outline.size);
   }
-  const rectOf = (id: string): Rect => ({ ...positions.get(id)!, ...sizes.get(id)! });
+  const rectOf = (id: string): Rect => ({ ...sizes.get(id)!, ...positions.get(id)! });
   const rowRect = (id: string, member: string | undefined): Rect | undefined => {
     const row = member === undefined ? undefined : boxes.get(id)?.rowOf(member);
     const r = rectOf(id);
@@ -113,10 +114,13 @@ export function layoutClass(ast: ClassAst): Scene {
   const drawable = level.drawable.filter((e) => !notesDrawn.tips.has(e) && !byMember.includes(e) && visible(e.rel));
   const placedLabels: Rect[] = [];
   const offsets = computeLateralOffsets(drawable);
+  const solids = [...ast.classes.map((c) => c.id), ...noted.nodes.map((n) => n.id)].filter((id) => positions.has(id)).map((id): [string, Rect] => [id, rectOf(id)]);
+  const routes = isOrtho() ? orthoRoutes(
+    drawable, loops.filter(visible), new Map(solids), (id) => (positions.has(id) ? rectOf(id) : undefined), level.tabs, style.labelFontSize, direction === 'LR') : undefined;
   for (const edge of drawable) {
     const drawn = drawLayeredEdge({
       ...edge, positions, sizes, centers: level.centers, style, lateralOffset: offsets.get(edge) ?? 0, curve: 'bezier',
-      placedLabels, lr: direction === 'LR',
+      placedLabels, lr: direction === 'LR', route: routes?.get(edge), tabs: level.tabs,
       obstacles: ast.classes.filter((c) => c.id !== edge.fromId && c.id !== edge.toId).map((c) => rectOf(c.id)),
     });
     if (edge.rel.labelVisibility) {
@@ -128,7 +132,12 @@ export function layoutClass(ast: ClassAst): Scene {
     }
     shapes.push(...linked(drawn, edge.rel.link));
   }
-  for (const id of new Set(loops.filter(visible).map((r) => r.source))) {
+  for (const rel of routes ? loops.filter(visible) : []) {
+    shapes.push(...linked(drawLayeredEdge({
+      fromId: rel.source, toId: rel.source, waypoints: [], rel, positions, sizes, centers: level.centers, style, route: routes!.get(rel),
+    }), rel.link));
+  }
+  for (const id of new Set(routes ? [] : loops.filter(visible).map((r) => r.source))) {
     const own = loops.filter((r) => r.source === id);
     drawLayeredSelfLoops(own, positions.get(id)!, sizes.get(id)!, style, (r, drawn) => shapes.push(...linked(drawn, own.find((o) => o === r)?.link)));
   }

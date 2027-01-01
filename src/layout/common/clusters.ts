@@ -36,6 +36,8 @@ export interface ClusterFrame {
   empty?: { w: number; h: number };
   /** Room around the contents of a cluster that no edge enters or leaves. */
   pad?: Insets;
+  /** Size of the tab at the upper left corner; lines beside it end below. */
+  tab?: BoxSize;
   draw(pos: Position, size: BoxSize): Shape[];
 }
 
@@ -75,6 +77,8 @@ export interface ClusterLayout {
   height: number;
   /** Frames, outermost first. */
   frames: Shape[];
+  /** Tabs of the clusters that have one. */
+  tabs: Map<string, BoxSize>;
 }
 
 /** Edge drawn straight between its two ends. */
@@ -322,6 +326,6 @@ export function layoutClusters(input: ClusterInput): ClusterLayout {
 
   const root = results.get(undefined)!;
   return {
-    positions, sizes: natural, centers, drawable, frames, width: root.width + pagePad * 2, height: root.height + pagePad * 2,
+    positions, sizes: natural, centers, drawable, frames, tabs: new Map([...byKey].flatMap(([key, { frame }]) => (frame.tab ? [[key, frame.tab] as const] : []))), width: root.width + pagePad * 2, height: root.height + pagePad * 2,
   };
 }

@@ -1,3 +1,4 @@
+import { isOrtho, orthoRoutes } from '../common/routes.js';
 import type { ClassRelationship, EndMarker } from '../../ast/class.js';
 import type { StateAst, StateNode, StateTransition } from '../../ast/state.js';
 import type { Scene, Shape } from '../../scene/types.js';
@@ -134,7 +135,7 @@ export function layoutState(ast: StateAst): Scene {
     direction, oneRow: true, pins,
   });
   const { positions, sizes, centers } = level;
-  const rectOf = (key: string): Rect => ({ ...positions.get(key)!, ...sizes.get(key)! });
+  const rectOf = (key: string): Rect => ({ ...sizes.get(key)!, ...positions.get(key)! });
 
   for (const c of composites) {
     const { top, bottom } = borderTrim(c);
@@ -177,13 +178,21 @@ export function layoutState(ast: StateAst): Scene {
   const drawable = level.drawable.filter((e) => !notesDrawn.tips.has(e));
   const placedLabels: Rect[] = [];
   const offsets = computeLateralOffsets(drawable);
+  const solids = [...boxes.keys(), ...noted.nodes.map((n) => n.id)].map((id): [string, Rect] => [id, rectOf(id)]);
+  const routes = isOrtho() ? orthoRoutes(
+    drawable, loops, new Map(solids), (id) => (positions.has(id) ? rectOf(id) : undefined), level.tabs, style.labelFontSize, direction === 'LR') : undefined;
   for (const edge of drawable) {
     shapes.push(...linked(drawLayeredEdge({
       ...edge, positions, sizes, centers, style, lateralOffset: offsets.get(edge) ?? 0, curve: 'bezier',
-      placedLabels, ellipses, diamonds, lr: direction === 'LR',
+      placedLabels, ellipses, diamonds, lr: direction === 'LR', route: routes?.get(edge), tabs: level.tabs,
     }), edge.rel.link));
   }
-  for (const id of new Set(loops.map((r) => r.source))) {
+  for (const rel of routes ? loops : []) {
+    shapes.push(...drawLayeredEdge({
+      fromId: rel.source, toId: rel.source, waypoints: [], rel, positions, sizes, centers, style, ellipses, diamonds, route: routes!.get(rel),
+    }));
+  }
+  for (const id of new Set(routes ? [] : loops.map((r) => r.source))) {
     drawLayeredSelfLoops(loops.filter((r) => r.source === id), positions.get(id)!, sizes.get(id)!, style, (_, drawn) => shapes.push(...drawn));
   }
   shapes.push(...notesDrawn.shapes);

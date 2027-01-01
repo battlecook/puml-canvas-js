@@ -21,6 +21,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   packages, network simplex for ranks and positions, packages kept together,
   room for labels and passing lines, lines that go round what is in their way.
   Most elements now stand where PlantUML puts them; all these diagrams change.
+- `skinparam linetype ortho` (and `splines=ortho` in DOT) leads lines the way PlantUML does: out of any side of a
+  box, with the fewest bends, around what is in the way, and evenly spread where several share a passage. Labels
+  take no room of their own.
+- Lines to a package end at its body, not at the height of its tab. The class of `(A, B) .. C` stands beside a line
+  downwards and below a level one, and multiplicities stand right at upright lines.
 - `together { }` keeps its elements together, in class diagrams and in those with containers; it was ignored so far.
 - The order of elements within a rank follows PlantUML's more often: parts that are not joined are ordered one by
   one, and the ends of upward and leftward lines come first.

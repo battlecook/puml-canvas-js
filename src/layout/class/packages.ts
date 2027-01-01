@@ -23,6 +23,12 @@ function titleOf(pkg: ClassPackage): Title {
   };
 }
 
+/** Nothing for a folder. */
+const shapeOf = (pkg: ClassPackage): string | undefined => {
+  const usual = setting('packageStyle') ?? '';
+  return pkg.style ?? (usual === 'rect' ? 'rectangle' : STYLES.has(usual) ? usual : undefined);
+};
+
 const headerHeight = (title: Title): number => Math.max(16, title.text.h) + 6;
 
 export function packageFrame(pkg: ClassPackage): ClusterFrame {
@@ -33,6 +39,7 @@ export function packageFrame(pkg: ClassPackage): ClusterFrame {
     // Up to the padding every cluster has.
     header: title.text.h + 2.7,
     empty,
+    ...(shapeOf(pkg) ? {} : { tab: { w: title.text.w + 13, h: headerHeight(title) } }),
     // Without anything in it, it is drawn like a class.
     draw: (pos, size) => drawFrame(pkg, title, pos, size, size.w === empty.w && size.h === empty.h),
   };
@@ -47,8 +54,7 @@ function drawFrame(pkg: ClassPackage, { text: title, look }: Title, pos: Positio
   const corners = round > 0 ? { rx: round, ry: round } : {};
   const head = headerHeight({ text: title, look });
   const centered = title.draw(x + w / 2, y + head / 2 + 3, 'middle');
-  const usual = setting('packageStyle') ?? '';
-  switch (pkg.style ?? (usual === 'rect' ? 'rectangle' : STYLES.has(usual) ? usual : undefined)) {
+  switch (shapeOf(pkg)) {
     case 'rectangle':
       return [{ type: 'rect', x, y, w, h, ...corners, style }, ...centered];
     case 'cloud':

@@ -1,3 +1,4 @@
+import { isOrtho } from './routes.js';
 import type { ClassRelationship } from '../../ast/class.js';
 import { labelBlock } from './labels.js';
 import { measureText } from '../sequence/measure.js';
@@ -14,7 +15,8 @@ export function isSameRank(rel: ClassRelationship): boolean {
 
 /** Room between two neighbours of a rank for the line between them and its texts; `gap` is that without a line. */
 export function flatGap(rel: ClassRelationship, lr: boolean, gap: number): number {
-  const block = labelBlock(rel);
+  // Labels of level and upright lines stand where there is room.
+  const block = isOrtho() ? undefined : labelBlock(rel);
   if (lr) return block ? Math.max(gap + 1, block.h + gap + 3) : gap;
   const ends = [rel.sourceMult, rel.targetMult, rel.sourceQualifier, rel.targetQualifier]
     .reduce((w, t) => w + (t ? measureText(t, 13).width + 12 : 0), 0);

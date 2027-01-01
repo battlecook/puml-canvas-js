@@ -1,6 +1,7 @@
 import type { EndMarker } from '../../ast/class.js';
 import type { Shape, Style } from '../../scene/types.js';
 import { around } from './route.js';
+import type { Route } from './routes.js';
 import type { Rect } from './shapes.js';
 import { withoutLinks } from './links.js';
 import { setting } from './looks.js';
@@ -57,6 +58,10 @@ export function drawLayeredEdge(
     /** Boxes the line has to go round; `lr` if it mostly runs to the right. */
     obstacles?: Rect[];
     lr?: boolean;
+    /** Tabs of the frames lines may end at. */
+    tabs?: ReadonlyMap<string, BoxSize>;
+    /** The course of a line that only runs level and upright. */
+    route?: Route | undefined;
   },
 ): Shape[] {
   const { fromId, toId, waypoints, rel, positions, sizes, centers, style } = params;
@@ -83,7 +88,7 @@ export function drawLayeredEdge(
   const corner = (own: Rect, from: Vec, to: Vec): Vec | undefined => {
     const apart = from.y < own.y - 10 || from.y > own.y + own.h + 10;
     const aside = from.x < own.x || from.x > own.x + own.w;
-    if (params.lr || !apart || !aside || wpVec.length > 0 || setting('linetype') === 'ortho') return undefined;
+    if (params.lr || !apart || !aside || wpVec.length > 0 || params.route) return undefined;
     const beside = (params.obstacles ?? []).filter((o) => o.y < own.y + own.h && own.y < o.y + o.h);
     if (around([from, to], beside, false).length === 2) return undefined;
     return { x: from.x < own.x ? own.x + 1 : own.x + own.w - 1, y: from.y < own.y ? own.y + 3 : own.y + own.h - 3 };
@@ -103,6 +108,12 @@ export function drawLayeredEdge(
     let from = aim;
     while (via.length > 1 && via[0]!.x > box.x && via[0]!.x < box.x + box.w && via[0]!.y > box.y && via[0]!.y < box.y + box.h) from = via.shift()!;
     const [dx, dy] = [via[0]!.x - from.x, via[0]!.y - from.y];
+    const tab = params.tabs?.get(id);
+    if (tab && dy < 0 && from.y > box.y + tab.h) {
+      const y = box.y + tab.h;
+      const x = from.x + (dx * (y - from.y)) / dy;
+      if (x > box.x + tab.w && x < box.x + box.w) return { x, y };
+    }
     const t = Math.min(
       dx > 0 ? (box.x + box.w - from.x) / dx : dx < 0 ? (box.x - from.x) / dx : 1, dy > 0 ? (box.y + box.h - from.y) / dy : dy < 0 ? (box.y - from.y) / dy : 1, 1);
     return { x: from.x + dx * t, y: from.y + dy * t };
@@ -113,6 +124,16 @@ export function drawLayeredEdge(
   const back = [...wpVec.slice().reverse(), { x: sCx, y: sCy }];
   const rawEnd = tCorner ?? leave(toId, params.aims?.to !== undefined, { ...tPos, ...tSize }, { x: tCx, y: tCy }, back);
   wpVec.length = back.length - 1;
+
+  /** The end of an upright or level line on an ellipse or a diamond. */
+  const onShape = (id: string, at: Vec, next: Vec): Vec => {
+    const round = params.ellipses?.has(id);
+    if (!round && !params.diamonds?.has(id)) return at;
+    const [p, z] = [positions.get(id)!, sizes.get(id)!];
+    const [dx, dy] = [(at.x - p.x - z.w / 2) / (z.w / 2), (at.y - p.y - z.h / 2) / (z.h / 2)];
+    const in_ = (v: number): number => (round ? 1 - Math.sqrt(Math.max(0, 1 - v * v)) : Math.min(1, Math.abs(v)));
+    return at.x === next.x ? { x: at.x, y: at.y - Math.sign(dy) * in_(dx) * (z.h / 2) } : { x: at.x - Math.sign(dx) * in_(dy) * (z.w / 2), y: at.y };
+  };
 
   // F2b — multi-edge spline separation. For a single edge (`lateralOffset === 0`)
   // the start/end stay exactly on the node boundary and the interior is just
@@ -127,10 +148,8 @@ export function drawLayeredEdge(
   // `computeLateralOffsets` assigns the bidirectional pair opposite-signed
   // offsets, the two curves bow to opposite sides.
   const lines = setting('linetype');
-  const route = lines === 'ortho' ? orthogonal(
-    { ...sPos, ...sSize }, { ...tPos, ...tSize }, wpVec,
-    [!params.ellipses?.has(fromId) && !params.diamonds?.has(fromId), !params.ellipses?.has(toId) && !params.diamonds?.has(toId)],
-    lateralOffset) : [];
+  const square = params.route?.points ?? [];
+  const route = square.length > 0 ? [onShape(fromId, square[0]!, square[1]!), ...square.slice(1, -1), onShape(toId, square[square.length - 1]!, square[square.length - 2]!)] : [];
   const laned = params.lane && waypoints.length === 0 && route.length === 0
     ? lanePoints(params.lane, Boolean(rel.label || rel.note), [
       [sPos, sSize, params.diamonds?.has(fromId) ?? false], [tPos, tSize, params.diamonds?.has(toId) ?? false],
@@ -220,7 +239,7 @@ export function drawLayeredEdge(
     // of the block still sits at the edge midpoint. Single-line labels keep
     // their previous y to preserve baseline-compatible positioning.
     const lines = rel.label.split('\n');
-    if (style.labelBeside && (lateralOffset === 0 || rel.note)) {
+    if (!params.route && style.labelBeside && (lateralOffset === 0 || rel.note)) {
       const [a, b] = [original[0]!, original[original.length - 1]!];
       const flat = params.labelPoint ? params.lr ?? false : Math.abs(b.y - a.y) < Math.abs(b.x - a.x) * 0.2;
       if (!flat && params.placedLabels && !params.labelPoint) {
@@ -232,8 +251,7 @@ export function drawLayeredEdge(
         params.placedLabels.push(rectAt(mid));
       }
       const point = params.labelPoint ? centers.get(params.labelPoint) : undefined;
-      if (point && route.length > 0) Object.assign(mid, { x: point.cx, y: point.cy });
-      else if (point) Object.assign(mid, params.lr
+      if (point) Object.assign(mid, params.lr
         ? { x: point.cx, y: alongCurve(original, point.cx, useBezier, true) } : { x: alongCurve(original, point.cy, useBezier, false), y: point.cy });
       labelPlacement.x = flat ? mid.x : mid.x + 1;
       labelPlacement.y = flat ? mid.y - (lines.length * style.labelFontSize * 1.2) / 2 - 3 : mid.y;
@@ -244,6 +262,11 @@ export function drawLayeredEdge(
         shapes.push(...rel.note.draw(x + block.note.x, y + block.note.y));
         Object.assign(labelPlacement, { x: x + block.text.x, y: y + block.text.y, anchor: 'middle' });
       }
+    }
+    if (params.route?.label) {
+      const { x, y } = params.route.label;
+      if (rel.note) shapes.push(...rel.note.draw(x - block.w / 2 + block.note.x, y - block.h / 2 + block.note.y));
+      Object.assign(labelPlacement, rel.note ? { x: x - block.w / 2 + block.text.x, y: y - block.h / 2 + block.text.y, anchor: 'middle' } : { x, y, anchor: 'middle' });
     }
     const lead = leadOf(rel, style.labelFontSize);
     if (lead && !rel.note) labelPlacement.x += labelPlacement.anchor === 'start' ? lead : labelPlacement.anchor === 'middle' ? lead / 2 : 0;
@@ -434,9 +457,10 @@ export function drawLayeredSelfLoops(
 
 /** Room on the right of an element for the lines to itself. */
 export function loopMargins(loops: EdgeAttrs[], size: number, margins: Map<string, Margin>): void {
+  const bare = setting('linetype') === 'ortho';
   for (const r of loops) {
     const m = margins.get(r.source) ?? { left: 0, right: 0, height: 0 };
-    margins.set(r.source, { ...m, right: m.right + (r.label ? richText(r.label, size).w + 29 : SELF_LOOP_OUT) });
+    margins.set(r.source, { ...m, right: m.right + (r.label && !bare ? richText(r.label, size).w + 29 : SELF_LOOP_OUT) });
   }
 }
 
@@ -464,41 +488,6 @@ function marker(kind: EndMarker, at: Vec, from: Vec, color: string | undefined, 
   const shape = drawMarker(kind, at, from, color);
   if (!shape || style.lineWidth === undefined || shape.type === 'group' || shape.type === 'text' || shape.type === 'image') return shape;
   return { ...shape, style: { ...shape.style, strokeWidth: style.lineWidth } };
-}
-
-/**
- * `skinparam linetype ortho`: from box to box in level and upright pieces, by
- * way of `via`. An end that is not a box is met in its middle.
- */
-function orthogonal(from: Rect, to: Rect, via: Vec[], square: [boolean, boolean], shift: number): Vec[] {
-  const upright = from.y + from.h <= to.y || to.y + to.h <= from.y;
-  if (!upright) {
-    const flip = (r: Rect): Rect => ({ x: r.y, y: r.x, w: r.h, h: r.w });
-    if (from.x + from.w > to.x && to.x + to.w > from.x) return [];
-    return orthogonal(flip(from), flip(to), via.map((v) => ({ x: v.y, y: v.x })), square, shift).map((v) => ({ x: v.y, y: v.x }));
-  }
-  const down = from.y < to.y;
-  const span = (r: Rect, free: boolean): [number, number] =>
-    (free && r.w > 16 ? [r.x + 8, r.x + r.w - 8] : [r.x + r.w / 2, r.x + r.w / 2]);
-  const [a, b] = [span(from, square[0]), span(to, square[1])];
-  const clamp = (v: number, [lo, hi]: [number, number]): number => Math.min(Math.max(v, lo), hi);
-  const [lo, hi] = [Math.max(a[0], b[0]), Math.min(a[1], b[1])];
-  const middle = (r: Rect): number => r.x + r.w / 2;
-  let [x0, x1] = [middle(from) + shift, middle(to) + shift];
-  if (via.length > 0) [x0, x1] = [clamp(via[0]!.x, a), clamp(via[via.length - 1]!.x, b)];
-  else if (lo <= hi) {
-    // Straight, and out of the middle of the smaller box if possible.
-    x0 = x1 = clamp(middle(from.w < to.w ? from : to) + shift, [lo, hi]);
-  }
-  const stops: Vec[] = [
-    { x: x0, y: down ? from.y + from.h : from.y }, ...via, { x: x1, y: down ? to.y : to.y + to.h },
-  ];
-  const out: Vec[] = [stops[0]!];
-  for (let i = 1; i < stops.length; i++) {
-    const [p, q] = [stops[i - 1]!, stops[i]!];
-    if (Math.abs(p.x - q.x) > 0.5) out.push({ x: p.x, y: (p.y + q.y) / 2 }, { x: q.x, y: (p.y + q.y) / 2 });
-  }
-  return [...out, stops[stops.length - 1]!];
 }
 
 function baseLineStyle(rel: EdgeAttrs, stroke: string): Style {
@@ -923,10 +912,11 @@ function multLabel(text: string, near: Vec, far: Vec, t: number, style: EdgeStyl
     // On the other side of the line from the relationship label, clear of the marker.
     const lines = text.split('\n').length;
     const inward = Math.sign(dy);
-    const cy = near.y + inward * (14 + (lines - 1) * style.labelFontSize * 0.6);
+    const upright = Math.abs(dx) < 0.5;
+    const cy = near.y + inward * ((upright ? 15.4 : 14) + (lines - 1) * style.labelFontSize * 0.6);
     const x = near.x + (dx / (dy || 1)) * (cy - near.y);
     return {
-      type: 'text', x: x - 6, y: cy, text, anchor: 'end', baseline: 'middle',
+      type: 'text', x: upright ? x - 0.8 : x - 6, y: cy, text, anchor: 'end', baseline: 'middle',
       font: { family: style.fontFamily, size: style.labelFontSize, color: style.labelColor ?? '#000' },
     };
   }

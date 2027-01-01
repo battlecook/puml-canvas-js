@@ -1,3 +1,4 @@
+import { isOrtho, orthoRoutes } from '../common/routes.js';
 import type { ClassRelationship } from '../../ast/class.js';
 import type { ContainerAst, ContainerNode, ContainerRelationship } from '../../ast/container.js';
 import type { DiagramNote } from '../../parser/common/source.js';
@@ -142,15 +143,23 @@ if (node.nodeKind === 'note') notes.push(node);
   const drawable = level.drawable.filter((e) => !notesDrawn.tips.has(e) && !byRow.has(e));
   const placedLabels: Rect[] = [];
   const offsets = computeLateralOffsets(drawable);
+  const at = (id: string): Rect | undefined => (endAt.has(id) ? { ...endSize.get(id)!, ...endAt.get(id)! } : undefined);
+  const routes = isOrtho() ? orthoRoutes(
+    drawable, loops, new Map([...elements.keys(), ...noteIds].flatMap((id) => (at(id) ? [[id, at(id)!]] : []))), at, level.tabs, edgeStyle.labelFontSize, ast.direction === 'LR') : undefined;
   const solid = [...elements.keys()].map((id): [string, Rect] => [id, { ...positions.get(id)!, ...sizes.get(id)! }]);
   for (const edge of drawable) {
     shapes.push(...linked(drawLayeredEdge({
       ...edge, positions: endAt, sizes: endSize, centers: level.centers, style: edgeStyle, lateralOffset: offsets.get(edge) ?? 0,
-      curve: 'bezier', placedLabels, ellipses: round,
+      curve: 'bezier', placedLabels, ellipses: round, route: routes?.get(edge), tabs: level.tabs,
       obstacles: solid.filter(([id]) => !within(id, edge.fromId) && !within(id, edge.toId)).map(([, r]) => r), lr: ast.direction === 'LR',
     }), edge.rel.link));
   }
-  for (const id of new Set(loops.map((r) => r.source))) {
+  for (const rel of routes ? loops : []) {
+    shapes.push(...linked(drawLayeredEdge({
+      fromId: rel.source, toId: rel.source, waypoints: [], rel, positions: endAt, sizes: endSize, centers: level.centers, style: edgeStyle, ellipses: round, route: routes!.get(rel),
+    }), rel.link));
+  }
+  for (const id of new Set(routes ? [] : loops.map((r) => r.source))) {
     const [pos, size] = [positions.get(id), sizes.get(id)];
     const own = loops.filter((r) => r.source === id);
     if (pos && size) drawLayeredSelfLoops(own, pos, size, edgeStyle, (r, drawn) => shapes.push(...linked(drawn, own.find((o) => o === r)?.link)));
