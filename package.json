@@ -1,11 +1,11 @@
 {
   "name": "puml-canvas-js",
-  "version": "0.11.0",
+  "version": "0.11.1",
   "description": "Native JavaScript implementation of PlantUML diagram rendering for the browser",
   "type": "module",
   "license": "MIT",
   "author": "battlecook",
-  "homepage": "https://github.com/battlecook/puml-canvas-js#readme",
+  "homepage": "https://battlecook.github.io/puml-canvas-js/",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/battlecook/puml-canvas-js.git"

@@ -24,9 +24,10 @@ From left to right: the source, the drawing of puml-canvas-js, and the original 
 
 Most drawings are close to the original; some still differ in placement, as the state diagram shows.
 
-- **15 diagram types** supported (Sequence, Class, Activity, Use case, State,
-  Component, Deployment, Object, Mindmap, WBS, Gantt, JSON, YAML, EBNF, Regex, DOT, Ditaa, Math, Chronology).
-- **Zero runtime dependencies**. About 250 KB gzipped.
+- **22 diagram types** (Sequence, Class, Activity, Use case, State, Component,
+  Deployment, Object, Timing, Network, Wireframe, Gantt, Mindmap, WBS, JSON, YAML,
+  EBNF, Regex, DOT, Ditaa, Math, Chronology), **plus C4 and ArchiMate**.
+- **Zero runtime dependencies**. About 290 KB gzipped.
 - **MIT licensed**. Independent re-implementation — does not embed or derive
   from the upstream PlantUML project (GPL-3.0-licensed).
 - Works in any DOM-capable environment (browser, jsdom).
@@ -95,6 +96,8 @@ fetches just the files a diagram includes from the
 [public repository](https://github.com/plantuml/plantuml-stdlib), before it is drawn:
 
 ```ts
+import { loadIncludes, render } from 'puml-canvas-js';
+
 const source = '@startuml\n!include <awslib/AWSCommon>\n!include <awslib/Compute/Lambda>\nLambda(f, "Worker", "node")\n@enduml';
 render(source, { includes: await loadIncludes(source) });
 ```
@@ -170,6 +173,8 @@ source → lexer → parser → AST → layout → scene → renderer
 | Component        | `@startuml`      | nested containers, `[X]` shorthand                                 |
 | Deployment       | `@startuml`      | node (3D), cloud, database, folder, frame, queue, storage, artifact |
 | Object           | `@startuml`      | underlined name, `Name : attr = value`                             |
+| Timing           | `@startuml`      | robust, concise, clock, binary and analog lines, constraints       |
+| Network          | `@startnwdiag`   | networks, groups, addresses, shapes                                |
 | Mindmap          | `@startmindmap`  | both sides, multi-line nodes, `<style>`, top to bottom              |
 | WBS              | `@startwbs`      | both sides, multi-line nodes, links, `<style>`                     |
 | Salt             | `@startsalt`     | wireframes, also as `{{salt … }}` in labels                        |
@@ -182,6 +187,7 @@ source → lexer → parser → AST → layout → scene → renderer
 | Ditaa            | `@startditaa`    | character drawings: boxes, lines, colours, tags, all documented options |
 | Math             | `@startmath`, `@startlatex` | AsciiMath and LaTeX formulas, also as `<math>` and `<latex>` in labels |
 | C4               | `@startuml`      | `!include <C4/C4_Context>` and the others of C4-PlantUML             |
+| ArchiMate        | `@startuml`      | `archimate` elements, `!include <archimate/Archimate>`              |
 | Chronology       | `@startchronology` | `[Name] happens on …`; look of our own, PlantUML dropped the kind |
 
 ## Why a native JS port
@@ -190,7 +196,7 @@ The official `plantuml.js` is the Java implementation transpiled via TeaVM:
 the bundle is several megabytes, slow to boot, and ships a JVM subset to
 the browser. This project is a from-scratch implementation:
 
-- About 250 KB gzipped instead of megabytes
+- About 290 KB gzipped instead of megabytes
 - Idiomatic, debuggable TypeScript
 - Tree-shakable
 - No Java/JVM baggage
@@ -219,9 +225,9 @@ The following are recognized but not yet implemented:
   serif fonts of the viewer, so they look a little different from PlantUML's
 - in DOT: other engines than `dot` (`layout=neato`), Brewer colour schemes, images
 
-Layout caveats: text width comes from a built-in Helvetica-like width table, so
-box sizes are approximate for other fonts. Deeply nested deployment diagrams use straight-line
-edge routing — lines may cross container borders.
+Layout caveats: text width comes from a built-in width table, so box sizes are
+approximate for other fonts. In larger diagrams, above all with packages, some
+elements stand in another order than in PlantUML.
 
 See [CHANGELOG.md](./CHANGELOG.md) for the full feature list and known
 differences from upstream PlantUML.

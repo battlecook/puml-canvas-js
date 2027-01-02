@@ -10,6 +10,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.1] - 2027-01-02
+
+### Changed
+
+- The README links to the [live demo](https://battlecook.github.io/puml-canvas-js/), shows drawings next to those
+  of plantuml.com, and has the current list of diagram types, size and limitations. The library itself is unchanged.
+
 ## [0.11.0] - 2027-01-01
 
 ### Changed
