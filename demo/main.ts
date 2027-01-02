@@ -69,9 +69,9 @@ const sidebarEl = document.getElementById('kinds-sidebar') as HTMLElement;
 const galleryEl = document.getElementById('gallery') as HTMLElement;
 const autoCompareEl = document.getElementById('auto-compare') as HTMLInputElement;
 
-// The published page asks plantuml.com only when the visitor wants it: that spares their
-// server, and text typed here stays in the browser. On a developer's machine it always asks.
-autoCompareEl.checked = ['localhost', '127.0.0.1'].includes(location.hostname);
+// On from the start. Switched off, text typed here stays in the browser, and each card has
+// a button that asks for the official drawing. Browsers may restore an old choice on reload.
+autoCompareEl.checked = true;
 
 let activeKindBtn: HTMLButtonElement | null = null;
 

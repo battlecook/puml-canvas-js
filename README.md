@@ -5,7 +5,7 @@ diagram rendering for the browser. No Java, no WASM, no server round-trip — pa
 PlantUML text and render to SVG directly.
 
 **[Live demo](https://battlecook.github.io/puml-canvas-js/)** — examples of every diagram type,
-editable in the browser, with a button to compare each with plantuml.com.
+editable in the browser, each next to the original from plantuml.com.
 
 From left to right: the source, the drawing of puml-canvas-js, and the original from plantuml.com.
 
